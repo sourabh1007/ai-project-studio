@@ -137,6 +137,19 @@ describe('terminal input delivery', () => {
     f.delivery.offer('another');
     expect(f.sent).toHaveLength(4);
   });
+  it('re-sends an already-sent size on request so another console cannot leave the PTY at its width', () => {
+    const f = fixture();
+    f.delivery.reassertGeometry();
+    f.state('ready');
+    expect(f.sent).toEqual([]);
+    f.delivery.resize(100, 30);
+    f.delivery.resize(100, 30);
+    f.delivery.reassertGeometry();
+    expect(f.sent).toEqual([
+      { type: 'resize', cols: 100, rows: 30, generation: 1 },
+      { type: 'resize', cols: 100, rows: 30, generation: 1 },
+    ]);
+  });
   it('streams an oversized paste through the budget window in order instead of failing', () => {
     const f = fixture();
     f.state('ready', 1, 4); // 4-byte outstanding window

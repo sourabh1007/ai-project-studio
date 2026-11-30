@@ -11,6 +11,8 @@ export interface McpAuthenticationBatchProps {
   onClose: () => void;
   onOpenAuth: (url: string) => void;
   onBackgroundError: (message: string) => void;
+  /** Receives each fresh inspection so server cards reflect the batch result. */
+  onObserved?: (server: McpServerEntry) => void;
 }
 
 type Outcome = 'queued' | 'checking' | 'available' | 'required' | 'unknown' | 'failed' | 'disabled';
@@ -24,7 +26,7 @@ interface Row {
 const labels: Record<Outcome, string> = {
   queued: 'Queued',
   checking: 'Checking',
-  available: 'Inventory checked; tool authorization unverified',
+  available: 'Connected — signed in and listed tools',
   required: 'Sign-in required',
   unknown: 'Unknown',
   failed: 'Check failed — access unknown',
@@ -134,7 +136,7 @@ export function McpAuthenticationBatch(props: McpAuthenticationBatchProps) {
   return <AuthenticationBatchSession key={props.providerId} {...props} />;
 }
 
-function AuthenticationBatchSession({ providerId, servers, onClose, onOpenAuth, onBackgroundError }: McpAuthenticationBatchProps) {
+function AuthenticationBatchSession({ providerId, servers, onClose, onOpenAuth, onBackgroundError, onObserved }: McpAuthenticationBatchProps) {
   const api = useApi();
   const [rows, setRows] = useState<Row[]>(() => servers
     .filter((server) => !server.catalog && Boolean(server.builtinName))
@@ -150,8 +152,8 @@ function AuthenticationBatchSession({ providerId, servers, onClose, onOpenAuth, 
   const queue = useRef<McpServerEntry[]>([]);
   const locked = useRef(false);
   const run = useRef(0);
-  const callbacks = useRef({ onBackgroundError });
-  callbacks.current = { onBackgroundError };
+  const callbacks = useRef({ onBackgroundError, onObserved });
+  callbacks.current = { onBackgroundError, onObserved };
 
   function update(name: string, change: (row: Row) => Row) {
     setRows((current) => current.map((row) => row.server.name === name ? change(row) : row));
@@ -169,6 +171,7 @@ function AuthenticationBatchSession({ providerId, servers, onClose, onOpenAuth, 
           const server = await api.inspectMcpServer(providerId, row.server.name);
           if (!mounted || request !== epoch.current) return;
           update(row.server.name, () => inspectedRow(server));
+          callbacks.current.onObserved?.(server);
         } catch (err) {
           if (!mounted || request !== epoch.current) return;
           const message = err instanceof Error ? err.message : String(err);
@@ -218,6 +221,7 @@ function AuthenticationBatchSession({ providerId, servers, onClose, onOpenAuth, 
     if (!active) return;
     const result = inspectedRow(server);
     update(active.server.name, () => result);
+    callbacks.current.onObserved?.(server);
     if (result.outcome !== 'available') {
       callbacks.current.onBackgroundError(`${active.server.name}: Sign-in did not return a verified tool inventory.`);
       stopAuthentication('Sign-in did not return a verified tool inventory. Access is not confirmed.');

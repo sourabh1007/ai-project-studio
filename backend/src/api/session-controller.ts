@@ -75,8 +75,14 @@ function enrichWorkTitles(
   if (!history || sessions.length === 0) {
     return sessions;
   }
+  // Internal (Review Board) metasessions are titled by their kind, and their
+  // first message is the whole PR diff, so never read their history here.
+  const titled = sessions.filter((session) => session.scope !== 'internal');
+  if (titled.length === 0) {
+    return sessions;
+  }
   const historyById = new Map(
-    history.read(sessions.map((session) => session.id)).map((item) => [
+    history.read(titled.map((session) => session.id)).map((item) => [
       item.sessionId,
       item,
     ]),

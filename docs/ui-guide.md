@@ -100,6 +100,23 @@ before the CLI has written any output. It never intercepts input, disappears as
 soon as output arrives, and never appears while the CLI is waiting for an answer;
 the status line remains the accessible announcement of state and elapsed time.
 
+Console rows keep the layout the CLI drew. xterm's reflow is disabled
+(`lib/terminal-reflow.ts`) because CLI TUIs draw fixed-width rows with
+right-aligned timestamps and a right-edge bar. Re-wrapping those rows when the
+window is resized, maximized or restored would split them, leaving bars in the
+middle of the console, or join full-width rows together. Scrollback is clipped
+when the console narrows and reappears intact when it widens. Visible rows are
+trimmed to the new width because the CLI repaints them after every resize.
+
+Full-screen CLIs (Copilot and Agency run in the alternate screen) draw their own
+scrollbar in their last column, so the PTY must always match the visible
+console. If it is wider, each CLI row wraps and the scrollbar lands mid-console.
+Another console on the same session, such as a pop-out window, can resize the
+PTY. Each console therefore re-sends its size when you scroll, type, click, or
+return to the window (at most once a second). Scrolling sends it before the
+scroll keys, so the CLI redraws at the right width first. The backend ignores a
+resize that doesn't change the size, so the re-send causes no redraw.
+
 The dock's account button shows the signed-in GitHub profile picture (from the
 login's public GitHub avatar), falling back to initials when the picture cannot
 load and to a generic icon with a sign-in cue when signed out. It opens an
@@ -459,6 +476,57 @@ the previous request and clear its search and selected detail.
 Failed live-log reads also return an unavailable error rather than replacing
 a newer live turn with SQLite history that may be one turn behind.
 
+### Reviewing a session's changes
+
+The right pane switches between **Preview**, **History** and **Changes**.
+
+**Preview** (`preview-panel.tsx`) shows the pull request the session's branch
+would open right now: the branch against its target (the remote's default
+branch, else `main`/`master`) from their merge base, with the commits since the
+target and every changed file, including edits not committed yet (marked with
+a hollow dot). It refreshes every few seconds while visible, so the session's
+work appears as it happens. Without a target branch it shows changes since the
+last commit. Opening a file, or the PR icon, opens the read-only **PR preview**
+tab (`preview-view.tsx`), whose open diff reloads on each refresh.
+
+**Changes** lists
+the uncommitted changes in the session's checkout (`ui/src/features/workspace/changes-panel.tsx`).
+It works the same for Azure DevOps, GitHub and local repositories.
+
+- **Scope:** **This session** shows the files the CLI reported creating or
+  editing. **All in checkout** shows everything. New files elsewhere in the
+  checkout appear only when **Include every new file in the checkout** is on,
+  because scanning a large repository is slow.
+- **Sections:** **Changes** holds unaccepted (unstaged) work and **Accepted**
+  holds staged work. A partly accepted file appears in both.
+- **Actions:** each row's **Accept** stages the file, **Revert** discards its
+  unaccepted changes, and **Unstage** un-accepts it. **Accept all** and
+  **Revert…** (with confirmation) apply to the listed pending files.
+- **Undo:** every revert keeps the previous content so **Undo** can restore it.
+  Undo is refused if the file changed again afterwards.
+- **Branch:** the header shows the branch and ahead/behind counts. When the
+  branch is pushed, it also links to the branch compare in Azure DevOps or
+  GitHub.
+- **Commit:** the commit box commits only accepted changes (Ctrl+Enter).
+
+Opening a file, or the review icon, opens the session's **Changes** tab
+(`changes-view.tsx`). It shows the file list and a side-by-side or inline diff
+rendered by `react-diff-view`, loaded only when the tab first opens.
+
+- **Hunks:** each pending hunk has **Accept** and **Revert**, and each accepted
+  hunk has **Unstage**. Whole-file actions are in the toolbar.
+- **Word highlighting:** changed words are highlighted, which helps prose
+  documents such as Markdown. It is skipped for very large diffs.
+- **Whole-file only:** new, deleted, binary and type-changed files support
+  whole-file actions only. Conflicts and submodules are view-only.
+- **Office documents:** `.docx` files show a read-only diff of their extracted
+  text.
+- **Stale actions:** the CLI may still be editing, so if the file changed since
+  it was shown, the action is rejected and the diff refreshes instead of
+  applying a stale change.
+- **Refresh:** both views refresh every 5 seconds while visible and back off
+  after errors.
+
 ### Explorer feature hierarchy
 
 **New feature** in a subcategory's Add menu places only the new feature inside
@@ -551,8 +619,18 @@ light/dark contrast, distinct panel headers, visible selection and keyboard-focu
 indicators, and separated history rows. It does not change fonts, text sizes,
 line heights, or the user's density and terminal preferences.
 
-Appearance is grouped into **Look & colors**, **Typography**, **Layout &
-motion**, **Console** and **Planner quick-add**, with live preview cards:
+Settings tabs list editable settings first (**Tools & CLIs**, **Prompts &
+Commands**, **Metasession**, **Workspace context**, **Configuration**), then
+**Appearance**, then informational pages (**Network**, **System**). Settings
+opens on the first tab; worktree and capacity links still jump to their pages.
+
+Appearance is a compact form grouped into **Look & colors**, **Typography**,
+**Layout & motion**, **Console** and **Planner quick-add**, followed by a
+**Live preview** of a miniature IDE (live tokens: colors, fonts, weight,
+density, radius) and a console (resolved scheme, terminal font, weight, size,
+line spacing and all 16 ANSI colors). Simple choices use native selects; font
+and scheme choices use dropdowns whose options render their own sample or
+swatches, with grouped, keyboard-navigable listbox options.
 
 - **IDE color scheme**: Studio default, Nord, Dracula, Solarized, Gruvbox,
   Tokyo Night, Matrix and Cyberpunk, each with light and dark variants. Schemes
@@ -562,25 +640,31 @@ motion**, **Console** and **Planner quick-add**, with live preview cards:
   the main canvas white and tint the chrome. Every text, status and accent preset
   pair in every scheme is contrast-tested at 4.5:1; custom accents still adapt
   only against the default panel.
-- **Interface font** (Segoe UI, Inter, rounded, reading serif, Space Grotesk,
-  Chakra Petch sci-fi, JetBrains Mono "hacker" and Cascadia mono) and a separate
-  **Code font** for code blocks, diffs, paths and inline code.
+- **Interface font** (17 choices grouped as system & modern sans, reading &
+  accessibility, techie & sci-fi, and monospace) with an **Interface weight**
+  of Light, Regular or Medium, plus a separate **Code font** for code blocks,
+  diffs, paths and inline code.
 - **Console color scheme**: **Match IDE** (default; follows the IDE scheme and
   theme, falling back to the Studio palettes) or Dracula, Monokai, Nord, One Dark,
   Tokyo Night, Catppuccin, Solarized, Gruvbox, GitHub light, Matrix, Amber CRT
   and Cyberpunk neon. The viewport padding uses the scheme background, and the
   text-color override still recolors only default (uncolored) output.
-- **Terminal font** adds Victor Mono, Space Mono, Share Tech Mono, Lucida
-  Console, VT323 (retro CRT) and Press Start 2P (8-bit); pixel faces are scaled
-  to a comparable cell size. **Terminal line spacing** is Tight, Default or
-  Relaxed.
+- **Terminal font** (22 monospace choices grouped as classic, modern coding,
+  techie & wide, and retro & pixel) with **Terminal weight** Light to Bold;
+  pixel faces are scaled to a comparable cell size. **Line spacing** is Tight,
+  Default or Relaxed.
 
-Inter, Space Grotesk, Chakra Petch, JetBrains Mono, Fira Code, Source Code Pro,
-IBM Plex Mono, Ubuntu Mono, Victor Mono, Space Mono, Share Tech Mono, VT323 and
-Press Start 2P are bundled (`ui/src/styles/fonts.css`), so they render the same
-offline. A face downloads only when text uses it; the terminal requests the
-chosen face explicitly and refits once it loads. Consolas, Cascadia, Lucida
-Console, Segoe UI and Georgia remain system fonts with fallbacks.
+All non-system fonts are bundled (`ui/src/styles/fonts.css`), so they render
+the same offline. A face downloads only when text uses it; the terminal requests
+the chosen face and weight explicitly and refits once it loads. Consolas,
+Cascadia, Lucida Console, Segoe UI and Georgia remain system fonts with
+fallbacks.
+
+On Windows, ConPTY wraps each repaint in hide/show-cursor sequences and can
+split a CLI's spinner redraw across frames. The console applies a CLI's cursor
+hide immediately but defers its show until repaints pause (about 60 ms), so the
+caret is drawn only where the CLI settles it instead of flickering between the
+spinner and the input line. Cursor positioning is never altered.
 
 The explorer, side-by-side editor split, and prompt history have persistent resize
 handles. Drag with a mouse or touch, or focus a handle and use Left/Right
@@ -679,6 +763,12 @@ Bulk parent creation carries a stable operation key across retries and reloads.
 Gateway/server failures remain unconfirmed; a stale reconciliation read cannot
 create a second parent. Reset invalidates pending callbacks before they can
 start more group creation or checkouts, but cannot undo requests already sent.
+
+**Open Pull Request** behaves the same on a repository, feature or folder
+(group) row: it imports a reviewable PR feature (checkout, worktree and queued
+review) at that place. A folder import places the PR, or the bulk parent of a
+multi-PR import, inside the folder; bulk PRs nest under that parent. Link-only
+PR groups are created only when no repository is available.
 
 Single and bulk PR imports enqueue analysis as each checkout finishes. The shared run store
 owns the bounded queue (three PRs across batches), rather than a mounted
@@ -1116,8 +1206,8 @@ session-only overrides.
 
 The Agency category also lists its available, documented built-in MCP servers
 as concise cards under **Agency built-in MCP servers**. Built-in cards show
-the server name and description, with three actions: **Tools**, **Auth/Reauth**
-and **Configure**;
+the server name and description, with four actions: **Enable/Disable**,
+**Tools**, **Auth/Reauth** and **Configure**;
 they omit repeated provider badges, raw source commands and capability tables.
 These catalog entries come from
 the installed CLI's advertised offerings, not fabricated configuration entries.
@@ -1178,13 +1268,38 @@ tool has permission to run.
 Tool loading shows an animated spinner and the current operation, plus the
 actual launch command when safe preview metadata is available. It does not
 invent arguments from the card name or conceal failures behind a skeleton.
-**Auth** opens an explicit check for supported, enabled connections. An observed
-sign-in requirement shows red **Auth**; observed expiry shows red **Reauth**.
-Unknown connections do not trigger background checks. Successful discovery is
-labelled **Inventory checked; tool authorization unverified**, not authenticated,
-and does not turn the authentication key green.
-The app-owned connection needs no separate sign-in. Timeouts are unknown/error
-states, not evidence of token expiry.
+**Auth** opens an explicit check for supported, enabled connections. Every card
+also shows a sign-in status line (dot, label, check age and a **Check**,
+**Check again** or **Fix sign-in** action) so state is never conveyed by colour
+alone:
+
+| State | Key | Label |
+| --- | --- | --- |
+| Signed in and listed tools within 24 h | green with ✓ | **Connected · N tools** |
+| Server rejected the credential (HTTP 401/403) | red with ! (**Reauth**) | **Sign-in rejected** |
+| Observed expiry | red with ! (**Reauth**) | **Sign-in expired** |
+| Observed sign-in requirement | red with ! | **Sign-in required** |
+| Last success older than 24 h | neutral | **Last connected …** |
+| Disabled, catalog-only or not checkable from the IDE | disabled | **Disabled** / **Not configured** / **Manual sign-in** |
+
+Unknown connections do not trigger background checks on page open. Enabling or
+configuring a server checks its sign-in once. Concurrent checks of the same
+server share one probe. Timeouts are unknown/error states, not evidence of
+token expiry, and a green key still notes that individual tools may require
+additional permissions when called.
+The app-owned connection needs no separate sign-in.
+
+Native MCP children inherit the IDE's Azure DevOps credential environment, but
+never `SYSTEM_ACCESSTOKEN`. Agency forwards that pipeline variable upstream, so
+an IDE token there causes servers such as bluebird to reject the request with a
+401. The backend scrubs it from its own environment and from probe processes.
+
+Enabling, disabling or configuring a built-in changes the global configuration
+for new sessions immediately, without recycling warm metasession pools. When
+sessions of that provider are already running, the page shows **N running
+sessions still use the previous MCP configuration** with **Restart running
+sessions** (after confirmation; restarts two at a time and reports failures) or
+**Later**.
 
 **Connect and authenticate**, or **Continue Agency sign-in** for an observed
 challenge, starts an asynchronous connection attempt, retaining the native

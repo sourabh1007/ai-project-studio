@@ -89,7 +89,7 @@ describe('read-only Bluebird review context', () => {
   it.each([
     { origin: 'custom' }, { spec: { type: 'other' } }, { catalog: true }, { configurationConflict: true },
     { enabled: false }, { authState: { state: 'required' } },
-    { authState: { state: 'expired' } },
+    { authState: { state: 'expired' } }, { authState: { state: 'rejected' } },
   ])('does not start unsupported, disabled, conflicted or authentication-required MCP declarations: %j', (overrides) => {
     const runtime = { resolve: vi.fn(() => ({ supported: false as const, reason: 'unsupported' })) };
     expect(bluebirdReviewLaunch([{ ...server, ...overrides } as McpServerEntry], runtime)).toBeNull();

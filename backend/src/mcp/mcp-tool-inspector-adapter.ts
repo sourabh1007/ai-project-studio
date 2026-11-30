@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { LineAssembler } from '../provider/process-kernel/stream-reader.js';
+import { scrubUnsafeChildCredentials } from '../azure-auth/azure-devops-credential-env.js';
 import { classifyMcpAuth } from './mcp-auth-detect.js';
 import { mcpInspectorLaunch } from './mcp-inspector-launch.js';
 import { nativeAuthenticationPrompt } from './native-mcp-auth.js';
@@ -24,6 +25,7 @@ function stringArray(value: unknown): string[] {
 
 function envOf(spec: Record<string, unknown>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
+  scrubUnsafeChildCredentials(env);
   const configured = asRecord(spec.env);
   if (!configured) {
     return env;

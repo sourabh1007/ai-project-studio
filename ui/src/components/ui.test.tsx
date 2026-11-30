@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { Button, Modal, StatusBadge } from './ui.js';
+import { Button, Modal, StatusBadge, TRANSIENT_ERROR_MS, TransientErrorText } from './ui.js';
 import { PageVisibility } from '../app/page-cache.js';
 
 it('does not leave a cached hidden page modal or focus trap over the active screen', () => {
@@ -206,5 +206,34 @@ describe('Modal', () => {
     expect(screen.queryByRole('dialog', { name: 'Inner modal' })).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Outer modal' })).toBeInTheDocument();
     expect(openNested).toHaveFocus();
+  });
+});
+
+describe('TransientErrorText', () => {
+  it('hides itself after a while, holds while hovered and can be dismissed early', () => {
+    vi.useFakeTimers();
+    try {
+      const onDismiss = vi.fn();
+      const view = render(<TransientErrorText error="Cannot move a group into its own subtree" onDismiss={onDismiss} />);
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Cannot move a group into its own subtree');
+      fireEvent.mouseEnter(alert);
+      act(() => { vi.advanceTimersByTime(TRANSIENT_ERROR_MS * 2); });
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      fireEvent.mouseLeave(alert);
+      act(() => { vi.advanceTimersByTime(TRANSIENT_ERROR_MS); });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+
+      view.rerender(<TransientErrorText error={null} onDismiss={onDismiss} />);
+      view.rerender(<TransientErrorText error="Failed to move item." onDismiss={onDismiss} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(onDismiss).toHaveBeenCalledTimes(2);
+      view.rerender(<TransientErrorText error={null} onDismiss={onDismiss} />);
+      expect(view.container).toBeEmptyDOMElement();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

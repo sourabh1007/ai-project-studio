@@ -69,6 +69,14 @@ export function createMcpRoutes(deps: McpControllerDeps): Route[] {
       },
     },
     {
+      method: 'post',
+      path: '/mcp/providers/:providerId/apply-to-sessions',
+      handler: async (req) => {
+        if (!deps.mcp.applyToRunningSessions) throw new ValidationError('Restarting running sessions is not supported by this MCP manager.');
+        return { status: 200, body: await deps.mcp.applyToRunningSessions(req.params.providerId) };
+      },
+    },
+    {
       method: 'get',
       path: '/mcp/bridge-health',
       handler: (req) => {

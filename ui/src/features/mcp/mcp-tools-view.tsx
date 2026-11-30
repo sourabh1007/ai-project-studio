@@ -34,7 +34,7 @@ export function McpToolsView({ providerId, serverName, onOpenAuth, onBackgroundE
     },
     onCompleted: () => {
       setError(null);
-      setNotice('Tool inventory refreshed. Authorization for individual tools remains unverified.');
+      setNotice('Signed in. The server listed its tools; some tools may still require additional permissions.');
     },
     onBackgroundError,
   });
@@ -42,7 +42,7 @@ export function McpToolsView({ providerId, serverName, onOpenAuth, onBackgroundE
   useEffect(() => {
     const request = ++epoch.current;
     const knownChallenge = initial.current?.authState
-      ? initial.current.authState.state === 'required' || initial.current.authState.state === 'expired'
+      ? ['required', 'expired', 'rejected'].includes(initial.current.authState.state)
       : initial.current?.toolDiscovery?.authRequired === true;
     if (mode === 'auth' && revision === 0 && initial.current && (
       initial.current.authState?.interrupted
@@ -77,8 +77,11 @@ export function McpToolsView({ providerId, serverName, onOpenAuth, onBackgroundE
   const tools = server?.tools ?? [];
   const failed = Boolean(error) || discovery?.status === 'failed';
   const authRequired = server?.authState
-    ? server.authState.state === 'required' || server.authState.state === 'expired'
+    ? ['required', 'expired', 'rejected'].includes(server.authState.state)
     : discovery?.authRequired === true;
+  const authHeadline = server?.authState?.state === 'rejected' ? 'Sign-in rejected'
+    : server?.authState?.state === 'expired' ? 'Sign-in expired' : 'Authentication required';
+  const connected = !loading && !authRequired && discovery?.status === 'ok';
   const showAuth = mode === 'auth';
   const canConnect = server?.authentication?.supported === true && authRequired;
   const authPending = authentication.job?.status === 'pending';
@@ -100,11 +103,11 @@ export function McpToolsView({ providerId, serverName, onOpenAuth, onBackgroundE
     <div className="mcp-tools-modal" aria-busy={loading || authentication.busy || authPending}>
       <div className="mcp-tools-modal-head">
         <div className="mcp-tools-status-main">
-          <p className="mcp-tools-status" role="status">
-            {loading ? showAuth ? 'Checking authentication...' : 'Loading tools...' : authPending ? 'Waiting for sign-in...'
-              : authRequired ? 'Authentication required'
+          <p className={`mcp-tools-status${connected ? ' is-ok' : !loading && (authRequired || failed) ? ' is-failed' : ''}`} role="status">
+            {loading ? showAuth ? 'Checking sign-in...' : 'Loading tools...' : authPending ? 'Waiting for sign-in...'
+              : authRequired ? authHeadline
               : failed ? 'Tool discovery failed' : discovery?.status === 'ok'
-                ? showAuth ? 'Tool inventory checked; tool authorization unverified.' : 'Available tools'
+                ? showAuth ? `Connected — signed in and listed ${tools.length} tool${tools.length === 1 ? '' : 's'}.` : 'Available tools'
                   : showAuth && canConnect ? 'Ready to connect' : 'Check unavailable'}
           </p>
           {!showAuth && !loading && tools.length > 0 && <span className="mcp-tools-count-chip">
@@ -142,7 +145,7 @@ export function McpToolsView({ providerId, serverName, onOpenAuth, onBackgroundE
       )}
       {!loading && discovery?.message && <details open={failed || authRequired}><summary>Details</summary><p className="field-hint">{discovery.message}</p></details>}
       {showAuth && !loading && discovery?.status === 'ok' && !authRequired && (
-        <p className="field-hint">This check listed tools without verifying permission to call them. IDE account sign-in and the native CLI's service-specific sign-in are separate.</p>
+        <p className="field-hint">Some tools may still require additional permissions when they are called.</p>
       )}
       {!showAuth && authRequired && onRequestAuth && <Button variant="danger" onClick={onRequestAuth}>Open authentication</Button>}
       {showAuth && canConnect && !authPending && (

@@ -36,7 +36,7 @@ export function bluebirdReviewLaunch(servers: readonly McpServerEntry[], runtime
   const entry = servers.find((server) => server.origin === 'agency-built-in' &&
     (server.spec.type ?? server.builtinName) === 'bluebird' &&
     !server.catalog && !server.configurationConflict && server.enabled !== false &&
-    server.authState?.state !== 'required' && server.authState?.state !== 'expired');
+    server.authState?.state !== 'required' && server.authState?.state !== 'expired' && server.authState?.state !== 'rejected');
   if (!entry) return null;
   const resolved = runtime.resolve(entry.builtinName!, entry.spec);
   if (!resolved.supported) return null;

@@ -22,9 +22,19 @@ describe('mcp-auth-observation-repo', () => {
     db.close();
   });
 
+  it('round-trips a rejected observation within the existing state constraint', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    const value = observation({ state: 'rejected', message: 'HTTP 401' });
+    createMcpAuthObservationRepo(db).put('rejected', value);
+    expect(db.prepare('SELECT state, rejected FROM mcp_auth_observations').get()).toEqual({ state: 'required', rejected: 1 });
+    expect(createMcpAuthObservationRepo(db).load()).toEqual([{ key: 'rejected', state: value }]);
+    db.close();
+  });
+
   it('upgrades old observation rows without losing their recorded state', () => {
     const db = createDatabase({ databasePath: ':memory:' });
     db.exec('ALTER TABLE mcp_auth_observations DROP COLUMN interrupted');
+    db.exec('ALTER TABLE mcp_auth_observations DROP COLUMN rejected');
     db.prepare('INSERT INTO mcp_auth_observations (key, state, checked_at, message, recorded_at) VALUES (?, ?, ?, ?, ?)')
       .run('legacy', 'required', null, 'Existing challenge', 'before upgrade');
     applySchema(db);

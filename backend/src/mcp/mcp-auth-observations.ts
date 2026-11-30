@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { McpServerEntry, McpToolInspection } from './mcp-contract.js';
-import { nativeAuthenticationInterrupted, nativeAuthenticationRequired, nativeCredentialsExpired, NATIVE_AUTH_INTERRUPTED_MESSAGE } from './native-mcp-auth.js';
+import { nativeAuthenticationInterrupted, nativeAuthenticationRejected, nativeAuthenticationRequired, nativeCredentialsExpired, NATIVE_AUTH_INTERRUPTED_MESSAGE } from './native-mcp-auth.js';
 
 function normalized(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalized);
@@ -24,6 +24,9 @@ export function observedMcpAuth(result: McpToolInspection, checkedAt: string): N
   };
   if (nativeCredentialsExpired(result.message, result.output)) return {
     state: 'expired', checkedAt, message: 'The native process explicitly reported expired credentials. No expiry time was inferred.',
+  };
+  if (nativeAuthenticationRejected(result.message, result.output)) return {
+    state: 'rejected', checkedAt, message: 'The server rejected the credentials it was given (HTTP 401/403). Sign in again or check your access to this service.',
   };
   if (nativeAuthenticationRequired(result.message, result.output)) return {
     state: 'required', checkedAt, message: 'The native process explicitly requested authentication.',

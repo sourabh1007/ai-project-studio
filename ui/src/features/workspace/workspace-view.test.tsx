@@ -326,6 +326,43 @@ it('shows recorded session details on demand without inventing model or exit inf
   expect(details).toHaveTextContent('Recorded status');
 });
 
+it('scrolls a clipped tab fully into view when it becomes active', async () => {
+  const scrollBy = vi.fn();
+  const strip = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains('tabs')) return { left: 0, right: 500 } as DOMRect;
+    return (this.textContent?.includes('Other') ? { left: 450, right: 650 } : { left: 0, right: 200 }) as DOMRect;
+  });
+  Object.defineProperty(HTMLElement.prototype, 'scrollBy', { configurable: true, value: scrollBy });
+  try {
+    mount({ tabs: [sessionTab, featureTab(other)], activeId: sessionTab.id, splitId: null });
+    await screen.findByText('Terminal session');
+    scrollBy.mockClear();
+    fireEvent.click(screen.getByRole('tab', { name: /Other/ }));
+    await waitFor(() => expect(scrollBy).toHaveBeenCalledWith({ left: 174, behavior: 'smooth' }));
+  } finally {
+    strip.mockRestore();
+    rect.mockRestore();
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollBy');
+  }
+});
+
+it('keeps a console mounted while another tab is shown, so returning never reconnects it', async () => {
+  const view = mount({ tabs: [sessionTab, featureTab(other)], activeId: sessionTab.id, splitId: null });
+  const terminal = await screen.findByText('Terminal session');
+  fireEvent.click(screen.getByRole('tab', { name: /Other/ }));
+  expect(await screen.findByText('Dashboard other')).toBeInTheDocument();
+  const parked = view.container.querySelector('.session-editor')!;
+  expect(parked).toHaveClass('is-parked');
+  expect(parked).toHaveAttribute('aria-hidden', 'true');
+  expect(parked.hasAttribute('inert')).toBe(true);
+  expect(parked).toContainElement(terminal);
+  fireEvent.click(screen.getByRole('tab', { name: /Child session/ }));
+  await waitFor(() => expect(view.container.querySelector('.session-editor')).not.toHaveClass('is-parked'));
+  expect(screen.getByText('Terminal session')).toBe(terminal);
+  expect(screen.queryByText('Dashboard other')).not.toBeInTheDocument();
+});
+
 it('fullscreens a tab without remounting its console, toggles both panels and restores the normal layout', async () => {
   localStorage.setItem('cw-history-pane-open', 'true');
   const view = mount({ tabs: [sessionTab, featureTab(other)], activeId: sessionTab.id, splitId: 'feature:other' });

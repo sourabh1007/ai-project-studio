@@ -572,15 +572,16 @@ interface TabDef {
   label: string;
 }
 
+// Editable settings first, then Appearance, then informational pages.
 const TABS: TabDef[] = [
-  { id: 'health', label: 'System' },
-  { id: 'appearance', label: 'Appearance' },
   { id: 'cli', label: 'Tools & CLIs' },
   { id: 'prompts', label: 'Prompts & Commands' },
   { id: 'metasession', label: 'Metasession' },
-  { id: 'network', label: 'Network' },
   { id: 'context', label: 'Workspace context' },
   { id: 'config', label: 'Configuration' },
+  { id: 'appearance', label: 'Appearance' },
+  { id: 'network', label: 'Network' },
+  { id: 'health', label: 'System' },
 ];
 
 export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesRequest?: number; capacityRequest?: number } = {}) {
@@ -593,7 +594,7 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
   const [drafts, setDrafts] = usePersistentState('cw-settings-drafts', {}, {
     validate: isSettingsDraftStore,
   });
-  const [tab, setTab] = useState<TabId>('health');
+  const [tab, setTab] = useState<TabId>(TABS[0]!.id);
   useEffect(() => { if (capacityRequest !== undefined) setTab('metasession'); }, [capacityRequest]);
   const [promptAnchor, setPromptAnchor] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -811,8 +812,9 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
           <CollapsibleCard
             id="appearance-main"
             title="Appearance"
-            subtitle="Theme, density, and other visual preferences."
-            keywords={['theme', 'dark', 'light', 'density', 'font', 'color']}
+            subtitle="Theme, colors, fonts, console and a live preview."
+            defaultOpen
+            keywords={['theme', 'dark', 'light', 'density', 'font', 'color', 'console', 'terminal', 'preview']}
           >
             <AppearanceSection embedded />
           </CollapsibleCard>

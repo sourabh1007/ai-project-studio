@@ -26,7 +26,14 @@ export type WorkspaceTab =
       attachmentId: string;
       feature: Feature;
     }
-  | { kind: 'repo'; id: string; label: string; repo: Repository };
+  | { kind: 'repo'; id: string; label: string; repo: Repository }
+  /** Review a session's working changes (or, in `preview` mode, its pull request preview); `path` is the file shown. */
+  | { kind: 'changes'; id: string; label: string; session: Session; path: string | null; mode?: 'preview' };
+
+/** The one Changes tab id per session. */
+export function changesTabId(sessionId: string, mode?: 'preview'): string {
+  return `${mode === 'preview' ? 'preview' : 'changes'}:${sessionId}`;
+}
 
 export interface WorkspaceTabsState {
   tabs: WorkspaceTab[];
@@ -203,6 +210,8 @@ function isWorkspaceTab(value: unknown): value is WorkspaceTab {
       );
     case 'repo':
       return isRepository(value.repo);
+    case 'changes':
+      return isSession(value.session) && isNullableString(value.path) && (value.mode === undefined || value.mode === 'preview');
     default:
       return false;
   }
@@ -404,7 +413,7 @@ export function removeFeatureWorkspaceTabs(
   const tabs = state.tabs
     .filter((tab) =>
       tab.kind === 'repo' ||
-      !deleted.has(tab.kind === 'session' ? tab.session.featureId : tab.feature.id),
+      !deleted.has('session' in tab ? tab.session.featureId : tab.feature.id),
     )
     .map((tab) => tab.kind === 'pr-review-tracker'
       ? { ...tab, prs: tab.prs.filter((pr) => !deleted.has(pr.featureId)) }
@@ -417,7 +426,7 @@ export function removeSessionWorkspaceTabs(
   sessionId: string,
 ): WorkspaceTabsState {
   return buildState(
-    state.tabs.filter((tab) => tab.kind !== 'session' || tab.session.id !== sessionId),
+    state.tabs.filter((tab) => !('session' in tab) || tab.session.id !== sessionId),
     state.activeId,
     state.splitId,
   );
@@ -558,11 +567,19 @@ function reconcileTab(
   if (!session) {
     return null;
   }
+  if (tab.kind === 'changes') {
+    return { ...tab, session, label: changesTabLabel(session.name?.trim() || null, tab.label, tab.mode) };
+  }
   return {
     ...tab,
     session,
     label: session.name?.trim() || tab.label,
   };
+}
+
+/** "Changes · <session>", keeping the previous label when the session is unnamed. */
+export function changesTabLabel(sessionName: string | null, previous: string, mode?: 'preview'): string {
+  return sessionName ? `${mode === 'preview' ? 'PR preview' : 'Changes'} · ${sessionName}` : previous;
 }
 
 export function reconcileWorkspaceTabsState(

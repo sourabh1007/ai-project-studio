@@ -797,6 +797,7 @@ body,
 body {
   font-family: var(--font-sans);
   font-size: var(--fs-body);
+  font-weight: var(--weight-regular);
   line-height: var(--lh-body);
   color: var(--text);
   background: var(--bg);

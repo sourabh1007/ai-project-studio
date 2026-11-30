@@ -760,6 +760,14 @@ describe('createApiClient', () => {
     expect(calls[0][1]?.body).toBe(JSON.stringify({ arguments: '--organization example' }));
   });
 
+  it('restarts running provider sessions through the explicit apply route', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({ restartedSessions: 2, failedSessions: 0 }));
+    const client = createApiClient({ fetchImpl });
+    await expect(client.applyMcpToRunningSessions('agency')).resolves.toEqual({ restartedSessions: 2, failedSessions: 0 });
+    expect(calls[0][0]).toBe('/api/mcp/providers/agency/apply-to-sessions');
+    expect(calls[0][1]?.method).toBe('POST');
+  });
+
   it('loads cached native command options using encoded server identity', async () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse({ options: [], examples: [] }));
     const client = createApiClient({ fetchImpl });
@@ -1170,6 +1178,36 @@ describe('createApiClient', () => {
 
     expect(calls[0][0]).toBe('/api/sessions/s1/files');
     expect(calls[0][1]?.method ?? 'GET').toBe('GET');
+  });
+
+  it('reads and acts on a session\'s working changes', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({}));
+    const client = createApiClient({ fetchImpl });
+    await client.getWorkingChanges('s 1');
+    await client.getWorkingChanges('s1', { scanUntracked: true });
+    await client.getWorkingFileDiff('s1', 'docs/a b.md');
+    await client.applyWorkingHunk('s1', { path: 'a', hunkId: 'h', token: 't', action: 'stage' });
+    await client.applyWorkingFile('s1', { path: 'a', action: 'revert' });
+    await client.applyWorkingFiles('s1', { paths: ['a'], action: 'stage' });
+    await client.undoWorkingChange('s1', 'u1');
+    await client.commitWorkingChanges('s1', 'msg');
+    await client.getPullRequestPreview('s1');
+    await client.getPreviewFileDiff('s1', 'a b.ts');
+    expect(calls.map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual([
+      'GET /api/sessions/s%201/changes',
+      'GET /api/sessions/s1/changes?untracked=all',
+      'GET /api/sessions/s1/changes/diff?path=docs%2Fa%20b.md',
+      'POST /api/sessions/s1/changes/hunk',
+      'POST /api/sessions/s1/changes/file',
+      'POST /api/sessions/s1/changes/files',
+      'POST /api/sessions/s1/changes/undo',
+      'POST /api/sessions/s1/changes/commit',
+      'GET /api/sessions/s1/changes/preview',
+      'GET /api/sessions/s1/changes/preview/diff?path=a%20b.ts',
+    ]);
+    expect(calls[3][1]?.body).toBe(JSON.stringify({ path: 'a', hunkId: 'h', token: 't', action: 'stage' }));
+    expect(calls[6][1]?.body).toBe(JSON.stringify({ undoId: 'u1' }));
+    expect(calls[7][1]?.body).toBe(JSON.stringify({ message: 'msg' }));
   });
 
   it('reads workspace shared context without a scopeId query', async () => {

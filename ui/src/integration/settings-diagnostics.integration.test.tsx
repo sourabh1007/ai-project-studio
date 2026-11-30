@@ -174,7 +174,11 @@ describe('Settings renderer journeys', () => {
     };
 
     const first = renderSettings(api);
-    expect(await screen.findByText('Software updates')).toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual([
+      'Tools & CLIs', 'Prompts & Commands', 'Metasession', 'Workspace context', 'Configuration',
+      'Appearance', 'Network', 'System',
+    ]);
+    expect(screen.getByRole('tab', { name: 'Tools & CLIs' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText('Agency CLI')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Tools & CLIs' }));
@@ -201,11 +205,7 @@ describe('Settings renderer journeys', () => {
     expect(appearance).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reset to defaults' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
-    fireEvent.click(
-      within(screen.getByRole('radiogroup', { name: 'Text size' })).getByRole('radio', {
-        name: 'Large',
-      }),
-    );
+    fireEvent.change(screen.getByRole('combobox', { name: 'Text size' }), { target: { value: 'large' } });
     expect(JSON.parse(window.localStorage.getItem('cw-ui-prefs') ?? '{}')).toMatchObject({
       textSize: 'large',
     });
@@ -217,18 +217,19 @@ describe('Settings renderer journeys', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'System' }));
     expect(await screen.findByRole('heading', { name: 'Diagnostics & recovery' })).toBeInTheDocument();
+    expect(screen.getByText('Software updates')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Retained clipboard images' })).toBeInTheDocument();
     expect(await screen.findByText('No retained clipboard images.')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Review worktrees' })).toBeInTheDocument();
     expect(await screen.findByText(/review\/42/)).toBeInTheDocument();
-    expect(retainedList).toHaveBeenCalledTimes(2);
+    expect(retainedList).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.getByText('No review worktrees on disk.')).toBeInTheDocument());
     expect(api.removeWorktree).toHaveBeenCalledWith(worktrees.length === 0
       ? 'C:\\repo\\.ai-worktrees\\review-42'
       : worktrees[0].path);
-    expect(api.listWorktrees).toHaveBeenCalledTimes(3);
+    expect(api.listWorktrees).toHaveBeenCalledTimes(2);
 
     first.unmount();
     renderSettings(api);
@@ -239,10 +240,7 @@ describe('Settings renderer journeys', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Claude Code settings' }));
     expect(screen.getByRole('button', { name: 'Use Claude Code' })).toBeEnabled();
     fireEvent.click(await screen.findByRole('tab', { name: 'Appearance' }));
-    expect(await screen.findByRole('radio', { name: 'Large' })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    );
+    expect(await screen.findByRole('combobox', { name: 'Text size' })).toHaveValue('large');
     expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Reset to defaults' }));
   }, 15_000);

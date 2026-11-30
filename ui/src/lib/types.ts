@@ -1524,6 +1524,120 @@ export interface SessionFile {
   firstSeenAt: string;
 }
 
+/** How a path in a session's checkout differs from HEAD. */
+export type WorkingChangeKind = 'modified' | 'added' | 'deleted' | 'untracked' | 'typechange' | 'conflicted' | 'submodule';
+
+export interface WorkingFileActions {
+  hunks: boolean;
+  stage: boolean;
+  unstage: boolean;
+  revert: boolean;
+}
+
+export interface WorkingChangeFile {
+  path: string;
+  kind: WorkingChangeKind;
+  staged: boolean;
+  unstaged: boolean;
+  additions: number | null;
+  deletions: number | null;
+  binary: boolean;
+  touchedBySession: boolean;
+  actions: WorkingFileActions;
+  note: string | null;
+}
+
+export interface WorkingUndoEntry {
+  id: string;
+  label: string;
+  at: string;
+  paths: string[];
+}
+
+export interface WorkingChanges {
+  root: string;
+  branch: string | null;
+  head: string | null;
+  upstream: string | null;
+  ahead: number | null;
+  behind: number | null;
+  files: WorkingChangeFile[];
+  truncated: boolean;
+  untrackedScanned: boolean;
+  compare: { provider: 'azure-devops' | 'github'; url: string } | null;
+  undo: WorkingUndoEntry[];
+}
+
+export interface WorkingHunk {
+  id: string;
+  header: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: string[];
+}
+
+export interface WorkingFileDiff {
+  path: string;
+  kind: WorkingChangeKind;
+  token: string;
+  unstaged: WorkingHunk[];
+  staged: WorkingHunk[];
+  binary: boolean;
+  tooLarge: boolean;
+  document: { format: 'docx'; before: string; after: string } | null;
+  actions: WorkingFileActions;
+  note: string | null;
+}
+
+export type WorkingChangeAction = 'stage' | 'unstage' | 'revert';
+
+export interface WorkingActionResult {
+  diff: WorkingFileDiff;
+  undo: WorkingUndoEntry | null;
+}
+
+export interface PreviewCommit {
+  sha: string;
+  subject: string;
+  author: string;
+  at: string;
+}
+
+export interface PreviewFile {
+  path: string;
+  kind: 'added' | 'modified' | 'deleted' | 'typechange';
+  additions: number | null;
+  deletions: number | null;
+  binary: boolean;
+  /** Has edits not committed yet. */
+  uncommitted: boolean;
+  touchedBySession: boolean;
+}
+
+/** The pull request a session's checkout would open now (target branch → working tree). */
+export interface PullRequestPreview {
+  root: string;
+  branch: string | null;
+  base: string | null;
+  mergeBase: string | null;
+  commits: PreviewCommit[];
+  commitCount: number;
+  files: PreviewFile[];
+  truncated: boolean;
+  additions: number;
+  deletions: number;
+  compare: { provider: 'azure-devops' | 'github'; url: string } | null;
+}
+
+export interface PreviewFileDiff {
+  path: string;
+  hunks: WorkingHunk[];
+  binary: boolean;
+  tooLarge: boolean;
+}
+
 /** The three layers of the shared-context store, most general to most specific. */
 export type ContextScope = 'workspace' | 'repo' | 'feature';
 
@@ -1858,7 +1972,8 @@ export interface McpServerEntry {
   authentication?: McpCapability;
   commandPreview?: string;
   authState?: {
-    state: 'unknown' | 'required' | 'expired' | 'ready';
+    /** `rejected`: credentials were presented and refused (HTTP 401/403). */
+    state: 'unknown' | 'required' | 'expired' | 'rejected' | 'ready';
     checkedAt: string | null;
     message: string;
     interrupted?: boolean;
@@ -1959,6 +2074,8 @@ export interface ProviderMcpConfig {
   capabilities?: McpCapabilities;
   /** Full backend inspection budget including process cleanup overhead. */
   inspectionTimeoutMs?: number;
+  /** Set after a global built-in change: running sessions still on the previous configuration. */
+  pendingSessionRestart?: { runningSessions: number };
 }
 
 /** Add/update payload for a single MCP server entry (upsert by name). */

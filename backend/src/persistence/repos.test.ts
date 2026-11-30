@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createDatabase } from './db/connection.js';
 import { createFeatureRepo } from './feature-repo.js';
 import { createSessionRepo } from './session-repo.js';
+import { applySchema, SESSION_INLINE_PROMPT_CHARS } from './db/schema.js';
 import { createUsageRepo } from './usage-repo.js';
 import { createTranscriptRepo } from './transcript-repo.js';
 import { createSummaryRepo } from './summary-repo.js';
@@ -303,6 +304,58 @@ describe('session-repo', () => {
     db.close();
   });
 
+  it('stores oversized prompts beside the row: lists get the inline prefix, get the full prompt', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    const repo = createSessionRepo(db);
+    const huge = 'diff line\n'.repeat(SESSION_INLINE_PROMPT_CHARS);
+    const inline = huge.slice(0, SESSION_INLINE_PROMPT_CHARS);
+    repo.save(session({ id: 'meta', scope: 'internal', kind: 'meta', prompt: huge }));
+    repo.save(session({ id: 'small', prompt: 'short' }));
+    for (const listed of [repo.listAll(), repo.listByFeatureAll('f1')]) {
+      expect(listed.map((s) => s.prompt)).toEqual([inline, 'short']);
+    }
+    expect(repo.listAll()[0]).toEqual({ ...repo.get('meta'), prompt: inline });
+    expect(repo.get('meta')?.prompt).toBe(huge);
+    expect(repo.get('small')?.prompt).toBe('short');
+    // Re-saving a listed copy (only the inline prefix) keeps the full prompt.
+    repo.save({ ...repo.listAll()[0], status: 'cancelled' });
+    expect(repo.get('meta')).toMatchObject({ status: 'cancelled', prompt: huge });
+    repo.save({ ...repo.get('meta')!, prompt: 'replaced' });
+    expect(repo.get('meta')?.prompt).toBe('replaced');
+    const sidePrompts = () => (db.prepare('SELECT COUNT(*) AS n FROM session_prompts').get() as { n: number }).n;
+    expect(sidePrompts()).toBe(0);
+    repo.save(session({ id: 'a', prompt: huge }));
+    repo.save(session({ id: 'b', featureId: 'f2', prompt: huge }));
+    repo.delete('a');
+    repo.deleteByFeature('f2');
+    expect(sidePrompts()).toBe(0);
+    db.close();
+  });
+
+  it('moves oversized prompts written by older builds out of the session row once', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    const repo = createSessionRepo(db);
+    const huge = 'x'.repeat(SESSION_INLINE_PROMPT_CHARS + 10);
+    repo.save(session({ id: 'old' }));
+    db.prepare('UPDATE sessions SET prompt = ? WHERE id = ?').run(huge, 'old');
+    applySchema(db);
+    applySchema(db);
+    expect((db.prepare("SELECT length(prompt) AS n FROM sessions WHERE id = 'old'").get() as { n: number }).n).toBe(SESSION_INLINE_PROMPT_CHARS);
+    expect(repo.get('old')?.prompt).toBe(huge);
+    db.close();
+  });
+
+  it('leaves oversized prompts in place when moving them fails', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    const repo = createSessionRepo(db);
+    const huge = 'y'.repeat(SESSION_INLINE_PROMPT_CHARS + 1);
+    repo.save(session({ id: 'old' }));
+    db.prepare('UPDATE sessions SET prompt = ? WHERE id = ?').run(huge, 'old');
+    db.exec("CREATE TRIGGER fail_move BEFORE INSERT ON session_prompts BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    expect(() => applySchema(db)).toThrow(/disk full/);
+    expect(repo.get('old')?.prompt).toBe(huge);
+    db.close();
+  });
   it('listByFeatureAll includes internal metasessions for analytics', () => {
     const db = createDatabase({ databasePath: ':memory:' });
     const repo = createSessionRepo(db);

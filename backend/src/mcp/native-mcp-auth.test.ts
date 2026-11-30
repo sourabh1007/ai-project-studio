@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nativeAuthenticationPrompt, nativeAuthenticationRequired, nativeToolInspection } from './native-mcp-auth.js';
+import { nativeAuthenticationPrompt, nativeAuthenticationRejected, nativeAuthenticationRequired, nativeToolInspection } from './native-mcp-auth.js';
 
 describe('observed native authentication evidence', () => {
   it.each(['Authentication required', 'Unauthorized', 'To sign in', 'CredentialUnavailable', 'No credentials', 'Not logged in', 'Please login', 'To authenticate'])('recognizes an explicit challenge: %s', (message) => {
@@ -7,6 +7,20 @@ describe('observed native authentication evidence', () => {
   });
   it.each(['Timed out', 'Permission denied', '403 Forbidden', 'Connection refused', 'Process exited', 'credential cache loaded'])('does not infer authentication from: %s', (message) => {
     expect(nativeAuthenticationRequired(message, [])).toBe(false);
+  });
+  it.each(['Upstream rejected authentication token status=401', 'Upstream returned 403', 'HTTP 401', '401 Unauthorized', 'rejected access token'])(
+    'recognizes explicit credential rejection: %s', (line) => {
+      expect(nativeAuthenticationRejected(null, [line])).toBe(true);
+    });
+  it.each(['Timed out', 'Connection refused', 'status=500', 'listening on port 4010', 'token cache loaded'])(
+    'does not infer rejection from: %s', (line) => {
+      expect(nativeAuthenticationRejected(line, [])).toBe(false);
+    });
+  it('reports a rejected probe as needing sign-in with a specific message', () => {
+    const rejected = nativeToolInspection({ status: 'failed', message: 'MCP initialize failed', tools: [],
+      output: ['Upstream rejected authentication token status=401'] });
+    expect(rejected).toMatchObject({ authRequired: true, output: [] });
+    expect(rejected.message).toContain('rejected the credentials');
   });
   it('exposes only a recognized device challenge, without arbitrary query tokens or links', () => {
     expect(nativeAuthenticationPrompt(['To sign in, open https://microsoft.com/devicelogin and enter the code abcd12345']))

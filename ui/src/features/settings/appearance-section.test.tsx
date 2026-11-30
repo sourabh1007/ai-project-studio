@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_UI_PREFERENCES } from '../../lib/ui-preferences.js';
 import { AppearanceSection } from './appearance-section.js';
@@ -16,7 +16,7 @@ const hooks = vi.hoisted(() => ({
     radius: 'soft',
     motion: 'full',
     font: 'system',
-  },
+  } as Record<string, string>,
 }));
 
 vi.mock('../../hooks/use-theme.js', () => ({
@@ -56,8 +56,8 @@ it('renders the appearance heading by default and applies control changes', () =
   render(<AppearanceSection />);
   expect(screen.getByRole('heading', { name: 'Appearance' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('radio', { name: 'Light' }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Futuristic' }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Clarity' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Surface style' }), { target: { value: 'futuristic' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Surface style' }), { target: { value: 'clarity' } });
   fireEvent.click(screen.getByRole('radio', { name: 'Blue' }));
   fireEvent.change(screen.getByLabelText('Accent color hex value'), { target: { value: '123456' } });
   fireEvent.change(screen.getByLabelText('Accent color hex value'), { target: { value: 'nope' } });
@@ -67,47 +67,66 @@ it('renders the appearance heading by default and applies control changes', () =
   expect(hooks.prefsCalls).toContainEqual({ appearance: 'futuristic' });
   expect(hooks.prefsCalls).toContainEqual({ appearance: 'clarity' });
   expect(hooks.prefsCalls).not.toContainEqual(expect.objectContaining({ font: expect.anything() }));
-  expect(hooks.prefsCalls).not.toContainEqual(expect.objectContaining({ textSize: expect.anything() }));
   expect(hooks.prefsCalls).toContainEqual({ accent: '#123456' });
   expect(hooks.resetCalls).toHaveLength(1);
 });
 
 it('renders appearance controls without the heading when embedded', () => {
-  hooks.prefs = {
-    appearance: 'futuristic',
-    accent: '#111111',
-    textSize: 'default',
-    density: 'cozy',
-    radius: 'soft',
-    motion: 'full',
-    font: 'system',
-  };
+  hooks.prefs = { ...hooks.prefs, appearance: 'futuristic', accent: '#111111' };
   render(<AppearanceSection embedded />);
   expect(screen.queryByRole('heading', { name: 'Appearance' })).toBeNull();
-  expect(screen.getByText('Theme')).toBeInTheDocument();
-  expect(screen.getByText(/Personalize the look and feel/)).toBeInTheDocument();
+  expect(screen.getByRole('radiogroup', { name: 'Theme' })).toBeInTheDocument();
+  expect(screen.getByText(/appear in the live preview below/)).toBeInTheDocument();
   expect(screen.getByLabelText('Custom accent color')).toBeInTheDocument();
 });
 
-it('offers previewed IDE schemes, bundled fonts and console options', () => {
+it('uses compact grouped controls, previewing dropdowns and simple selects', () => {
   render(<AppearanceSection />);
-  for (const group of ['Look & colors', 'Typography', 'Layout & motion', 'Console', 'Planner quick-add']) {
+  for (const group of ['Look & colors', 'Typography', 'Layout & motion', 'Console', 'Planner quick-add', 'Live preview']) {
     expect(screen.getByRole('region', { name: group })).toBeInTheDocument();
   }
-  expect(screen.getByRole('radio', { name: 'IDE color scheme Studio default' })).toHaveAttribute('aria-checked', 'true');
-  fireEvent.click(screen.getByRole('radio', { name: 'IDE color scheme Dracula' }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Interface font Chakra Petch (sci-fi)' }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Code font Fira Code' }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Console color scheme Matrix' }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Terminal font VT323 (retro CRT)' }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Terminal line spacing Relaxed' }));
+  const pick = (dropdown: string, option: string) => {
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${dropdown}: `) }));
+    fireEvent.click(within(screen.getByRole('listbox', { name: dropdown })).getByRole('option', { name: option }));
+  };
+  expect(screen.getByRole('button', { name: 'IDE color scheme: Studio default' })).toBeInTheDocument();
+  pick('IDE color scheme', 'Dracula');
+  pick('Interface font', 'Orbitron (display)');
+  pick('Code font', 'Geist Mono');
+  pick('Console color scheme', 'Matrix');
+  pick('Terminal font', 'Silkscreen (pixel)');
+  for (const [label, value] of [['Interface weight', 'light'], ['Text size', 'large'], ['Density', 'cozy'],
+    ['Corner radius', 'round'], ['Motion', 'reduced'], ['Terminal weight', 'bold'], ['Terminal text size', 'small'],
+    ['Terminal line spacing', 'relaxed']] as const) {
+    fireEvent.change(screen.getByRole('combobox', { name: label }), { target: { value } });
+  }
   fireEvent.click(screen.getByRole('radio', { name: 'Scheme default' }));
+  fireEvent.change(screen.getByLabelText('Custom terminal text color'), { target: { value: '#ff8800' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Suggestions' }));
   expect(hooks.prefsCalls).toEqual([
-    { palette: 'dracula' }, { font: 'sci-fi' }, { codeFont: 'fira-code' }, { terminalScheme: 'matrix' },
-    { terminalFont: 'vt323' }, { terminalLineHeight: 'relaxed' }, { terminalTextColor: 'theme' },
+    { palette: 'dracula' }, { font: 'orbitron' }, { codeFont: 'geist-mono' }, { terminalScheme: 'matrix' },
+    { terminalFont: 'silkscreen' }, { fontWeight: 'light' }, { textSize: 'large' }, { density: 'cozy' },
+    { radius: 'round' }, { motion: 'reduced' }, { terminalFontWeight: 'bold' }, { terminalTextSize: 'small' },
+    { terminalLineHeight: 'relaxed' }, { terminalTextColor: 'theme' }, { terminalTextColor: '#ff8800' },
+    { plannerAutosuggest: false },
   ]);
-  const palette = document.querySelector('.palette-preview[data-palette="nord"]');
-  expect(palette).toHaveAttribute('data-theme', 'dark');
-  const matchIde = screen.getByRole('radio', { name: 'Console color scheme Match IDE' });
-  expect(matchIde.querySelector('.scheme-preview')).toHaveStyle({ background: '#0a0f1e' });
+  expect(screen.getByRole('combobox', { name: 'Interface weight' }).querySelectorAll('option')).toHaveLength(3);
+});
+
+it('previews the IDE with live tokens and the console with the resolved scheme and font', () => {
+  hooks.prefs = { ...hooks.prefs, terminalScheme: 'dracula', terminalFont: 'vt323', terminalLineHeight: 'relaxed',
+    terminalFontWeight: 'medium', terminalTextColor: '#ff8800' };
+  render(<AppearanceSection />);
+  const preview = screen.getByRole('region', { name: 'Live preview' });
+  expect(within(preview).getByRole('figure', { name: 'IDE preview' })).toHaveTextContent('Start session');
+  expect(preview.querySelectorAll('input, button, [role="checkbox"]')).toHaveLength(0);
+  expect(preview.querySelectorAll('.preview-ide-dock svg')).toHaveLength(4);
+  expect(within(preview).getByText(/Preview only/)).toBeInTheDocument();
+  const console = within(preview).getByRole('figure', { name: 'Console preview' });
+  expect(console).toHaveStyle({ background: '#282a36', color: '#ff8800', fontWeight: '500', lineHeight: '1.4' });
+  expect(console.style.fontFamily).toContain('VT323');
+  expect(console.querySelectorAll('.preview-console-ansi i')).toHaveLength(16);
+  fireEvent.click(screen.getByRole('button', { name: /^IDE color scheme: / }));
+  const nord = within(screen.getByRole('listbox', { name: 'IDE color scheme' })).getByRole('option', { name: 'Nord' });
+  expect(nord.querySelector('[data-palette="nord"]')).toHaveAttribute('data-theme', 'dark');
 });

@@ -113,6 +113,13 @@ import type {
   Session,
   SessionPrompt,
   SessionFile,
+  WorkingActionResult,
+  PreviewFileDiff,
+  PullRequestPreview,
+  WorkingChangeAction,
+  WorkingChanges,
+  WorkingFileDiff,
+  WorkingUndoEntry,
   ContextScope,
   SharedContextDoc,
   Skill,
@@ -1220,6 +1227,11 @@ export function createApiClient(options: ApiClientOptions = {}) {
         `/mcp/providers/${encodeURIComponent(providerId)}/servers/${encodeURIComponent(serverName)}/configure`,
         jsonBody(input),
       ),
+    applyMcpToRunningSessions: (providerId: string) =>
+      request<{ restartedSessions: number; failedSessions: number }>(
+        `/mcp/providers/${encodeURIComponent(providerId)}/apply-to-sessions`,
+        jsonBody({}),
+      ),
     getMcpCommandOptions: (providerId: string, serverName: string) =>
       request<McpCommandOptionsInfo>(
         `/mcp/providers/${encodeURIComponent(providerId)}/servers/${encodeURIComponent(serverName)}/options`,
@@ -1279,6 +1291,24 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request<TaggedSkill[]>(`/sessions/${sessionId}/skills`),
     listSessionFiles: (sessionId: string) =>
       request<SessionFile[]>(`/sessions/${sessionId}/files`),
+    getWorkingChanges: (sessionId: string, options: { scanUntracked?: boolean } = {}) =>
+      request<WorkingChanges>(`/sessions/${encodeURIComponent(sessionId)}/changes${options.scanUntracked ? '?untracked=all' : ''}`),
+    getWorkingFileDiff: (sessionId: string, path: string) =>
+      request<WorkingFileDiff>(`/sessions/${encodeURIComponent(sessionId)}/changes/diff?path=${encodeURIComponent(path)}`),
+    applyWorkingHunk: (sessionId: string, input: { path: string; hunkId: string; token: string; action: WorkingChangeAction }) =>
+      request<WorkingActionResult>(`/sessions/${encodeURIComponent(sessionId)}/changes/hunk`, jsonBody(input)),
+    applyWorkingFile: (sessionId: string, input: { path: string; token?: string; action: WorkingChangeAction }) =>
+      request<WorkingActionResult>(`/sessions/${encodeURIComponent(sessionId)}/changes/file`, jsonBody(input)),
+    applyWorkingFiles: (sessionId: string, input: { paths: string[]; action: 'stage' | 'revert' }) =>
+      request<{ undo: WorkingUndoEntry | null }>(`/sessions/${encodeURIComponent(sessionId)}/changes/files`, jsonBody(input)),
+    undoWorkingChange: (sessionId: string, undoId: string) =>
+      request<{ restored: string[] }>(`/sessions/${encodeURIComponent(sessionId)}/changes/undo`, jsonBody({ undoId })),
+    commitWorkingChanges: (sessionId: string, message: string) =>
+      request<{ commit: string; files: number }>(`/sessions/${encodeURIComponent(sessionId)}/changes/commit`, jsonBody({ message })),
+    getPullRequestPreview: (sessionId: string) =>
+      request<PullRequestPreview>(`/sessions/${encodeURIComponent(sessionId)}/changes/preview`),
+    getPreviewFileDiff: (sessionId: string, path: string) =>
+      request<PreviewFileDiff>(`/sessions/${encodeURIComponent(sessionId)}/changes/preview/diff?path=${encodeURIComponent(path)}`),
     getSharedContext: async (scope: ContextScope, scopeId: string) => {
       const query = scopeId ? `?scopeId=${encodeURIComponent(scopeId)}` : '';
       try {

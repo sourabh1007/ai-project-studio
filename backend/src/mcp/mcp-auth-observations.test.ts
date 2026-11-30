@@ -18,6 +18,19 @@ describe('observed native auth state', () => {
     expect(observedMcpAuth({ ...result, status: 'failed', message: 'Timed out' }, 'time').state).toBe('unknown');
     expect(observedMcpAuth({ ...result, status: 'ok', output: ['expired credentials were refreshed'] }, 'time').state).toBe('ready');
   });
+  it.each([
+    'mcp{bluebird}: Upstream rejected authentication token status=401 method=initialize',
+    'Authentication failed: Upstream returned 401 after authentication.',
+    'HTTP/1.1 403 Forbidden',
+  ])('marks presented-but-refused credentials as rejected: %s', (line) => {
+    const result = { tools: [], output: [line], message: 'MCP initialize failed' };
+    expect(observedMcpAuth({ ...result, status: 'failed' }, 'time')).toMatchObject({ state: 'rejected', checkedAt: 'time' });
+    expect(observedMcpAuth({ ...result, status: 'ok' }, 'time').state).toBe('ready');
+  });
+  it('prefers the more specific expiry wording when a refusal also reports expired credentials', () => {
+    const result = { tools: [], output: ['HTTP 401 Unauthorized: token expired'], message: 'MCP initialize failed' };
+    expect(observedMcpAuth({ ...result, status: 'failed' }, 'time').state).toBe('expired');
+  });
   it.each([false, true])('keeps interrupted native sign-in unknown even when tools/list succeeded (progress=%s)', (progress) => {
     const result = observedMcpAuth({
       status: 'ok', message: null, tools: [],

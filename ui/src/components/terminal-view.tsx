@@ -50,8 +50,13 @@ import {
   type TerminalAppearance,
 } from '../lib/ui-preferences.js';
 import { resolveTerminalScheme, terminalTheme } from '../lib/terminal-schemes.js';
+import { resizeWithoutReflow } from '../lib/terminal-reflow.js';
+import { CURSOR_SETTLED_SHOW, createCursorSettleGate } from '../lib/terminal-cursor.js';
+import { clearControlRow } from '../lib/terminal-prompt-anchor.js';
 
 type ThemeMode = 'light' | 'dark';
+/** Minimum gap between interaction-driven re-sends of the console size. */
+export const GEOMETRY_REASSERT_MS = 1000;
 interface PendingTextPaste {
   controller: AbortController;
   timeout?: number;
@@ -81,7 +86,7 @@ function requestTerminalFont(appearance: TerminalAppearance): Promise<unknown> |
   const fonts = document.fonts;
   if (typeof fonts?.load !== 'function') return undefined;
   const family = primaryFontFamily(appearance.fontFamily);
-  return fonts.load(`${appearance.fontSize}px "${family}"`).catch(() => undefined);
+  return fonts.load(`${appearance.fontWeight} ${appearance.fontSize}px "${family}"`).catch(() => undefined);
 }
 
 /** The subset of the Electron preload bridge this component uses. */
@@ -275,13 +280,15 @@ export function TerminalView({
     }
     term.options.fontFamily = appearance.fontFamily;
     term.options.fontSize = appearance.fontSize;
+    term.options.fontWeight = appearance.fontWeight;
+    term.options.fontWeightBold = appearance.fontWeightBold;
     term.options.lineHeight = appearance.lineHeight;
     term.options.theme = xtermTheme(themeModeRef.current, appearanceRef.current);
     // The same guarded path must update both xterm and the PTY grid. A direct
     // FitAddon call here resized only the renderer, and bypassed replay/drag.
     appearanceFitRef.current?.();
     void requestTerminalFont(appearanceRef.current)?.then(() => appearanceFitRef.current?.());
-  }, [appearance.fontFamily, appearance.fontSize, appearance.lineHeight, appearance.foreground, appearance.scheme, appearance.palette]);
+  }, [appearance.fontFamily, appearance.fontSize, appearance.fontWeight, appearance.fontWeightBold, appearance.lineHeight, appearance.foreground, appearance.scheme, appearance.palette]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -306,6 +313,8 @@ export function TerminalView({
       altClickMovesCursor: false,
       fontFamily: appearanceRef.current.fontFamily,
       fontSize: appearanceRef.current.fontSize,
+      fontWeight: appearanceRef.current.fontWeight,
+      fontWeightBold: appearanceRef.current.fontWeightBold,
       lineHeight: appearanceRef.current.lineHeight,
       letterSpacing: 0,
       allowProposedApi: true,
@@ -476,6 +485,14 @@ export function TerminalView({
         window.clearTimeout(id);
       }
     };
+    // Draw the caret only where the CLI settles it; see lib/terminal-cursor.
+    const cursorGate = createCursorSettleGate({
+      schedule: scheduleTimeout,
+      cancel: cancelTrackedTimeout,
+      show: () => { if (!disposed) term.write(CURSOR_SETTLED_SHOW); },
+    });
+    term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => cursorGate.mode(params, true));
+    term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => cursorGate.mode(params, false));
 
     const base = resolveApiBase(
       typeof window !== 'undefined' ? window.__CW_API_BASE__ : undefined,
@@ -624,7 +641,7 @@ export function TerminalView({
         return false;
       }
       try {
-        fit.fit();
+        resizeWithoutReflow(term, () => fit.fit());
         return true;
       } catch {
         /* xterm throws if measured before layout; ignore and retry */
@@ -765,6 +782,40 @@ export function TerminalView({
       });
       rafIds.push(id);
     });
+
+    // Keep the clear-input control inside the console, at the right end of the
+    // CLI's input line (bottom row when none is visible), like a text field's
+    // clear button, instead of in a reserved gutter beside the console.
+    let clearPlacementScheduled = false;
+    const placeClearInput = () => {
+      const viewport = host.parentElement;
+      const button = viewport?.querySelector<HTMLElement>('.terminal-clear-input');
+      const screen = host.querySelector<HTMLElement>('.xterm-screen');
+      if (!viewport || !button || !screen || term.rows <= 0) return;
+      const buffer = term.buffer.active;
+      const rows = Array.from({ length: term.rows }, (_, row) =>
+        buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '');
+      const cellWidth = screen.clientWidth / term.cols;
+      const covered = Math.ceil((screen.getBoundingClientRect().right - button.getBoundingClientRect().left) / cellWidth);
+      const cursor = { x: buffer.cursorX, y: buffer.baseY + buffer.cursorY - buffer.viewportY };
+      // Never cover typed text or the caret: move above/below the input line, or hide.
+      const row = clearControlRow(rows, term.cols, Number.isFinite(covered) && covered > 0 ? covered : 3, cursor);
+      button.style.visibility = row === null ? 'hidden' : '';
+      if (row === null) return;
+      const cell = screen.clientHeight / term.rows;
+      const offset = screen.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      button.style.top = `${Math.max(0, offset + row * cell + (cell - button.offsetHeight) / 2)}px`;
+    };
+    const scheduleClearPlacement = () => {
+      if (clearPlacementScheduled) return;
+      clearPlacementScheduled = true;
+      rafIds.push(requestAnimationFrame(() => {
+        clearPlacementScheduled = false;
+        if (!disposed) placeClearInput();
+      }));
+    };
+    const renderSub = term.onRender(scheduleClearPlacement);
+    const termResizeSub = term.onResize(scheduleClearPlacement);
 
     const pasteGuard = createPasteGuard();
     let clipboardMounted = true;
@@ -1096,11 +1147,30 @@ export function TerminalView({
       // Occlusion, sleep/resume or a display change can leave the GPU canvas
       // stale without changing CSS size, so nothing else would repaint it.
       refreshViewport();
+      reassertSize();
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') repaintViewport();
+      if (document.visibilityState === 'visible') {
+        repaintViewport();
+        reassertSize();
+      }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    // Keep the CLI drawing at the width of the console in use. Another console on
+    // the same session (a pop-out window) can resize the PTY; a CLI wider than
+    // this console wraps every row, leaving its scrollbar mid-console when the
+    // user scrolls. Re-send this console's size on interaction, throttled; the
+    // server ignores an unchanged size. Capture phase sends it before xterm turns
+    // a scroll into keys, so the CLI redraws at the right width first.
+    let lastReassert = Number.NEGATIVE_INFINITY;
+    function reassertSize() {
+      const now = Date.now();
+      if (now - lastReassert < GEOMETRY_REASSERT_MS) return;
+      lastReassert = now;
+      delivery.reassertGeometry();
+    }
+    const interactionTypes = ['wheel', 'keydown'] as const;
+    for (const type of interactionTypes) host.addEventListener(type, reassertSize, { capture: true, passive: true });
     let refocusTimer: number | undefined;
     const onHostMouseDown = () => {
       // Start of a fresh interaction: reset the copy-on-select capture so a
@@ -1108,6 +1178,7 @@ export function TerminalView({
       selectedDuringDrag = false;
       lastSelection = '';
       dragActive = true;
+      reassertSize();
       // Defer so xterm's own selection/focus handling runs first.
       cancelTrackedTimeout(refocusTimer);
       refocusTimer = scheduleTimeout(() => {
@@ -1238,7 +1309,7 @@ export function TerminalView({
             if (disposed) return;
             if (message.cols > 0 && message.rows > 0) {
               try {
-                term.resize(message.cols, message.rows);
+                resizeWithoutReflow(term, () => term.resize(message.cols, message.rows));
               } catch {
                 /* xterm may reject before layout; the fit burst still recovers */
               }
@@ -1259,7 +1330,7 @@ export function TerminalView({
           beginReplayBarrier();
           if (message.cols > 0 && message.rows > 0) {
             try {
-              term.resize(message.cols, message.rows);
+              resizeWithoutReflow(term, () => term.resize(message.cols, message.rows));
             } catch {
               /* xterm may reject before layout; the fit burst still recovers */
             }
@@ -1350,6 +1421,7 @@ export function TerminalView({
       resolutionQuery?.removeEventListener('change', onResolutionChange);
       window.removeEventListener('focus', refocus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      for (const type of interactionTypes) host.removeEventListener(type, reassertSize, { capture: true });
       window.removeEventListener('mouseup', onDocumentMouseUp);
       host.removeEventListener('mousedown', onHostMouseDown);
       host.removeEventListener('contextmenu', onContextMenu);
@@ -1368,6 +1440,8 @@ export function TerminalView({
       dataSub.dispose();
       selectionSub.dispose();
       scrollSub.dispose();
+      renderSub.dispose();
+      termResizeSub.dispose();
       ws.onopen = null;
       ws.onmessage = null;
       ws.onclose = null;

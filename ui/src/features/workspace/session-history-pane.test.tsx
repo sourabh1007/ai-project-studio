@@ -32,6 +32,22 @@ afterEach(() => {
 });
 
 describe('prompt history search', () => {
+  it('switches between Preview, History and Changes, Preview first', async () => {
+    localStorage.clear();
+    const preview = vi.fn((visible: boolean) => <p>preview {String(visible)}</p>);
+    const view = render(<SessionHistoryPane sessionId="s1" previewPanel={preview} changesPanel={() => <p>changes view</p>} />);
+    const group = screen.getByRole('group', { name: 'Session panel view' });
+    expect(within(group).getAllByRole('button').map((button) => button.textContent?.trim())).toEqual(['Preview', 'History', 'Changes']);
+    fireEvent.click(within(group).getByRole('button', { name: 'Preview' }));
+    expect(screen.getByText('preview true')).toBeInTheDocument();
+    view.rerender(<SessionHistoryPane sessionId="s1" changesPanel={() => <p>changes view</p>} />);
+    expect(screen.queryByText(/preview/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'History' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
+    view.rerender(<SessionHistoryPane sessionId="s1" previewPanel={preview} />);
+    expect(within(screen.getByRole('group', { name: 'Session panel view' })).queryByRole('button', { name: 'Changes' })).toBeNull();
+    await screen.findByText('preview true');
+  });
   it('hides the fullscreen history panel completely and cancels polling without overwriting its saved normal state', async () => {
     localStorage.setItem('cw-history-pane-open', 'true');
     const changed = vi.fn();

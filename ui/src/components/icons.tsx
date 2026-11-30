@@ -35,7 +35,14 @@ import {
   Folder,
   FolderGit2,
   FolderInput,
+  GitBranch,
+  GitCompareArrows,
   GitPullRequest,
+  FileDiff,
+  Undo2,
+  Rows2,
+  ExternalLink,
+  GitCommitHorizontal,
   GripVertical,
   Gauge,
   History,
@@ -150,6 +157,13 @@ export const PopInIcon = makeIcon(PictureInPicture);
 export const CollapseSidebarIcon = makeIcon(PanelLeftClose);
 export const CollapseRightPanelIcon = makeIcon(PanelRightClose);
 export const SplitViewIcon = makeIcon(Columns2);
+export const UnifiedViewIcon = makeIcon(Rows2);
+export const BranchIcon = makeIcon(GitBranch);
+export const CompareIcon = makeIcon(GitCompareArrows);
+export const ChangesIcon = makeIcon(FileDiff);
+export const UndoIcon = makeIcon(Undo2);
+export const ExternalLinkIcon = makeIcon(ExternalLink);
+export const CommitIcon = makeIcon(GitCommitHorizontal);
 export const CircleIcon = makeIcon(Circle);
 export const ClockIcon = makeIcon(Clock);
 export const RefreshIcon = makeIcon(RefreshCw);

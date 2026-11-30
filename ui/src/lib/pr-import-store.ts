@@ -395,6 +395,7 @@ export class PrImportStore {
           description: `Reviewing ${job.batchSize} pull requests from ${job.repoName}.\n\nImport reference: ${meta.token}`,
           repoId: job.repoId,
           parentFeatureId: job.parentFeatureId,
+          parentGroupId: job.parentGroupId,
         }, { operationKey: `pr-import-parent-${meta.token}` });
       } catch (error) {
         // Server/gateway failures can lose a committed response too.
@@ -450,7 +451,8 @@ export class PrImportStore {
           }
         },
         parent?.id ?? job.parentFeatureId,
-        job.parentGroupId,
+        // A batch's parent already sits in the group; its PRs nest under it.
+        parent ? null : job.parentGroupId,
         job.importOptions,
       );
       if (!this.current(id, attempt, epoch)) return;

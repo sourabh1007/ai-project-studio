@@ -26,6 +26,7 @@ function deps(): ApiRoutesDeps {
     summaries: empty,
     workSummaries: empty,
     sessionFiles: empty,
+    workingChanges: empty,
     sessionSummaries: empty,
     imports: empty,
     skills: empty,
@@ -145,6 +146,11 @@ describe('createApiRoutes', () => {
     const routes = createApiRoutes({ ...deps(), textAttachments: {} as never });
     expect(routes.some((route) => route.method === 'post' && route.path === '/sessions/:sessionId/text-attachments')).toBe(true);
   });
+  it('registers working-change review routes only when the service is injected', () => {
+    const without = createApiRoutes({ ...deps(), workingChanges: undefined });
+    expect(without.some((route) => route.path === '/sessions/:sessionId/changes')).toBe(false);
+    expect(createApiRoutes(deps()).some((route) => route.path === '/sessions/:sessionId/changes')).toBe(true);
+  });
   it('registers source-aware skill usage routes when their store is injected', () => {
     const routes = createApiRoutes({
       ...deps(), skillUsage: { usage: {} as never, config: { maxEvents: 5000 } },
@@ -198,6 +204,7 @@ describe('createApiRoutes', () => {
       'get /mcp/providers/:providerId/servers/:serverName/authentication/:jobId',
       'delete /mcp/providers/:providerId/servers/:serverName/authentication/:jobId',
       'post /mcp/providers/:providerId/servers/:serverName/configure',
+      'post /mcp/providers/:providerId/apply-to-sessions',
       'get /mcp/bridge-health',
       'get /mcp/providers',
       'get /mcp/providers/:providerId/servers',
@@ -219,6 +226,15 @@ describe('createApiRoutes', () => {
       'get /features/:featureId/summary',
       'get /features/:featureId/work-summary',
       'get /sessions/:sessionId/files',
+      'get /sessions/:sessionId/changes',
+      'get /sessions/:sessionId/changes/diff',
+      'get /sessions/:sessionId/changes/preview',
+      'get /sessions/:sessionId/changes/preview/diff',
+      'post /sessions/:sessionId/changes/hunk',
+      'post /sessions/:sessionId/changes/file',
+      'post /sessions/:sessionId/changes/files',
+      'post /sessions/:sessionId/changes/undo',
+      'post /sessions/:sessionId/changes/commit',
       'post /features/:featureId/sessions/:sessionId/summary',
       'get /features/:featureId/sessions/:sessionId/summary',
       'get /importable-sessions',

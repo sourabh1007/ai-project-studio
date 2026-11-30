@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useAnimatedPresence } from '../../hooks/use-motion.js';
 import { useApi } from '../../app/api-context.js';
 import { useStartupPending } from '../../app/desktop-lifecycle.js';
 import {
+  ChangesIcon,
+  PullRequestIcon,
   CheckIcon,
   ChevronIcon,
   CircleIcon,
@@ -40,6 +42,13 @@ interface SessionHistoryPaneProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   hideCollapsed?: boolean;
+  /**
+   * Renders the session's Changes panel. When given, the pane shows a
+   * History | Changes switch; `visible` is true while the Changes view is shown.
+   */
+  changesPanel?: (visible: boolean) => ReactNode;
+  /** Renders the session's pull request preview, shown as the first switch option. */
+  previewPanel?: (visible: boolean) => ReactNode;
 }
 
 /** How often the pane re-polls so new prompts and status changes appear live. */
@@ -418,9 +427,11 @@ function PromptList({
  * The list re-polls so new prompts and status changes appear without a manual
  * refresh. The open/closed state is persisted.
  */
-export function SessionHistoryPane({ sessionId, pollTimeoutMs = POLL_TIMEOUT_MS, open: controlledOpen, onOpenChange, hideCollapsed = false }: SessionHistoryPaneProps) {
+export function SessionHistoryPane({ sessionId, pollTimeoutMs = POLL_TIMEOUT_MS, open: controlledOpen, onOpenChange, hideCollapsed = false, changesPanel, previewPanel }: SessionHistoryPaneProps) {
   const api = useApi();
   const [savedOpen, setSavedOpen] = usePersistentState('cw-history-pane-open', true);
+  const [savedView, setSideView] = usePersistentState<'preview' | 'history' | 'changes'>('cw-side-pane-view', 'history');
+  const sideView = (savedView === 'changes' && changesPanel) || (savedView === 'preview' && previewPanel) ? savedView : 'history';
   const open = controlledOpen ?? savedOpen;
   const setOpen = (next: boolean) => controlledOpen === undefined ? setSavedOpen(next) : onOpenChange?.(next);
   const historyPresence = useAnimatedPresence(open, '--motion-panel-duration');
@@ -442,7 +453,7 @@ export function SessionHistoryPane({ sessionId, pollTimeoutMs = POLL_TIMEOUT_MS,
   const retry = () => setReloadTick((tick) => tick + 1);
   const detailOpen = selected !== null;
   const [expanded, setExpanded] = useState(false);
-  const historyVisible = (!hideCollapsed || open) && (open || expanded || detailOpen);
+  const historyVisible = (!hideCollapsed || open) && ((open && sideView === 'history') || expanded || detailOpen);
   useStartupPending(Boolean(sessionId) && historyVisible && loading);
   const [query, setQuery] = useState('');
   const needle = query.trim().toLowerCase();
@@ -575,6 +586,25 @@ export function SessionHistoryPane({ sessionId, pollTimeoutMs = POLL_TIMEOUT_MS,
       {historyPresence.present && (
         <div className={`history-pane-body${historyPresence.exiting ? ' is-exiting' : ''}`}
           aria-hidden={!open || undefined} ref={(node) => { node?.toggleAttribute('inert', !open); }}>
+          {(changesPanel || previewPanel) && (
+            <div className="side-pane-tabs" role="group" aria-label="Session panel view">
+              {previewPanel && (
+                <button type="button" aria-pressed={sideView === 'preview'} onClick={() => setSideView('preview')}
+                  title="What a pull request from this session would contain">
+                  <PullRequestIcon size={13} /> Preview
+                </button>
+              )}
+              <button type="button" aria-pressed={sideView === 'history'} onClick={() => setSideView('history')}>
+                <ClockIcon size={13} /> History
+              </button>
+              {changesPanel && (
+                <button type="button" aria-pressed={sideView === 'changes'} onClick={() => setSideView('changes')}>
+                  <ChangesIcon size={13} /> Changes
+                </button>
+              )}
+            </div>
+          )}
+          {sideView === 'preview' && previewPanel ? previewPanel(open) : sideView === 'changes' && changesPanel ? changesPanel(open) : <>
           <div className="history-pane-header">
             <span className="history-pane-count" aria-live="polite">{resultLabel}</span>
             <div className="history-pane-actions">
@@ -609,6 +639,7 @@ export function SessionHistoryPane({ sessionId, pollTimeoutMs = POLL_TIMEOUT_MS,
               onRetry={retry}
             />
           </div>
+          </>}
         </div>
       )}
       {expanded && (

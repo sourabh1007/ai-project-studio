@@ -305,6 +305,15 @@ describe('session-controller', () => {
     expect(result.body).toEqual([]);
   });
 
+  it('never reads history for internal Review Board metasessions', async () => {
+    const internal = { ...session, id: 'meta1', kind: 'meta', scope: 'internal' } as Session;
+    const h = harness(Promise.resolve(session), undefined, { listAll: [internal] });
+    const result = await pick(h.routes, 'get', '/features/:featureId/sessions')(
+      req({ params: { featureId: 'fX' }, query: { includeInternal: 'true' } }),
+    );
+    expect(result.body).toEqual([internal]);
+  });
+
   it('gets a session by id', async () => {
     const h = harness(Promise.resolve(session));
     const result = await pick(h.routes, 'get', '/sessions/:id')(

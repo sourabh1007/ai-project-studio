@@ -24,7 +24,8 @@ export interface McpServerEntry {
   description?: string;
   commandPreview?: string;
   authState?: {
-    state: 'unknown' | 'required' | 'expired' | 'ready';
+    /** `rejected`: credentials were presented and refused (HTTP 401/403). */
+    state: 'unknown' | 'required' | 'expired' | 'rejected' | 'ready';
     checkedAt: string | null;
     message: string;
     interrupted?: boolean;
@@ -68,6 +69,8 @@ export interface ProviderMcpConfig {
   servers: McpServerEntry[];
   notices?: string[];
   capabilities?: McpCapabilities;
+  /** Set after a global built-in change: running sessions still on the previous configuration. */
+  pendingSessionRestart?: { runningSessions: number };
 }
 
 /** Input to add or update a single MCP server entry (upsert by name). */

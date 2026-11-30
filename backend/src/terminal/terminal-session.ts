@@ -256,6 +256,9 @@ export function createTerminalSession(
     markInputPending: () => settleInputReadiness('pending'),
     resize: (nextCols, nextRows) => {
       if (inputReadiness === 'closed') throw new Error('Terminal is closed');
+      // Consoles re-send their size on interaction to correct drift; an
+      // unchanged size must not make the CLI redraw.
+      if (nextCols === cols && nextRows === rows) return;
       cols = nextCols;
       rows = nextRows;
       pty.resize(nextCols, nextRows);

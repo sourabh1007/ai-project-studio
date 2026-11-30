@@ -5,6 +5,12 @@ export interface SessionRepo {
   /** Insert or update a session by id. */
   save(session: Session): void;
   get(id: string): Session | null;
+  /**
+   * List reads return long prompts cut to their inline prefix (see
+   * `SESSION_INLINE_PROMPT_CHARS`); {@link get} returns the full prompt.
+   * Saving a listed copy keeps the stored full prompt, but prefer saving a
+   * session read with {@link get}.
+   */
   listByFeature(featureId: string): Session[];
   /**
    * Every session for a feature including internal-scope ones (e.g. PR review

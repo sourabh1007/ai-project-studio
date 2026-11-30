@@ -331,6 +331,47 @@ export function ErrorText({ error }: { error: string | null }) {
   return <p className="error-text" role="alert">{error}</p>;
 }
 
+/** How long an action error stays before fading out; hover or focus holds it. */
+export const TRANSIENT_ERROR_MS = 5000;
+
+/**
+ * An action error (e.g. a rejected move) that animates in, fades out on its
+ * own after {@link TRANSIENT_ERROR_MS} and can be dismissed early. Hovering or
+ * focusing it pauses the countdown so it can be read. `onDismiss` clears the
+ * caller's error state once the exit animation finishes.
+ */
+export function TransientErrorText({ error, onDismiss, durationMs = TRANSIENT_ERROR_MS }: {
+  error: string | null;
+  onDismiss: () => void;
+  durationMs?: number;
+}) {
+  const [shown, setShown] = useState(error);
+  const [visible, setVisible] = useState(Boolean(error));
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (error) setShown(error);
+    setVisible(Boolean(error));
+  }, [error]);
+  useEffect(() => {
+    if (!visible || held) return;
+    const timer = window.setTimeout(() => setVisible(false), durationMs);
+    return () => window.clearTimeout(timer);
+  }, [visible, held, shown, durationMs]);
+  const presence = useAnimatedPresence(visible, '--motion-panel-duration', onDismiss);
+  if (!presence.present || !shown) return null;
+  return (
+    <p className={`error-text transient-error${presence.exiting ? ' is-exiting' : ''}`} role="alert"
+      onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
+      <span className="transient-error-text">{shown}</span>
+      <button type="button" className="transient-error-close" aria-label="Dismiss error" title="Dismiss"
+        onClick={() => { setHeld(false); setVisible(false); }}>
+        <CloseIcon size={12} />
+      </button>
+    </p>
+  );
+}
+
 /**
  * The grip affordance on a draggable row.
  *

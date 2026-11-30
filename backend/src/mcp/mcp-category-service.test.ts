@@ -158,6 +158,61 @@ describe('MCP categories and observational reads', () => {
     s.jobs.close();
   });
 
+  it('marks an explicit 401 rejection as rejected and offers authentication', async () => {
+    const s = nativeSetup();
+    s.resolve.mockReturnValue({ supported: true, canonicalName: 'ado', launch: { command: 'agency.exe', args: ['mcp', 'ado'] } });
+    s.inspect.mockResolvedValueOnce({ status: 'failed', message: 'MCP initialize failed', tools: [],
+      output: ['mcp{bluebird}: Upstream rejected authentication token status=401 method=initialize'] });
+    const entry = await s.service.inspectServer('agency', 'global-builtins:ado');
+    expect(entry.authState).toMatchObject({ state: 'rejected' });
+    expect(entry.toolDiscovery).toMatchObject({ authRequired: true });
+    expect(entry.authentication!.supported).toBe(true);
+    s.jobs.close();
+  });
+
+  it('shares one probe between concurrent checks of the same server', async () => {
+    const s = nativeSetup();
+    s.resolve.mockReturnValue({ supported: true, canonicalName: 'ado', launch: { command: 'agency.exe', args: ['mcp', 'ado'] } });
+    let release!: (value: Awaited<ReturnType<McpToolInspector['inspect']>>) => void;
+    s.inspect.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    const first = s.service.inspectServer('agency', 'global-builtins:ado');
+    const second = s.service.inspectServer('agency', 'global-builtins:ado');
+    await vi.waitFor(() => expect(s.inspect).toHaveBeenCalledOnce());
+    release(good);
+    expect(await first).toBe(await second);
+    await s.service.inspectServer('agency', 'global-builtins:ado');
+    expect(s.inspect).toHaveBeenCalledTimes(2);
+    s.jobs.close();
+  });
+
+  it('never shares or caches a probe of a configuration that changed while it ran', async () => {
+    const s = nativeSetup();
+    let release!: (value: Awaited<ReturnType<McpToolInspector['inspect']>>) => void;
+    s.inspect.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    const stale = s.service.inspectServer('agency', 'global-builtins:ado');
+    await vi.waitFor(() => expect(s.inspect).toHaveBeenCalledOnce());
+    await s.service.setServerEnabled!('agency', 'global-builtins:ado', true);
+    const fresh = s.service.inspectServer('agency', 'global-builtins:ado');
+    release(good);
+    await stale;
+    await fresh;
+    expect(s.inspect).toHaveBeenCalledTimes(2);
+    s.jobs.close();
+  });
+
+  it('does not cache a stale result for status reports after a configuration change', async () => {
+    const s = nativeSetup();
+    let release!: (value: Awaited<ReturnType<McpToolInspector['inspect']>>) => void;
+    s.inspect.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    const stale = s.service.inspectServer('agency', 'global-builtins:ado');
+    await vi.waitFor(() => expect(s.inspect).toHaveBeenCalledOnce());
+    await s.service.setServerEnabled!('agency', 'global-builtins:ado', true);
+    release(good);
+    await stale;
+    expect((await s.service.serverStatus('agency', 'global-builtins:ado')).status).toBe('unsupported');
+    s.jobs.close();
+  });
+
   it('reuses observations across equivalent canonical alias configurations while keeping distinct profiles separate', async () => {
     const s = nativeSetup();
     const declaration = { mcps: { builtins: {
@@ -484,51 +539,44 @@ describe('MCP categories and observational reads', () => {
     expect(s.files.write).not.toHaveBeenCalled();
   });
 
-  describe('applies global built-in changes to running sessions', () => {
-    it('reports restarted sessions and a recycled pool after a toggle', async () => {
-      const apply = vi.fn(async () => ({ restartedSessions: 2, recycledPool: true }));
+  describe('applying global built-in changes to running sessions', () => {
+    it('saves without restarting sessions and reports how many still use the previous setting', async () => {
+      const apply = vi.fn(async () => ({ restartedSessions: 2, failedSessions: 0 }));
+      const s = withSetup({}, { applyGlobalBuiltinChange: apply, countAffectedSessions: () => 3 });
+      const toggled = await s.service.setServerEnabled!('agency', 'catalog:kusto', false);
+      expect(toggled.pendingSessionRestart).toEqual({ runningSessions: 3 });
+      const configured = await s.service.configureBuiltin!('agency', 'catalog:ado', { arguments: '--organization mine' });
+      expect(configured.pendingSessionRestart).toEqual({ runningSessions: 3 });
+      expect(apply).not.toHaveBeenCalled();
+    });
+
+    it('reports zero running sessions when the composition root cannot count them', async () => {
+      const s = withSetup();
+      const config = await s.service.setServerEnabled!('agency', 'catalog:kusto', false);
+      expect(config.pendingSessionRestart).toEqual({ runningSessions: 0 });
+    });
+
+    it('restarts running sessions only on an explicit request', async () => {
+      const apply = vi.fn(async () => ({ restartedSessions: 2, failedSessions: 1 }));
       const s = withSetup({}, { applyGlobalBuiltinChange: apply });
-      const config = await s.service.setServerEnabled!('agency', 'catalog:kusto', false);
+      await expect(s.service.applyToRunningSessions!('agency')).resolves.toEqual({ restartedSessions: 2, failedSessions: 1 });
       expect(apply).toHaveBeenCalledWith('agency');
-      expect(config.notices!.join(' ')).toContain('restarted 2 running sessions and recycled the warm metasession pool');
-      expect(config.notices!.join(' ')).toContain('takes effect right away');
+      await expect(withSetup().service.applyToRunningSessions!('agency')).rejects.toThrow(/not supported/);
+      await expect(s.service.applyToRunningSessions!('unknown')).rejects.toThrow(/Unknown MCP category/);
     });
 
-    it('uses singular wording for a single restarted session without a pool', async () => {
-      const s = withSetup({}, { applyGlobalBuiltinChange: async () => ({ restartedSessions: 1, recycledPool: false }) });
-      const config = await s.service.setServerEnabled!('agency', 'catalog:kusto', false);
-      const text = config.notices!.join(' ');
-      expect(text).toContain('restarted 1 running session ');
-      expect(text).not.toContain('recycled the warm metasession pool');
-    });
-
-    it('reports only a recycled pool when no sessions needed restarting', async () => {
-      const s = withSetup({}, { applyGlobalBuiltinChange: async () => ({ restartedSessions: 0, recycledPool: true }) });
-      const config = await s.service.setServerEnabled!('agency', 'catalog:kusto', false);
-      const text = config.notices!.join(' ');
-      expect(text).toContain('recycled the warm metasession pool');
-      expect(text).not.toContain('restarted');
-    });
-
-    it('states that nothing needed restarting when no work was affected', async () => {
-      const s = withSetup({}, { applyGlobalBuiltinChange: async () => ({ restartedSessions: 0, recycledPool: false }) });
-      const config = await s.service.configureBuiltin!('agency', 'catalog:ado', { arguments: '--organization mine' });
-      expect(config.notices!.join(' ')).toContain('No running sessions needed restarting');
-    });
-
-    it('surfaces an actionable notice when applying the change to sessions fails', async () => {
-      const s = withSetup({}, { applyGlobalBuiltinChange: async () => { throw new Error('boom'); } });
-      const config = await s.service.setServerEnabled!('agency', 'catalog:kusto', false);
-      const text = config.notices!.join(' ');
-      expect(text).toContain('applying it to running sessions failed: boom');
-      expect(text).toContain('Restart the affected sessions');
-    });
-
-    it('stringifies a non-Error failure in the actionable notice', async () => {
-      // eslint-disable-next-line @typescript-eslint/only-throw-error
-      const s = withSetup({}, { applyGlobalBuiltinChange: async () => { throw 'plain failure'; } });
-      const config = await s.service.setServerEnabled!('agency', 'catalog:kusto', false);
-      expect(config.notices!.join(' ')).toContain('applying it to running sessions failed: plain failure');
+    it('shares one restart pass between overlapping requests', async () => {
+      let finish!: (value: { restartedSessions: number; failedSessions: number }) => void;
+      const apply = vi.fn(() => new Promise<{ restartedSessions: number; failedSessions: number }>((resolve) => { finish = resolve; }));
+      const s = withSetup({}, { applyGlobalBuiltinChange: apply });
+      const first = s.service.applyToRunningSessions!('agency');
+      const second = s.service.applyToRunningSessions!('agency');
+      finish({ restartedSessions: 1, failedSessions: 0 });
+      expect(await first).toBe(await second);
+      expect(apply).toHaveBeenCalledOnce();
+      apply.mockResolvedValueOnce({ restartedSessions: 0, failedSessions: 0 });
+      await s.service.applyToRunningSessions!('agency');
+      expect(apply).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -991,12 +1039,13 @@ describe('explicit independent probes and native tool allow-lists', () => {
   });
 
   it('bounds active probes and releases capacity after thrown failures', async () => {
-    const { service, inspect } = setup({ 'copilot.json': { mcpServers: { a: { command: 'node' } } } });
+    const { service, inspect } = setup({ 'copilot.json': { mcpServers: { a: { command: 'node' }, b: { command: 'node' } } } });
     let finish!: (value: McpToolInspection) => void;
     inspect.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const first = service.inspectServer('copilot', 'user:a');
     await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(1));
-    await expect(service.inspectServer('copilot', 'user:a')).rejects.toThrow(/capacity/);
+    await expect(service.inspectServer('copilot', 'user:b')).rejects.toThrow(/capacity/);
+    expect(service.inspectServer('copilot', 'user:a')).toBe(first);
     finish(good);
     await first;
     inspect.mockRejectedValueOnce(new Error('spawn failed'));

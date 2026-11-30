@@ -2,7 +2,7 @@ import { RefreshIcon } from '../../components/icons.js';
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { Button, ErrorText, Modal } from '../../components/ui.js';
-import type { McpServerEntry, McpCommandOptionsInfo } from '../../lib/types.js';
+import type { McpServerEntry, McpCommandOptionsInfo, ProviderMcpConfig } from '../../lib/types.js';
 import { Spinner } from '../../components/loading.js';
 import { McpCommandOptions } from './mcp-command-options.js';
 
@@ -10,7 +10,7 @@ export function McpBuiltinSetup({ providerId, server, onClose, onConfigured }: {
   providerId: string;
   server: McpServerEntry;
   onClose: () => void;
-  onConfigured: () => void;
+  onConfigured: (result: ProviderMcpConfig) => void;
 }) {
   const api = useApi();
   const [args, setArgs] = useState('');
@@ -63,9 +63,9 @@ export function McpBuiltinSetup({ providerId, server, onClose, onConfigured }: {
     setBusy(true);
     setError(null);
     try {
-      await api.configureMcpBuiltin(providerId, server.name, { arguments: args.trim() });
+      const result = await api.configureMcpBuiltin(providerId, server.name, { arguments: args.trim() });
       setSaved(true);
-      onConfigured();
+      onConfigured(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -114,7 +114,7 @@ export function McpBuiltinSetup({ providerId, server, onClose, onConfigured }: {
         {!canConfigure && <ErrorText error="This entry cannot be configured from the IDE." />}
         <ErrorText error={error} />
         {busy && <div className="mcp-operation-progress"><Spinner size={22} label="Running configuration command" /><span>Running setup and verifying saved settings...</span></div>}
-        {saved && <p className="mcp-notice" role="status">Saved. Use Tools or Auth on the server card.</p>}
+        {saved && <p className="mcp-notice" role="status">Saved. Checking its sign-in on the server card.</p>}
         <div className="row modal-actions">
           <Button variant="ghost" disabled={busy} onClick={onClose}>{saved ? 'Done' : 'Cancel'}</Button>
           {!saved && <Button type="submit" loading={busy} disabled={!canConfigure}>

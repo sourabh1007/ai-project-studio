@@ -9,11 +9,15 @@ import {
   DEFAULT_UI_PREFERENCES,
   DENSITIES,
   FONTS,
+  FONT_GROUPS,
+  FONT_WEIGHTS,
   MOTIONS,
   RADII,
   TEXT_SIZES,
   TERMINAL_FONTS,
+  TERMINAL_FONT_GROUPS,
   TERMINAL_TEXT_SIZES,
+  UI_FONT_WEIGHTS,
   accentColor,
   deriveCssVariables,
   fontStack,
@@ -518,6 +522,29 @@ describe('terminal preferences', () => {
     expect(primaryFontFamily(fontStack('system'))).toBe('Segoe UI');
   });
 
+  it('applies interface and terminal weights and groups every offered font exactly once', () => {
+    const light = deriveCssVariables({ ...DEFAULT_UI_PREFERENCES, fontWeight: 'light' }, 'dark');
+    expect([light['--weight-regular'], light['--weight-medium'], light['--weight-semibold']]).toEqual(['300', '500', '600']);
+    const medium = deriveCssVariables({ ...DEFAULT_UI_PREFERENCES, fontWeight: 'medium' }, 'dark');
+    expect(medium['--weight-regular']).toBe('500');
+    expect(deriveCssVariables(DEFAULT_UI_PREFERENCES, 'light')['--weight-regular']).toBe('400');
+    expect(normalizeUiPreferences({ fontWeight: 'bold', terminalFontWeight: 'bold' }))
+      .toMatchObject({ fontWeight: 'regular', terminalFontWeight: 'bold' });
+    expect(normalizeUiPreferences({ fontWeight: 'light', terminalFontWeight: 'heavy' }))
+      .toMatchObject({ fontWeight: 'light', terminalFontWeight: 'regular' });
+    expect(UI_FONT_WEIGHTS).not.toContain('bold');
+    for (const [weight, normal, bold] of [['light', 300, 600], ['regular', 400, 700], ['medium', 500, 700], ['bold', 700, 800]] as const) {
+      expect(terminalAppearance({ ...DEFAULT_UI_PREFERENCES, terminalFontWeight: weight }))
+        .toMatchObject({ fontWeight: normal, fontWeightBold: bold });
+    }
+    expect(FONT_WEIGHTS).toEqual(['light', 'regular', 'medium', 'bold']);
+    expect(new Set(FONTS).size).toBe(FONTS.length);
+    expect(new Set(TERMINAL_FONTS).size).toBe(TERMINAL_FONTS.length);
+    expect(FONT_GROUPS.flatMap((group) => group.fonts)).toEqual(FONTS);
+    expect(TERMINAL_FONT_GROUPS.flatMap((group) => group.fonts)).toEqual(TERMINAL_FONTS);
+    for (const font of [...FONTS, ...TERMINAL_FONTS]) expect(optionLabel(font)).not.toBe(font);
+  });
+
   it('declares a bundled face for every bundled font family it offers', () => {
     const fontsCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'styles', 'fonts.css'), 'utf8');
     const bundled: Record<string, string> = {
@@ -526,6 +553,13 @@ describe('terminal preferences', () => {
       'Source Code Pro Variable': 'source-code-pro', 'IBM Plex Mono': 'ibm-plex-mono', 'Ubuntu Mono': 'ubuntu-mono',
       'Victor Mono Variable': 'victor-mono', 'Space Mono': 'space-mono', 'Share Tech Mono': 'share-tech-mono',
       VT323: 'vt323', 'Press Start 2P': 'press-start-2p',
+      'IBM Plex Sans Variable': 'ibm-plex-sans', 'Geist Variable': 'geist', 'Manrope Variable': 'manrope',
+      'Outfit Variable': 'outfit', 'Lexend Variable': 'lexend', 'Exo 2 Variable': 'exo-2',
+      'Orbitron Variable': 'orbitron', 'Atkinson Hyperlegible': 'atkinson-hyperlegible', Rajdhani: 'rajdhani',
+      'Geist Mono Variable': 'geist-mono', 'Red Hat Mono Variable': 'red-hat-mono',
+      'Martian Mono Variable': 'martian-mono', 'Azeret Mono Variable': 'azeret-mono',
+      'Noto Sans Mono Variable': 'noto-sans-mono', 'Atkinson Hyperlegible Mono Variable': 'atkinson-hyperlegible-mono',
+      'Courier Prime': 'courier-prime', Silkscreen: 'silkscreen', 'Major Mono Display': 'major-mono-display',
     };
     const offered = [...FONTS.map(fontStack), ...TERMINAL_FONTS.map(monoFontStack)].map(primaryFontFamily);
     for (const family of offered.filter((name) => name in bundled)) {

@@ -44,7 +44,7 @@ import { featureColor } from '../../lib/feature-color.js';
 import { sessionWorkTitle } from '../../lib/session-names.js';
 import { sessionDotClass } from '../../lib/session-status.js';
 import { providerLabel } from '../../lib/meta-model.js';
-import { Button, ConfirmDialog, DragHandle, EmptyState, ErrorText, Modal } from '../../components/ui.js';
+import { Button, ConfirmDialog, DragHandle, EmptyState, ErrorText, Modal, TransientErrorText } from '../../components/ui.js';
 import { BrandedLoader, Loader, Spinner } from '../../components/loading.js';
 import {
   ChevronIcon,
@@ -631,7 +631,8 @@ function FeatureNode({
    */
   canNestInto: (featureId: string) => boolean;
   /** Starts the PR-review flow for this feature's repository, when it has one. */
-  onStartReview?: () => void;
+  /** Imports pull requests into this feature, or into one of its groups. */
+  onStartReview?: (parentGroupId?: string | null) => void;
   treeRevision: number;
   onMoveNode: (input: MoveNodeInput, sourceFeatureId?: string) => Promise<void>;
   /** PR-review features nested under this one; rendered inside its subtree. */
@@ -1090,7 +1091,7 @@ function FeatureNode({
                     {
                       label: 'Open Pull Request',
                       icon: <PullRequestIcon size={14} />,
-                      onSelect: onStartReview,
+                      onSelect: () => onStartReview(),
                     },
                   ]
                 : []),
@@ -1265,7 +1266,12 @@ function FeatureNode({
             ordinals={ordinals}
             onMove={handleMove}
             onAddSubcategory={handleAddSubcategory}
-            onAttachPr={(parentGroupId) => setPrPickerParent(parentGroupId)}
+            onAttachPr={(parentGroupId) => {
+              // Import a reviewable PR (checkout + review) into the group, as the
+              // feature row does; a bare link is only a fallback without a repo.
+              if (onStartReview) onStartReview(parentGroupId);
+              else setPrPickerParent(parentGroupId);
+            }}
             onRenameGroup={handleRenameGroup}
             onDeleteGroup={handleDeleteGroup}
             renderGroupFeatures={renderGroupFeatures}
@@ -1303,7 +1309,7 @@ function FeatureNode({
               />
             )}
           />
-          <ErrorText error={actionError} />
+          <TransientErrorText error={actionError} onDismiss={() => setActionError(null)} />
           {childFeatures && childFeatures.length > 0 && (
             <div className="feature-child-features">
               {childFeatures.map((child) => (
@@ -1533,7 +1539,7 @@ function RepoNode({
   onDeleteFeature: (feature: Feature) => Promise<void>;
   onDeleteSession: (session: Session) => Promise<void>;
   onAddFeature: (repoId: string | null) => void;
-  onStartReview: (repo: Repository, parentFeatureId?: string | null) => void;
+  onStartReview: (repo: Repository, parentFeatureId?: string | null, parentGroupId?: string | null) => void;
   onDeleteRepo: (repo: Repository) => void;
   onRemoveScratchpad?: () => void | Promise<void>;
   onContextUpdated: (context: RepositoryContext) => void;
@@ -1641,7 +1647,7 @@ function RepoNode({
       draggingFeature={draggingFeature}
       canNestInto={canNestInto}
       onStartReview={
-        repo ? () => onStartReview(repo, feature.id) : undefined
+        repo ? (parentGroupId) => onStartReview(repo, feature.id, parentGroupId) : undefined
       }
       treeRevision={treeRevision[feature.id] ?? 0}
       onMoveNode={onMoveNode}
@@ -2000,7 +2006,7 @@ export function Explorer({
         setReveal({ nonce, repoId: tab.repo.id, featureIds: [], groupIds: [], target: `repo:${tab.repo.id}` });
         return;
       }
-      const featureId = tab.kind === 'session' ? tab.session.featureId : tab.feature.id;
+      const featureId = 'session' in tab ? tab.session.featureId : tab.feature.id;
       const current = await api.listFeatures();
       const lineage: Feature[] = [];
       let feature = current.find((entry) => entry.id === featureId);
@@ -2040,6 +2046,7 @@ export function Explorer({
   const [reviewRepo, setReviewRepo] = useState<{
     repo: Repository;
     parentFeatureId: string | null;
+    parentGroupId?: string | null;
   } | null>(null);
   const [adding, setAdding] = useState(false);
   const [targetRepoId, setTargetRepoId] = useState<string | null>(null);
@@ -2554,6 +2561,7 @@ export function Explorer({
               repo: { id: reviewRepo.repo.id, name: reviewRepo.repo.name },
               pulls,
               parentFeatureId: reviewRepo.parentFeatureId ?? null,
+              parentGroupId: reviewRepo.parentGroupId ?? null,
               batchName: bulkReviewName(),
             });
             const queueFull = result.skipped.filter((item) => item.reason === 'queue-full');
@@ -2673,7 +2681,7 @@ export function Explorer({
           progress={{ completed: Number(!repos.loading) + Number(!features.loading), total: 2 }} />}
         <ErrorText error={repos.error} />
         <ErrorText error={features.error} />
-        <ErrorText error={moveError} />
+        <TransientErrorText error={moveError} onDismiss={() => setMoveError(null)} />
         {!repos.loading &&
           !features.loading &&
           repoList.length === 0 &&
@@ -2708,8 +2716,8 @@ export function Explorer({
             onDeleteFeature={deleteFeature}
             onDeleteSession={onDeleteSession}
             onAddFeature={openFeatureForm}
-            onStartReview={(repo, parentFeatureId = null) =>
-              setReviewRepo({ repo, parentFeatureId })
+            onStartReview={(repo, parentFeatureId = null, parentGroupId = null) =>
+              setReviewRepo({ repo, parentFeatureId, parentGroupId })
             }
             onDeleteRepo={deleteRepo}
             onContextUpdated={updateContext}
@@ -2744,8 +2752,8 @@ export function Explorer({
             onDeleteFeature={deleteFeature}
             onDeleteSession={onDeleteSession}
             onAddFeature={openFeatureForm}
-            onStartReview={(repo, parentFeatureId = null) =>
-              setReviewRepo({ repo, parentFeatureId })
+            onStartReview={(repo, parentFeatureId = null, parentGroupId = null) =>
+              setReviewRepo({ repo, parentFeatureId, parentGroupId })
             }
             onDeleteRepo={deleteRepo}
             onContextUpdated={updateContext}

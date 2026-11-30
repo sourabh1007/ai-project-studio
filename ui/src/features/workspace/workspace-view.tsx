@@ -17,6 +17,9 @@ import { AiMagicIcon, ChevronIcon, CloseIcon, CollapseSidebarIcon, CollapseRight
 import { Tooltip } from '../../components/tooltip.js';
 import { useAnimatedPresence } from '../../hooks/use-motion.js';
 import { SessionHistoryPane } from './session-history-pane.js';
+import { ChangesPane } from './changes-panel.js';
+import { tabScrollDelta } from '../../lib/tab-scroll.js';
+import { PreviewPane } from './preview-panel.js';
 import { desktopBridge } from '../../lib/desktop-bridge.js';
 import { isPoppableTab, type PoppableTab } from './tab-popout.js';
 import { ErrorBoundary } from '../../components/error-boundary.js';
@@ -43,6 +46,8 @@ import {
   removeRepoWorkspaceTabs,
   removeAgentWorkspaceTabs,
   setWorkspaceSplit,
+  changesTabId,
+  changesTabLabel,
   type WorkspaceTab,
   type WorkspaceTabsState,
 } from './workspace-tabs.js';
@@ -52,6 +57,11 @@ import {
 // opening the workspace doesn't eagerly download them. Each only loads the
 // first time its tab is activated. Named exports are mapped to the default
 // shape React.lazy expects.
+/** Consoles kept mounted while another tab is shown; older ones reconnect when reopened. */
+export const MAX_PARKED_CONSOLES = 6;
+
+type SessionWorkspaceTab = Extract<WorkspaceTab, { kind: 'session' }>;
+
 const TerminalView = lazy(() =>
   import('../../components/terminal-view.js').then((m) => ({
     default: m.TerminalView,
@@ -72,6 +82,17 @@ const BulkReviewTracker = lazy(() =>
     default: m.BulkReviewTracker,
   })),
 );
+// The diff viewer (react-diff-view) only loads when a Changes tab opens.
+const ChangesView = lazy(() =>
+  import('./changes-view.js').then((m) => ({
+    default: m.ChangesView,
+  })),
+);
+const PullRequestPreviewView = lazy(() =>
+  import('./preview-view.js').then((m) => ({
+    default: m.PullRequestPreviewView,
+  })),
+);
 
 function featureTabId(featureId: string): string {
   return `feature:${featureId}`;
@@ -83,7 +104,7 @@ function repoTabId(repoId: string): string {
 
 /** The feature id a tab belongs to, for color-coding session and feature tabs. */
 function tabFeatureId(tab: WorkspaceTab): string {
-  return tab.kind === 'session'
+  return 'session' in tab
     ? tab.session.featureId
     : tab.kind === 'repo'
       ? tab.repo.id
@@ -206,6 +227,7 @@ export function WorkspaceView({
   }, [api]);
   const switchWork = useRef<{ nonce: number; work: Promise<Session | null> } | null>(null);
   const pendingSessions = useRef(new Map<string, Session>());
+  const recentConsoles = useRef<string[]>([]);
   useEffect(() => {
     if (!providerSwitch) return;
     let cancelled = false;
@@ -268,6 +290,18 @@ export function WorkspaceView({
     pendingTabFocus.current = null;
   }, [tabs, tabState.activeId]);
   const activeId = tabState.activeId;
+  // Keep the selected tab fully visible in the strip, however it was selected
+  // (the explorer, a keyboard shortcut, or a newly opened tab).
+  useLayoutEffect(() => {
+    const tab = activeId ? tabButtons.current.get(activeId)?.closest<HTMLElement>('.tab') : null;
+    const strip = tab?.closest<HTMLElement>('.tabs');
+    if (!tab || !strip || strip.clientWidth === 0) return;
+    const delta = tabScrollDelta(strip.getBoundingClientRect(), tab.getBoundingClientRect());
+    if (delta === 0) return;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      || document.documentElement.getAttribute('data-motion') === 'off';
+    strip.scrollBy({ left: delta, behavior: reduced ? 'auto' : 'smooth' });
+  }, [activeId, tabs.length]);
   const [featureRevisions, setFeatureRevisions] = useState<Record<string, number>>({});
   const refreshFeatures = useCallback((ids: Iterable<string>) => {
     const changed = [...ids];
@@ -524,6 +558,32 @@ export function WorkspaceView({
     openTab({ kind: 'session', id: session.id, label, session });
   }
 
+  /** Opens (or focuses) the session's Changes or PR preview tab, showing `path` when given. */
+  function openChanges(session: Session, path: string | null, mode?: 'preview') {
+    const name = session.name?.trim() || names[session.id]?.trim() || null;
+    const id = changesTabId(session.id, mode);
+    setTabState((prev) => {
+      const existing = prev.tabs.find((tab) => tab.id === id);
+      const keepPath = path ?? (existing?.kind === 'changes' ? existing.path : null);
+      return openWorkspaceTab(prev, {
+        kind: 'changes',
+        id,
+        label: changesTabLabel(name, existing?.label ?? (mode === 'preview' ? 'PR preview' : 'Changes'), mode),
+        session,
+        path: keepPath,
+        ...(mode ? { mode } : {}),
+      });
+    });
+  }
+
+  const selectChangesPath = useCallback((tabId: string, path: string | null) => {
+    setTabState((prev) => {
+      const tab = prev.tabs.find((item) => item.id === tabId);
+      if (tab?.kind !== 'changes' || tab.path === path) return prev;
+      return { ...prev, tabs: prev.tabs.map((item) => (item.id === tabId ? { ...tab, path } : item)) };
+    });
+  }, [setTabState]);
+
   function openFeature(feature: Feature) {
     openTab({
       kind: 'feature',
@@ -779,9 +839,18 @@ export function WorkspaceView({
   }
 
   const active = tabs.find((t) => t.id === activeId) ?? null;
-  const activeSessionId = active?.kind === 'session' ? active.session.id : null;
+  const activeSession = active?.kind === 'session' || active?.kind === 'changes' ? active.session : null;
+  const activeSessionId = activeSession?.id ?? null;
   const splitId = fullscreen ? null : tabState.splitId ?? null;
   const splitTab = splitId ? tabs.find((t) => t.id === splitId) ?? null : null;
+  // Recently viewed consoles stay mounted (parked and hidden) so switching tabs
+  // never tears down their connection and replays them from scratch.
+  if (active?.kind === 'session' && recentConsoles.current[0] !== active.id) {
+    recentConsoles.current = [active.id, ...recentConsoles.current.filter((id) => id !== active.id && tabs.some((tab) => tab.id === id))]
+      .slice(0, MAX_PARKED_CONSOLES);
+  }
+  const keptConsoles = tabs.filter((tab): tab is SessionWorkspaceTab =>
+    tab.kind === 'session' && tab.id !== splitTab?.id && recentConsoles.current.includes(tab.id));
 
   function tabDisplayLabel(tab: WorkspaceTab): string {
     if (tab.kind === 'session') {
@@ -800,10 +869,11 @@ export function WorkspaceView({
     setTabState((prev) => setWorkspaceSplit(prev, null));
   }
 
-  function renderTabBody(tab: WorkspaceTab) {
+  function renderTabBody(tab: WorkspaceTab, parked = false) {
     if (tab.kind === 'session') {
       return (
-        <div key={tab.session.id} className="session-editor">
+        <div key={tab.session.id} className={`session-editor${parked ? ' is-parked' : ''}`}
+          aria-hidden={parked || undefined} ref={(node) => { node?.toggleAttribute('inert', parked); }}>
           <Suspense fallback={<ViewSkeleton label="terminal" />}>
             {activeProvider !== undefined && tab.session.provider !== activeProvider
               ? <p>This session belongs to {tab.session.provider}. Its history is preserved. Choose that CLI to resume it.</p>
@@ -865,6 +935,19 @@ export function WorkspaceView({
         <Suspense fallback={<ViewSkeleton label="repository" />}>
           <RepoDashboard key={tab.repo.id} repo={tab.repo} />
         </Suspense>
+      );
+    }
+    if (tab.kind === 'changes') {
+      return (
+        <ErrorBoundary label={tab.mode === 'preview' ? 'PR preview' : 'Changes'}>
+          <Suspense fallback={<ViewSkeleton label="changes" />}>
+            {tab.mode === 'preview'
+              ? <PullRequestPreviewView key={tab.session.id} session={tab.session} path={tab.path}
+                onSelectPath={(path) => selectChangesPath(tab.id, path)} />
+              : <ChangesView key={tab.session.id} session={tab.session} path={tab.path}
+                onSelectPath={(path) => selectChangesPath(tab.id, path)} />}
+          </Suspense>
+        </ErrorBoundary>
       );
     }
     if (tab.kind === 'pr-review-tracker') {
@@ -1207,8 +1290,9 @@ export function WorkspaceView({
               </div>
             )}
             <div className="pane-content">
+              {keptConsoles.map((tab) => renderTabBody(tab, tab.id !== active?.id))}
               {active ? (
-                renderTabBody(active)
+                active.kind === 'session' && keptConsoles.includes(active) ? null : renderTabBody(active)
               ) : (
                 <div className="editor-empty">
                   <EmptyState
@@ -1279,7 +1363,15 @@ export function WorkspaceView({
         </div>
       </section>
       <SessionHistoryPane sessionId={activeSessionId} open={fullscreen ? fullscreenRightOpen : undefined}
-        onOpenChange={fullscreen ? setFullscreenRightOpen : undefined} hideCollapsed={fullscreen} />
+        onOpenChange={fullscreen ? setFullscreenRightOpen : undefined} hideCollapsed={fullscreen}
+        changesPanel={activeSession ? (visible) => (
+          <ChangesPane key={activeSession.id} sessionId={activeSession.id} active={visible}
+            onOpen={(path) => openChanges(activeSession, path)} />
+        ) : undefined}
+        previewPanel={activeSession ? (visible) => (
+          <PreviewPane key={activeSession.id} sessionId={activeSession.id} active={visible}
+            onOpen={(path) => openChanges(activeSession, path, 'preview')} />
+        ) : undefined} />
     </div>
   );
 }

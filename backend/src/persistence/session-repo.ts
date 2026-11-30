@@ -6,6 +6,7 @@ import type {
 } from '../session/session-contract.js';
 import type { SessionKind } from '../provider/provider-contract.js';
 import type { SessionRepo } from '../session/session-repo-port.js';
+import { SESSION_INLINE_PROMPT_CHARS } from './db/schema.js';
 
 interface SessionRow {
   id: string;
@@ -67,6 +68,11 @@ function intOrNull(value: number | null | undefined): number | null {
     : null;
 }
 
+/** Session columns, with `prompt` resolved to the full text kept in `session_prompts` when it was too long to store inline. */
+const FULL_COLUMNS = `s.id, s.feature_id, s.provider, s.requested_model, s.resolved_model, s.status, s.kind, s.scope,
+  COALESCE(p.prompt, s.prompt) AS prompt, s.usage_file_path, s.created_at, s.started_at, s.ended_at, s.exit_code, s.name,
+  s.group_id, s.order_index, s.seq, s.worktree_path, s.branch`;
+
 /** SQLite-backed implementation of the SessionRepo port. */
 export function createSessionRepo(db: DatabaseSync): SessionRepo {
   const upsert = db.prepare(
@@ -96,7 +102,13 @@ export function createSessionRepo(db: DatabaseSync): SessionRepo {
        group_id = excluded.group_id,
        order_index = excluded.order_index`,
   );
-  const selectOne = db.prepare('SELECT * FROM sessions WHERE id = ?');
+  const selectOne = db.prepare(`SELECT ${FULL_COLUMNS} FROM sessions s LEFT JOIN session_prompts p ON p.session_id = s.id WHERE s.id = ?`);
+  const storeFullPrompt = db.prepare('INSERT OR REPLACE INTO session_prompts (session_id, prompt) VALUES (?, ?)');
+  // A save carrying exactly the inline prefix (a listed copy) keeps the stored full prompt.
+  const dropFullPrompt = db.prepare(`DELETE FROM session_prompts WHERE session_id = ?
+    AND (SELECT prompt FROM sessions WHERE id = ?) IS NOT ?`);
+  const deletePrompt = db.prepare('DELETE FROM session_prompts WHERE session_id = ?');
+  const deletePromptsByFeature = db.prepare('DELETE FROM session_prompts WHERE session_id IN (SELECT id FROM sessions WHERE feature_id = ?)');
   const selectByFeature = db.prepare(
     `SELECT * FROM sessions
      WHERE feature_id = ? AND scope = 'feature'
@@ -122,6 +134,10 @@ export function createSessionRepo(db: DatabaseSync): SessionRepo {
 
   return {
     save(session) {
+      const oversized = session.prompt.length > SESSION_INLINE_PROMPT_CHARS;
+      const inline = oversized ? session.prompt.slice(0, SESSION_INLINE_PROMPT_CHARS) : session.prompt;
+      if (oversized) storeFullPrompt.run(session.id, session.prompt);
+      else dropFullPrompt.run(session.id, session.id, inline);
       upsert.run(
         session.id,
         session.featureId,
@@ -131,7 +147,7 @@ export function createSessionRepo(db: DatabaseSync): SessionRepo {
         session.status,
         session.kind,
         session.scope ?? 'feature',
-        session.prompt,
+        inline,
         session.usageFilePath,
         session.createdAt,
         textOrNull(session.startedAt),
@@ -178,9 +194,11 @@ export function createSessionRepo(db: DatabaseSync): SessionRepo {
       );
     },
     delete(id) {
+      deletePrompt.run(id);
       deleteOne.run(id);
     },
     deleteByFeature(featureId) {
+      deletePromptsByFeature.run(featureId);
       deleteByFeature.run(featureId);
     },
   };

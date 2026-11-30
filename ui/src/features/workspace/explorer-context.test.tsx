@@ -826,6 +826,36 @@ describe('Explorer row action trail', () => {
     } as unknown as ApiClient;
   }
 
+  it('imports a reviewable pull request into a folder instead of attaching a bare link', async () => {
+    const folder = {
+      id: 'msrc', featureId: feature.id, name: 'MSRC Work', parentGroupId: null,
+      kind: 'subcategory' as const, orderIndex: 0, createdAt: feature.createdAt, prNumber: null, prUrl: null,
+    };
+    const client = {
+      ...fullClient(),
+      listGroups: vi.fn().mockResolvedValue([folder]),
+      createGroup: vi.fn(),
+      listRepoPulls: vi.fn().mockResolvedValue([{
+        provider: 'github', number: 42, title: 'Folder import', author: 'octocat',
+        url: 'https://github.com/acme/app/pull/42', sourceBranch: 'feature/42',
+      }]),
+    };
+    const enqueue = vi.spyOn(prImportStore, 'enqueue').mockReturnValue({ accepted: ['import-1'], skipped: [] });
+    render(<ApiProvider value={client}>
+      <Explorer live={initialLiveState} activeSessionId={null} names={{}} {...callbacks} />
+    </ApiProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: `Expand ${feature.name}` }));
+    await screen.findByRole('button', { name: folder.name });
+    fireEvent.click(screen.getByRole('button', { name: `Actions for ${folder.name}` }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open Pull Request' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^#42\D/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Start review/ }));
+    await waitFor(() => expect(enqueue).toHaveBeenCalledWith(client, expect.objectContaining({
+      parentFeatureId: feature.id, parentGroupId: folder.id,
+    })));
+    expect(client.createGroup).not.toHaveBeenCalled();
+  });
+
   it('refreshes only the source and destination of a moved folder, preserving unrelated expanded branches', async () => {
     const destination = { ...feature, id: 'f2', name: 'Destination feature' };
     const unrelated = { ...feature, id: 'f3', name: 'Unrelated feature' };

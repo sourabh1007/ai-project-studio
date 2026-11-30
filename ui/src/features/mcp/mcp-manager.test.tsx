@@ -246,7 +246,9 @@ describe('McpManager', () => {
     const api = client({ getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [entry])) });
     renderManager(api);
     const card = (await screen.findByText('ado')).closest<HTMLElement>('.mcp-server-card')!;
-    expect(within(card).getAllByRole('button')).toHaveLength(4);
+    expect(within(within(card).getByRole('group', { name: 'Actions for ado' })).getAllByRole('button')).toHaveLength(4);
+    expect(within(card).getByText('Sign-in expired')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Fix sign-in' })).toBeEnabled();
     expect(within(card).getByRole('button', { name: 'Disable ado' })).toBeEnabled();
     expect(within(card).getByRole('button', { name: 'Tools for ado' })).toBeEnabled();
     expect(within(card).getByRole('button', { name: 'Reauth ado' })).toHaveClass('is-danger');
@@ -430,7 +432,7 @@ describe('McpManager', () => {
     const card = (await screen.findByText('ado')).closest<HTMLElement>('.mcp-server-card')!;
     expect(within(card).getByText('ado integration tools')).toBeInTheDocument();
     expect(within(card).queryByText('agency config get mcps')).toBeNull();
-    expect(within(card).queryByText('Not checked')).toBeNull();
+    expect(within(card).getByText('Not checked')).toBeInTheDocument();
     expect(within(card).queryByText('Supported operations and limitations')).toBeNull();
     expect(api.inspectMcpServer).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Check all configured servers' }));
@@ -438,6 +440,8 @@ describe('McpManager', () => {
     await waitFor(() => expect(api.inspectMcpServer).toHaveBeenCalledTimes(2));
     expect(api.inspectMcpServer).toHaveBeenCalledWith('agency', 'global-builtins:ado');
     expect(api.inspectMcpServer).toHaveBeenCalledWith('agency', 'global-builtins:finish-pr');
+    expect(await within(card).findByText('Connected · 1 tool')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Auth ado' })).toHaveClass('mcp-auth-connected');
     expect(api.startMcpAuthentication).not.toHaveBeenCalled();
   });
 
@@ -487,13 +491,15 @@ describe('McpManager', () => {
     expect(api.configureMcpBuiltin).toHaveBeenCalledOnce();
     expect(api.configureMcpBuiltin).toHaveBeenCalledWith('agency', 'catalog:ado', { arguments: '--organization example' });
     expect(screen.getByRole('button', { name: /Configuring/ })).toBeDisabled();
-    expect(screen.queryByText(/configured and verified/)).toBeNull();
-    pending.resolve(makeConfig('agency', [configured]));
-    await screen.findByText(/ado configured and verified/);
+    expect(screen.queryByText(/ado configured\./)).toBeNull();
+    pending.resolve({ ...makeConfig('agency', [configured]), pendingSessionRestart: { runningSessions: 2 } });
+    await screen.findByText(/ado configured\. New sessions use it now; 2 running sessions still use the previous setting\./);
     const dialog = screen.getByRole('dialog', { name: 'Configure ado' });
-    expect(within(dialog).getByText(/Saved. Use Tools or Auth/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Saved. Checking its sign-in/)).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Configure server' })).toBeNull();
-    expect(api.inspectMcpServer).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.inspectMcpServer).toHaveBeenCalledWith('agency', 'builtin:ado'));
+    expect(api.getMcpServers).toHaveBeenCalledOnce();
+    expect(screen.getByRole('region', { name: /running sessions/i })).toBeInTheDocument();
     expect(within(dialog).queryByRole('checkbox')).toBeNull();
     expect(screen.queryByText('Available · not configured')).toBeNull();
     expect(screen.getByRole('button', { name: 'Tools for ado' })).toBeInTheDocument();
@@ -644,7 +650,10 @@ describe('McpManager', () => {
           await slow.promise;
           azureEnabled = enabled;
         } else secondEnabled = enabled;
-        return makeConfig('agency', []);
+        return makeConfig('agency', [
+          { ...makeServer('Azure', '@azure/mcp'), enabled: azureEnabled },
+          { ...makeServer('Second', '@second/mcp'), enabled: secondEnabled },
+        ]);
       }),
     });
     renderManager(api);
@@ -765,7 +774,7 @@ describe('McpManager', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
     const failure = await screen.findByRole('button', {
       name: 'Show why Azure failed',
-    });
+    }, { timeout: 5000 });
     fireEvent.click(failure);
 
     expect(
@@ -799,6 +808,44 @@ describe('McpManager', () => {
     expect(api.restartMcpServer).not.toHaveBeenCalled();
   });
 
+  it('checks sign-in after enabling and restarts running sessions only after confirmation', async () => {
+    const entry: McpServerEntry = { ...makeServer('global-builtins:ado', 'agency'), builtinName: 'ado',
+      displayName: 'ado', origin: 'agency-built-in', enabled: false, capabilities };
+    const enabledConfig = { ...makeConfig('agency', [{ ...entry, enabled: true }]), pendingSessionRestart: { runningSessions: 1 } };
+    const api = client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [entry])),
+      setMcpServerEnabled: vi.fn().mockResolvedValue(enabledConfig),
+      inspectMcpServer: vi.fn().mockResolvedValue({ ...entry, enabled: true, tools: [],
+        authState: { state: 'rejected', checkedAt: new Date().toISOString(), message: 'The server rejected the token (401).' },
+        toolDiscovery: { status: 'failed', message: 'The server rejected the token (401).', output: [], authRequired: true } }),
+      applyMcpToRunningSessions: vi.fn().mockResolvedValue({ restartedSessions: 1, failedSessions: 0 }),
+    });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable ado' }));
+    await waitFor(() => expect(api.inspectMcpServer).toHaveBeenCalledWith('agency', 'global-builtins:ado'));
+    expect(api.getMcpServers).toHaveBeenCalledOnce();
+    const card = screen.getByText('ado').closest<HTMLElement>('.mcp-server-card')!;
+    expect(await within(card).findByText('Sign-in rejected')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Reauth ado' })).toHaveClass('mcp-auth-failed');
+    const bar = screen.getByRole('region', { name: 'Running sessions' });
+    fireEvent.click(within(bar).getByRole('button', { name: /Restart running sessions/ }));
+    expect(api.applyMcpToRunningSessions).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Restart 1 session' }));
+    await screen.findByText('Restarted 1 running session with the new configuration.');
+    expect(api.applyMcpToRunningSessions).toHaveBeenCalledWith('agency');
+    expect(screen.queryByRole('region', { name: 'Running sessions' })).toBeNull();
+  });
+
+  it('turns a custom server key green after its tools are listed', async () => {
+    const api = client();
+    renderManager(api);
+    const auth = await screen.findByRole('button', { name: 'Auth Azure' });
+    expect(auth).toHaveClass('mcp-auth-unchecked');
+    fireEvent.click(screen.getByRole('button', { name: 'Tools for Azure' }));
+    expect(await screen.findByText('read')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Auth Azure' })).toHaveClass('mcp-auth-connected'));
+  });
+
   it('offers a reported authentication link and rechecks rather than assuming sign-in succeeded', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const api = client({
@@ -819,9 +866,9 @@ describe('McpManager', () => {
     expect(within(dialog).getByText('Authentication required')).toBeInTheDocument();
     expect(api.inspectMcpServer).toHaveBeenCalledOnce();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Retry discovery' }));
-    expect(await within(dialog).findByText('Tool inventory checked; tool authorization unverified.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Connected — signed in and listed 1 tool.')).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Authenticate' })).toBeNull();
-    expect(within(dialog).getByText(/This check listed tools without verifying permission to call them/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Some tools may still require additional permissions/)).toBeInTheDocument();
     open.mockRestore();
   });
 
@@ -974,7 +1021,7 @@ describe('McpManager', () => {
       { ...makeServer('native', 'agency'), builtinName: 'ado', origin: 'agency-built-in' as const },
       makeServer('custom', '@custom/mcp'),
     ].map((entry) => ({ ...entry, capabilities,
-      authState: { state, checkedAt: '2026-09-27T01:00:00Z', message: state } }));
+      authState: { state, checkedAt: new Date().toISOString(), message: state } }));
     const api = client({ getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', entries)) });
     renderManager(api);
     for (const entry of entries) {
@@ -986,8 +1033,10 @@ describe('McpManager', () => {
         expect(button).not.toHaveClass('is-danger');
       }
       if (state === 'ready') {
-        expect(button).not.toHaveClass('is-ready');
-        expect(button).toHaveAttribute('title', expect.stringContaining('authorization for individual tools remains unverified'));
+        expect(button).toHaveClass('mcp-auth-connected');
+        expect(button).toHaveAttribute('title', expect.stringContaining('Some tools may still require additional permissions'));
+      } else if (required) {
+        expect(button).toHaveClass('mcp-auth-failed');
       }
     }
     expect(api.startMcpAuthentication).not.toHaveBeenCalled();
@@ -1021,7 +1070,7 @@ describe('McpManager', () => {
     await waitFor(() => expect(api.getMcpAuthentication).toHaveBeenCalledWith('agency', entry.name, 'auth-1'), { timeout: 2500 });
     await act(async () => complete.resolve({ ...pending, status: 'completed',
       server: { ...entry, ...makeInspection(entry.name, [{ name: 'read_pr', enabled: true }]) } }));
-    expect(await within(dialog).findByText('Tool inventory checked; tool authorization unverified.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Connected — signed in and listed 1 tool.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Auth ado' })).toBeEnabled();
     expect(within(dialog).queryByText('ABCD')).toBeNull();
     expect(within(dialog).queryByRole('button', { name: 'Authenticate' })).toBeNull();

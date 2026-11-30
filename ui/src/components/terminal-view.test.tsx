@@ -12,9 +12,12 @@ const h = vi.hoisted(() => ({
     refresh: ReturnType<typeof import('vitest').vi.fn>;
     reset: ReturnType<typeof import('vitest').vi.fn>;
     scrollHandlers: Array<() => void>;
+    renderHandlers: Array<() => void>;
+    lines: string[];
     selectionHandlers: Array<() => void>;
     dataHandlers: Array<(data: string) => void>;
     oscHandlers: Record<number, (data: string) => boolean>;
+    csiHandlers: Record<string, (params: Array<number | number[]>) => boolean>;
     keyHandler: ((event: KeyboardEvent) => boolean) | null;
     getSelection: ReturnType<typeof import('vitest').vi.fn>;
     hasSelection: ReturnType<typeof import('vitest').vi.fn>;
@@ -52,10 +55,17 @@ vi.mock('@xterm/xterm', () => {
     selectionHandlers: Array<() => void> = [];
     dataHandlers: Array<(data: string) => void> = [];
     oscHandlers: Record<number, (data: string) => boolean> = {};
+    csiHandlers: Record<string, (params: Array<number | number[]>) => boolean> = {};
     parser = {
       registerOscHandler: vi.fn(
         (ident: number, cb: (data: string) => boolean) => {
           this.oscHandlers[ident] = cb;
+          return disposable();
+        },
+      ),
+      registerCsiHandler: vi.fn(
+        (id: { prefix?: string; final: string }, cb: (params: Array<number | number[]>) => boolean) => {
+          this.csiHandlers[`${id.prefix ?? ''}${id.final}`] = cb;
           return disposable();
         },
       ),
@@ -84,6 +94,17 @@ vi.mock('@xterm/xterm', () => {
       this.scrollHandlers.push(cb);
       return disposable();
     });
+    renderHandlers: Array<() => void> = [];
+    onRender = vi.fn((cb: () => void) => {
+      this.renderHandlers.push(cb);
+      return disposable();
+    });
+    onResize = vi.fn(() => disposable());
+    lines: string[] = [];
+    buffer = { active: {
+      viewportY: 0,
+      getLine: (y: number) => (y < this.lines.length ? { translateToString: () => this.lines[y] } : undefined),
+    } };
     getSelection = vi.fn(() => '');
     hasSelection = vi.fn(() => false);
     clearSelection = vi.fn();
@@ -145,7 +166,7 @@ class MockWebSocket {
   }
 }
 
-import { TerminalView } from './terminal-view.js';
+import { GEOMETRY_REASSERT_MS, TerminalView } from './terminal-view.js';
 import { Modal } from './ui.js';
 import { attachmentPasteText, type ClipboardAttachmentResult } from '../lib/clipboard.js';
 import * as preferenceHooks from '../hooks/use-ui-preferences.js';
@@ -261,6 +282,30 @@ describe('TerminalView scrollback repaint', () => {
     expect(term.write.mock.calls.map(([data]) => data)).toEqual(frames);
     expect(term.reset).not.toHaveBeenCalled();
     expect(ws.send.mock.calls.map(([raw]) => JSON.parse(raw)).filter((frame) => frame.type === 'input')).toEqual([]);
+  });
+
+  it('draws the caret only where repaints settle, never at intermediate spinner positions', () => {
+    vi.useFakeTimers();
+    const view = render(<TerminalView sessionId="s1" />);
+    const term = h.term!;
+    const show = term.csiHandlers['?h']!;
+    const hide = term.csiHandlers['?l']!;
+    term.write.mockClear();
+    // Two ConPTY frames of one spinner update: parked on the spinner, then back.
+    expect(hide([25])).toBe(false);
+    expect(show([25])).toBe(true);
+    act(() => { vi.advanceTimersByTime(20); });
+    expect(hide([25])).toBe(false);
+    expect(show([25])).toBe(true);
+    act(() => { vi.advanceTimersByTime(59); });
+    expect(term.write).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(term.write).toHaveBeenCalledWith('\x1b[?25;25h');
+    expect(show([25, 25])).toBe(false);
+    expect(show([1049])).toBe(false);
+    show([25]);
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('opens diagnostics only on demand and returns to a full-height console when closed', () => {
@@ -1703,7 +1748,7 @@ describe('TerminalView scrollback repaint', () => {
         if (guard !== 'none') {
           act(() => { vi.advanceTimersByTime(800); });
           expect(h.fit!.fit).not.toHaveBeenCalled();
-          expect(ws.send.mock.calls.filter(([raw]) => JSON.parse(raw).type === 'resize')).toEqual([]);
+          expect(ws.send.mock.calls.filter(([raw]) => JSON.parse(raw).type === 'resize' && JSON.parse(raw).cols === 64)).toEqual([]);
           act(() => {
             term.hasSelection.mockReturnValue(false);
             term.selectionHandlers.forEach((handler) => handler());
@@ -1717,10 +1762,61 @@ describe('TerminalView scrollback repaint', () => {
           });
         }
         expect(h.fit!.fit).toHaveBeenCalled();
-        expect(ws.send.mock.calls.map(([raw]) => JSON.parse(raw)).filter((frame) => frame.type === 'resize'))
+        expect(ws.send.mock.calls.map(([raw]) => JSON.parse(raw)).filter((frame) => frame.type === 'resize' && frame.cols === 64))
           .toEqual([{ type: 'resize', cols: 64, rows: 18, generation: 1 }]);
       },
     );
+  it('places the clear-input control on the CLI input line, or the bottom row without one', () => {
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 1; });
+    const view = render(<TerminalView sessionId="s1" />);
+    const term = h.term!;
+    term.rows = 10;
+    const host = view.container.querySelector<HTMLElement>('.terminal-host')!;
+    const screen = document.createElement('div');
+    screen.className = 'xterm-screen';
+    Object.defineProperty(screen, 'clientHeight', { value: 200 });
+    host.appendChild(screen);
+    const button = view.container.querySelector<HTMLElement>('.terminal-clear-input')!;
+    term.lines = ['output', ' ❯ earlier prompt', '', '', '', '─────', '❯ draft', '─────', ' footer', ''];
+    act(() => term.renderHandlers.forEach((handler) => handler()));
+    expect(button.style.top).toBe('130px');
+    term.lines = ['output only'];
+    act(() => term.renderHandlers.forEach((handler) => handler()));
+    expect(button.style.top).toBe('190px');
+    view.unmount();
+    raf.mockRestore();
+  });
+  it('re-sends its size on interaction, throttled, so another console cannot leave the CLI wider', () => {
+    vi.useFakeTimers();
+    const view = render(<TerminalView sessionId="s1" />);
+    const ws = h.ws!;
+    act(() => {
+      ws.readyState = MockWebSocket.OPEN;
+      ws.onmessage?.({ data: JSON.stringify({ type: 'state', version: 2, state: 'ready', generation: 1, inputLimit: 65536 }) });
+      vi.advanceTimersByTime(800);
+    });
+    const resizes = () => ws.send.mock.calls.map(([raw]) => JSON.parse(raw)).filter((frame) => frame.type === 'resize');
+    const before = resizes().length;
+    const host = view.container.querySelector('.terminal-host')!;
+    act(() => {
+      vi.advanceTimersByTime(GEOMETRY_REASSERT_MS);
+      fireEvent.wheel(host, { deltaY: -120 });
+      fireEvent.wheel(host, { deltaY: -120 });
+      fireEvent.keyDown(host, { key: 'ArrowUp' });
+    });
+    expect(resizes()).toHaveLength(before + 1);
+    expect(resizes().at(-1)).toEqual(resizes()[before - 1]);
+    act(() => {
+      vi.advanceTimersByTime(GEOMETRY_REASSERT_MS);
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      vi.advanceTimersByTime(GEOMETRY_REASSERT_MS);
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(resizes()).toHaveLength(before + 3);
+    view.unmount();
+    vi.useRealTimers();
+  });
   it.each(['ready', 'loadingdone', 'disposed-ready'] as const)(
     'fits delayed fonts through guarded geometry synchronization (%s)', async (source) => {
       vi.useFakeTimers();

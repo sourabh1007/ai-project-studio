@@ -16,6 +16,9 @@ import {
   removeRepoWorkspaceTabs,
   removeAgentWorkspaceTabs,
   setWorkspaceSplit,
+  changesTabId,
+  changesTabLabel,
+  isWorkspaceTabsState,
   type WorkspaceTab,
 } from './workspace-tabs.js';
 
@@ -94,6 +97,40 @@ function featureTab(value: Feature): WorkspaceTab {
 function sessionTab(value: Session, label = 'Session 1'): WorkspaceTab {
   return { kind: 'session', id: value.id, label, session: value };
 }
+
+describe('changes tabs', () => {
+  const s1 = session({ id: 's1', name: 'Fix parser' });
+  const changes: WorkspaceTab = { kind: 'changes', id: changesTabId('s1'), label: 'Changes', session: s1, path: 'src/a.ts' };
+
+  it('validates persisted Changes tabs', () => {
+    expect(changesTabId('s1')).toBe('changes:s1');
+    expect(isWorkspaceTabsState({ tabs: [changes], activeId: 'changes:s1', splitId: null })).toBe(true);
+    expect(isWorkspaceTabsState({ tabs: [{ ...changes, path: null }], activeId: null })).toBe(true);
+    expect(isWorkspaceTabsState({ tabs: [{ ...changes, path: 7 }], activeId: null })).toBe(false);
+  });
+
+  it('closes with its session or feature and follows session renames', () => {
+    const state = openWorkspaceTab(openWorkspaceTab(emptyWorkspaceTabsState(), sessionTab(s1)), changes);
+    expect(removeSessionWorkspaceTabs(state, 's1').tabs).toEqual([]);
+    expect(removeFeatureWorkspaceTabs(state, 'f1').tabs).toEqual([]);
+    const renamed = reconcileWorkspaceTabsState(state, {
+      sessionsByFeature: new Map([['f1', new Map([['s1', { ...s1, name: 'Parser v2' }]])]]),
+    });
+    expect(renamed.tabs[1]).toMatchObject({ kind: 'changes', label: 'Changes · Parser v2', path: 'src/a.ts' });
+    expect(changesTabLabel(null, 'Changes')).toBe('Changes');
+  });
+
+  it('keeps a separate PR preview tab per session', () => {
+    const preview: WorkspaceTab = { ...changes, id: changesTabId('s1', 'preview'), mode: 'preview' };
+    expect(preview.id).toBe('preview:s1');
+    expect(isWorkspaceTabsState({ tabs: [changes, preview], activeId: 'preview:s1' })).toBe(true);
+    expect(isWorkspaceTabsState({ tabs: [{ ...preview, mode: 'other' }], activeId: null })).toBe(false);
+    const renamed = reconcileWorkspaceTabsState(openWorkspaceTab(emptyWorkspaceTabsState(), preview), {
+      sessionsByFeature: new Map([['f1', new Map([['s1', { ...s1, name: 'Parser v2' }]])]]),
+    });
+    expect(renamed.tabs[0]).toMatchObject({ mode: 'preview', label: 'PR preview · Parser v2' });
+  });
+});
 
 describe('workspace-tabs', () => {
   it('opens, dedupes, closes and re-selects tabs predictably', () => {

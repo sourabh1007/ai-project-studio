@@ -66,7 +66,7 @@ export function createCopilotHistoryDb(
     sessionSummaries(sessionIds) {
       return query<HistorySessionRow>(
         `SELECT s.id, s.summary,
-                (SELECT t.user_message FROM turns t
+                (SELECT substr(t.user_message, 1, 2000) FROM turns t
                    WHERE t.session_id = s.id
                    ORDER BY t.turn_index ASC LIMIT 1) AS first_user_message
          FROM sessions s WHERE s.id IN (${placeholders(sessionIds.length)})`,

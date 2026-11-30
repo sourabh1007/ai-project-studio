@@ -35,8 +35,10 @@ export function createSessionReconciler(
     reconcileOrphans() {
       const endedAt = clock.isoNow();
       let reconciled = 0;
-      for (const session of sessions.listAll()) {
-        if (isTerminal(session.status)) {
+      for (const listed of sessions.listAll()) {
+        // Listed rows carry a prompt preview; save the full row so it is never truncated.
+        const session = isTerminal(listed.status) ? null : sessions.get(listed.id);
+        if (!session) {
           continue;
         }
         sessions.save({
@@ -50,8 +52,9 @@ export function createSessionReconciler(
     },
     hideBackgroundMetaSessions() {
       let hidden = 0;
-      for (const session of sessions.listAll()) {
-        if (session.kind !== 'meta' || session.scope === 'internal') {
+      for (const listed of sessions.listAll()) {
+        const session = listed.kind === 'meta' && listed.scope !== 'internal' ? sessions.get(listed.id) : null;
+        if (!session) {
           continue;
         }
         sessions.save({ ...session, scope: 'internal' });

@@ -77,6 +77,8 @@ export interface McpService {
   startAuthentication?(providerId: string, serverName: string): Promise<import('./mcp-contract.js').McpAuthenticationJob>;
   authenticationStatus?(providerId: string, serverName: string, jobId: string): Promise<import('./mcp-contract.js').McpAuthenticationJob>;
   cancelAuthentication?(providerId: string, serverName: string, jobId: string): Promise<import('./mcp-contract.js').McpAuthenticationJob>;
+  /** Explicitly restarts running sessions so a saved global built-in change applies to them. */
+  applyToRunningSessions?(providerId: string): Promise<{ restartedSessions: number; failedSessions: number }>;
   /**
    * Current MCP config (path + servers) for a provider. This is deliberately
    * cheap: it never spawns a live MCP server, so the surface loads instantly.

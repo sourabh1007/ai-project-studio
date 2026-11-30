@@ -55,10 +55,19 @@ export type Motion = 'full' | 'reduced' | 'off';
 export type FontChoice =
   | 'system'
   | 'inter'
+  | 'geist'
+  | 'ibm-plex-sans'
+  | 'manrope'
+  | 'outfit'
+  | 'lexend'
   | 'rounded'
   | 'reading'
+  | 'atkinson'
   | 'grotesk'
   | 'sci-fi'
+  | 'exo'
+  | 'orbitron'
+  | 'rajdhani'
   | 'hacker'
   | 'mono-ui';
 
@@ -72,13 +81,24 @@ export type TerminalFont =
   | 'ibm-plex'
   | 'ubuntu-mono'
   | 'victor-mono'
+  | 'geist-mono'
+  | 'red-hat-mono'
+  | 'noto-mono'
+  | 'atkinson-mono'
+  | 'martian-mono'
+  | 'azeret-mono'
   | 'space-mono'
   | 'share-tech'
+  | 'courier-prime'
   | 'lucida'
+  | 'major-mono'
   | 'vt323'
+  | 'silkscreen'
   | 'press-start';
 export type TerminalTextSize = 'small' | 'default' | 'large' | 'x-large';
 export type TerminalLineHeight = 'tight' | 'default' | 'relaxed';
+/** Stroke weight for interface text and for terminal output. */
+export type FontWeight = 'light' | 'regular' | 'medium' | 'bold';
 
 export interface UiPreferences {
   appearance: Appearance;
@@ -90,9 +110,12 @@ export interface UiPreferences {
   radius: Radius;
   motion: Motion;
   font: FontChoice;
+  /** Interface text weight; `bold` is not offered for UI text. */
+  fontWeight: FontWeight;
   /** Monospace family for code, diffs and inline code across the IDE. */
   codeFont: TerminalFont;
   terminalFont: TerminalFont;
+  terminalFontWeight: FontWeight;
   terminalTextSize: TerminalTextSize;
   terminalLineHeight: TerminalLineHeight;
   terminalScheme: TerminalScheme;
@@ -115,8 +138,10 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   radius: 'sharp',
   motion: 'full',
   font: 'system',
+  fontWeight: 'regular',
   codeFont: 'cascadia',
   terminalFont: 'consolas',
+  terminalFontWeight: 'regular',
   terminalTextSize: 'default',
   terminalLineHeight: 'default',
   terminalScheme: 'auto',
@@ -136,33 +161,26 @@ export const TEXT_SIZES: readonly TextSize[] = [
 export const DENSITIES: readonly Density[] = ['compact', 'cozy', 'comfortable'];
 export const RADII: readonly Radius[] = ['sharp', 'soft', 'round'];
 export const MOTIONS: readonly Motion[] = ['full', 'reduced', 'off'];
-export const FONTS: readonly FontChoice[] = [
-  'system',
-  'inter',
-  'rounded',
-  'reading',
-  'grotesk',
-  'sci-fi',
-  'hacker',
-  'mono-ui',
+/** UI fonts grouped for the font dropdown; order within a group is display order. */
+export const FONT_GROUPS: ReadonlyArray<{ label: string; fonts: readonly FontChoice[] }> = [
+  { label: 'System & modern sans', fonts: ['system', 'inter', 'geist', 'ibm-plex-sans', 'manrope', 'outfit', 'lexend', 'rounded'] },
+  { label: 'Reading & accessibility', fonts: ['reading', 'atkinson'] },
+  { label: 'Techie & sci-fi', fonts: ['grotesk', 'sci-fi', 'exo', 'rajdhani', 'orbitron'] },
+  { label: 'Monospace interface', fonts: ['hacker', 'mono-ui'] },
 ];
+export const FONTS: readonly FontChoice[] = FONT_GROUPS.flatMap((group) => group.fonts);
 
-export const TERMINAL_FONTS: readonly TerminalFont[] = [
-  'consolas',
-  'jetbrains',
-  'cascadia',
-  'fira-code',
-  'source-code',
-  'ibm-plex',
-  'ubuntu-mono',
-  'victor-mono',
-  'space-mono',
-  'share-tech',
-  'lucida',
-  'vt323',
-  'press-start',
+/** Monospace fonts grouped for the code and terminal font dropdowns. */
+export const TERMINAL_FONT_GROUPS: ReadonlyArray<{ label: string; fonts: readonly TerminalFont[] }> = [
+  { label: 'Classic', fonts: ['consolas', 'cascadia', 'lucida', 'courier-prime'] },
+  { label: 'Modern coding', fonts: ['jetbrains', 'fira-code', 'source-code', 'ibm-plex', 'ubuntu-mono', 'victor-mono', 'geist-mono', 'red-hat-mono', 'noto-mono', 'atkinson-mono'] },
+  { label: 'Techie & wide', fonts: ['martian-mono', 'azeret-mono', 'space-mono', 'share-tech', 'major-mono'] },
+  { label: 'Retro & pixel', fonts: ['vt323', 'silkscreen', 'press-start'] },
 ];
-export const TERMINAL_TEXT_SIZES: readonly TerminalTextSize[] = [
+export const TERMINAL_FONTS: readonly TerminalFont[] = TERMINAL_FONT_GROUPS.flatMap((group) => group.fonts);
+export const FONT_WEIGHTS: readonly FontWeight[] = ['light', 'regular', 'medium', 'bold'];
+/** Interface text stays readable: bold is reserved for headings. */
+export const UI_FONT_WEIGHTS: readonly FontWeight[] = ['light', 'regular', 'medium'];export const TERMINAL_TEXT_SIZES: readonly TerminalTextSize[] = [
   'small',
   'default',
   'large',
@@ -229,11 +247,20 @@ const RADIUS_MAP: Record<Radius, { sm: number; md: number; lg: number }> = {
 const FONT_STACK: Record<FontChoice, string> = {
   system: "'Segoe UI', system-ui, -apple-system, sans-serif",
   inter: "'Inter Variable', 'Inter', 'Segoe UI', system-ui, sans-serif",
+  geist: "'Geist Variable', 'Geist', 'Segoe UI', system-ui, sans-serif",
+  'ibm-plex-sans': "'IBM Plex Sans Variable', 'IBM Plex Sans', 'Segoe UI', sans-serif",
+  manrope: "'Manrope Variable', 'Manrope', 'Segoe UI', sans-serif",
+  outfit: "'Outfit Variable', 'Outfit', 'Segoe UI', sans-serif",
+  lexend: "'Lexend Variable', 'Lexend', 'Segoe UI', sans-serif",
   rounded:
     "'Segoe UI Variable', 'Nunito', 'Quicksand', 'Segoe UI', system-ui, sans-serif",
   reading: "'Georgia', 'Cambria', 'Iowan Old Style', 'Times New Roman', serif",
+  atkinson: "'Atkinson Hyperlegible', 'Segoe UI', sans-serif",
   grotesk: "'Space Grotesk Variable', 'Space Grotesk', 'Segoe UI', sans-serif",
   'sci-fi': "'Chakra Petch', 'Segoe UI', system-ui, sans-serif",
+  exo: "'Exo 2 Variable', 'Exo 2', 'Segoe UI', sans-serif",
+  rajdhani: "'Rajdhani', 'Segoe UI', sans-serif",
+  orbitron: "'Orbitron Variable', 'Orbitron', 'Segoe UI', sans-serif",
   hacker: "'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
   'mono-ui': "'Cascadia Code', 'Consolas', ui-monospace, monospace",
 };
@@ -248,10 +275,19 @@ const TERMINAL_FONT_STACK: Record<TerminalFont, string> = {
   'ibm-plex': "'IBM Plex Mono', Consolas, ui-monospace, monospace",
   'ubuntu-mono': "'Ubuntu Mono', Consolas, ui-monospace, monospace",
   'victor-mono': "'Victor Mono Variable', 'Victor Mono', Consolas, monospace",
+  'geist-mono': "'Geist Mono Variable', 'Geist Mono', Consolas, monospace",
+  'red-hat-mono': "'Red Hat Mono Variable', 'Red Hat Mono', Consolas, monospace",
+  'noto-mono': "'Noto Sans Mono Variable', 'Noto Sans Mono', Consolas, monospace",
+  'atkinson-mono': "'Atkinson Hyperlegible Mono Variable', 'Atkinson Hyperlegible Mono', Consolas, monospace",
+  'martian-mono': "'Martian Mono Variable', 'Martian Mono', Consolas, monospace",
+  'azeret-mono': "'Azeret Mono Variable', 'Azeret Mono', Consolas, monospace",
   'space-mono': "'Space Mono', Consolas, ui-monospace, monospace",
   'share-tech': "'Share Tech Mono', Consolas, ui-monospace, monospace",
+  'courier-prime': "'Courier Prime', 'Courier New', monospace",
   lucida: "'Lucida Console', 'Lucida Sans Typewriter', Consolas, monospace",
+  'major-mono': "'Major Mono Display', Consolas, monospace",
   vt323: "'VT323', Consolas, ui-monospace, monospace",
+  silkscreen: "'Silkscreen', Consolas, monospace",
   'press-start': "'Press Start 2P', Consolas, ui-monospace, monospace",
 };
 
@@ -260,8 +296,25 @@ const TERMINAL_FONT_SCALE: Partial<Record<TerminalFont, number>> = {
   vt323: 1.3,
   'ubuntu-mono': 1.1,
   'press-start': 0.75,
+  silkscreen: 0.85,
+  'martian-mono': 0.9,
 };
 
+/** CSS weights for regular/medium/semibold text at each interface weight. */
+const UI_WEIGHT: Record<FontWeight, [number, number, number]> = {
+  light: [300, 500, 600],
+  regular: [400, 500, 600],
+  medium: [500, 600, 700],
+  bold: [600, 700, 800],
+};
+
+/** xterm normal/bold weights for each terminal weight. */
+const TERMINAL_WEIGHT: Record<FontWeight, { normal: number; bold: number }> = {
+  light: { normal: 300, bold: 600 },
+  regular: { normal: 400, bold: 700 },
+  medium: { normal: 500, bold: 700 },
+  bold: { normal: 700, bold: 800 },
+};
 /** Terminal font size in px for each named step. */
 const TERMINAL_FONT_PX: Record<TerminalTextSize, number> = {
   small: 12,
@@ -365,11 +418,17 @@ export function normalizeUiPreferences(value: unknown): UiPreferences {
     radius: pick(raw.radius, RADII, DEFAULT_UI_PREFERENCES.radius),
     motion: pick(raw.motion, MOTIONS, DEFAULT_UI_PREFERENCES.motion),
     font: pick(raw.font, FONTS, DEFAULT_UI_PREFERENCES.font),
+    fontWeight: pick(raw.fontWeight, UI_FONT_WEIGHTS, DEFAULT_UI_PREFERENCES.fontWeight),
     codeFont: pick(raw.codeFont, TERMINAL_FONTS, DEFAULT_UI_PREFERENCES.codeFont),
     terminalFont: pick(
       raw.terminalFont,
       TERMINAL_FONTS,
       DEFAULT_UI_PREFERENCES.terminalFont,
+    ),
+    terminalFontWeight: pick(
+      raw.terminalFontWeight,
+      FONT_WEIGHTS,
+      DEFAULT_UI_PREFERENCES.terminalFontWeight,
     ),
     terminalTextSize: pick(
       raw.terminalTextSize,
@@ -406,6 +465,8 @@ export function normalizeUiPreferences(value: unknown): UiPreferences {
 export interface TerminalAppearance {
   fontFamily: string;
   fontSize: number;
+  fontWeight: number;
+  fontWeightBold: number;
   lineHeight: number;
   /** A `#rrggbb` foreground override, or `null` to keep the theme default. */
   foreground: string | null;
@@ -419,6 +480,8 @@ export function terminalAppearance(prefs: UiPreferences): TerminalAppearance {
   return {
     fontFamily: TERMINAL_FONT_STACK[prefs.terminalFont],
     fontSize: Math.round(TERMINAL_FONT_PX[prefs.terminalTextSize] * scale),
+    fontWeight: TERMINAL_WEIGHT[prefs.terminalFontWeight].normal,
+    fontWeightBold: TERMINAL_WEIGHT[prefs.terminalFontWeight].bold,
     lineHeight: TERMINAL_LINE_HEIGHT[prefs.terminalLineHeight],
     foreground:
       prefs.terminalTextColor === 'theme' ? null : prefs.terminalTextColor,
@@ -472,6 +535,10 @@ export function deriveCssVariables(
   // Font family.
   vars['--font-sans'] = FONT_STACK[prefs.font];
   vars['--font-mono'] = TERMINAL_FONT_STACK[prefs.codeFont];
+  const [regular, medium, semibold] = UI_WEIGHT[prefs.fontWeight];
+  vars['--weight-regular'] = String(regular);
+  vars['--weight-medium'] = String(medium);
+  vars['--weight-semibold'] = String(semibold);
 
   // Motion.
   const m = MOTION_MAP[prefs.motion];
@@ -491,10 +558,30 @@ export function optionLabel(value: string): string {
     'x-large': 'Extra large',
     'mono-ui': 'Cascadia (mono)',
     inter: 'Inter',
+    geist: 'Geist',
+    'ibm-plex-sans': 'IBM Plex Sans',
+    manrope: 'Manrope',
+    outfit: 'Outfit',
+    lexend: 'Lexend',
+    rounded: 'Rounded',
+    reading: 'Georgia (reading serif)',
+    atkinson: 'Atkinson Hyperlegible',
     grotesk: 'Space Grotesk',
     'sci-fi': 'Chakra Petch (sci-fi)',
+    exo: 'Exo 2',
+    rajdhani: 'Rajdhani (HUD)',
+    orbitron: 'Orbitron (display)',
     hacker: 'JetBrains (hacker)',
-    consolas: 'Consolas (Notepad style)',
+    'geist-mono': 'Geist Mono',
+    'red-hat-mono': 'Red Hat Mono',
+    'noto-mono': 'Noto Sans Mono',
+    'atkinson-mono': 'Atkinson Hyperlegible Mono',
+    'martian-mono': 'Martian Mono',
+    'azeret-mono': 'Azeret Mono',
+    'courier-prime': 'Courier Prime (typewriter)',
+    'major-mono': 'Major Mono Display',
+    silkscreen: 'Silkscreen (pixel)',
+    consolas: 'Consolas',
     jetbrains: 'JetBrains Mono',
     cascadia: 'Cascadia Code',
     'fira-code': 'Fira Code',

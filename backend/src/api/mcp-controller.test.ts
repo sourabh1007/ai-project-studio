@@ -97,6 +97,7 @@ describe('createMcpRoutes', () => {
       'get /mcp/providers/:providerId/servers/:serverName/authentication/:jobId',
       'delete /mcp/providers/:providerId/servers/:serverName/authentication/:jobId',
       'post /mcp/providers/:providerId/servers/:serverName/configure',
+      'post /mcp/providers/:providerId/apply-to-sessions',
       'get /mcp/bridge-health',
       'get /mcp/providers',
       'get /mcp/providers/:providerId/servers',
@@ -108,6 +109,17 @@ describe('createMcpRoutes', () => {
       'put /mcp/providers/:providerId/servers/:serverName/enabled',
       'post /mcp/providers/:providerId/servers/:serverName/restart',
     ]);
+  });
+
+  it('restarts running sessions only through the explicit apply route', async () => {
+    const applied = { restartedSessions: 2, failedSessions: 0 };
+    const mcp = serviceStub({ applyToRunningSessions: vi.fn(async () => applied) });
+    const signature = 'post /mcp/providers/:providerId/apply-to-sessions';
+    expect(await routeFor(createMcpRoutes({ mcp }), signature).handler(req({ params: { providerId: 'agency' } })))
+      .toEqual({ status: 200, body: applied });
+    expect(mcp.applyToRunningSessions).toHaveBeenCalledWith('agency');
+    await expect(routeFor(createMcpRoutes({ mcp: serviceStub() }), signature).handler(req({ params: { providerId: 'agency' } })))
+      .rejects.toThrow(/not supported/);
   });
 
   it('lists providers', async () => {

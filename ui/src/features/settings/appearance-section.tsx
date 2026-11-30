@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Card, Button, ErrorText } from '../../components/ui.js';
-import { FontIcon, PaletteIcon, PlannerIcon, SessionIcon, ConfigIcon } from '../../components/icons.js';
+import { RichSelect } from '../../components/rich-select.js';
+import { ConfigIcon, FilesIcon, FontIcon, PaletteIcon, PlannerIcon, PreviewIcon, SessionIcon, SettingsIcon, SkillsIcon } from '../../components/icons.js';
 import { useAppearanceSaveError } from '../../hooks/appearance-storage.js';
 import { useTheme } from '../../hooks/use-theme.js';
 import { useUiPreferences } from '../../hooks/use-ui-preferences.js';
@@ -14,15 +15,17 @@ import {
   ACCENT_KEYS,
   APPEARANCES,
   DENSITIES,
-  FONTS,
+  FONT_GROUPS,
+  FONT_WEIGHTS,
   IDE_PALETTES,
   MOTIONS,
   RADII,
   TEXT_SIZES,
-  TERMINAL_FONTS,
+  TERMINAL_FONT_GROUPS,
   TERMINAL_LINE_HEIGHTS,
   TERMINAL_SCHEMES,
   TERMINAL_TEXT_SIZES,
+  UI_FONT_WEIGHTS,
   accentColor,
   accentSwatch,
   accentWasAdjusted,
@@ -32,175 +35,146 @@ import {
   monoFontStack,
   optionLabel,
   parseAccentValue,
+  terminalAppearance,
   type AccentKey,
+  type FontChoice,
   type IdePalette,
+  type TerminalFont,
   type TerminalScheme,
+  type UiPreferences,
 } from '../../lib/ui-preferences.js';
 
 const THEME_MODES: ThemeMode[] = ['system', 'light', 'dark'];
 
-/** A titled group of related appearance rows, introduced by an icon. */
-function AppearanceGroup({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+/** Fallback swatch shown in the terminal colour picker while on the scheme default. */
+const TERMINAL_DEFAULT_SWATCH = '#d7e2f7';
+
+const paletteLabel = (palette: IdePalette) => palette === 'default' ? 'Studio default' : optionLabel(palette);
+const fontLabel = (font: FontChoice) => font === 'system' ? 'Segoe UI (system)' : optionLabel(font);
+
+/** A compact labelled control in the settings grid. */
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return <div className="appearance-field">
+    <span className="appearance-field-label">{label}</span>
+    {children}
+    {hint && <span className="appearance-field-hint">{hint}</span>}
+  </div>;
+}
+
+function Choice<T extends string>({ label, value, options, onChange }: {
+  label: string;
+  value: T;
+  options: readonly T[];
+  onChange: (value: T) => void;
+}) {
+  return <select className="input appearance-select" aria-label={label} value={value}
+    onChange={(event) => onChange(event.target.value as T)}>
+    {options.map((option) => <option key={option} value={option}>{optionLabel(option)}</option>)}
+  </select>;
+}
+
+function Group({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return <section className="appearance-group" aria-label={title}>
     <div className="appearance-group-heading">{icon}<span>{title}</span></div>
-    {children}
+    <div className="appearance-grid">{children}</div>
   </section>;
 }
 
-/** Radio grid of visual preview cards; each card previews its own option. */
-function PreviewGrid<T extends string>({
-  label,
-  hint,
-  value,
-  options,
-  onChange,
-  itemLabel,
-  preview,
-}: {
-  label: string;
-  hint?: string;
-  value: T;
-  options: readonly T[];
-  onChange: (value: T) => void;
-  itemLabel: (value: T) => string;
-  preview: (value: T) => ReactNode;
-}) {
-  return (
-    <div className="appearance-row appearance-row-stacked">
-      <div className="appearance-row-head">
-        <span className="appearance-row-label">{label}</span>
-        {hint && <span className="appearance-row-hint">{hint}</span>}
-      </div>
-      <div className="preview-grid" role="radiogroup" aria-label={label}>
-        {options.map((option) => (
-          <button
-            key={option}
-            type="button"
-            role="radio"
-            aria-checked={value === option}
-            aria-label={`${label} ${itemLabel(option)}`}
-            title={itemLabel(option)}
-            className={`preview-card${value === option ? ' is-active' : ''}`}
-            onClick={() => onChange(option)}
-          >
-            {preview(option)}
-            <span className="preview-card-label">{itemLabel(option)}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** A miniature IDE rendered with the palette's own tokens via data attributes. */
-function PalettePreview({ palette, theme }: { palette: IdePalette; theme: ResolvedTheme }) {
-  return <span className="palette-preview" data-palette={palette} data-theme={theme} aria-hidden="true">
-    <span className="palette-preview-dock" />
-    <span className="palette-preview-side"><i /><i /><i /></span>
-    <span className="palette-preview-main"><i /><i className="is-accent" /><i /></span>
-    <span className="palette-preview-status" />
+function FontOption({ label, stack, sample }: { label: string; stack: string; sample: string }) {
+  return <span className="font-option">
+    <span className="font-option-label">{label}</span>
+    <span className="font-option-sample" style={{ fontFamily: stack }}>{sample}</span>
   </span>;
 }
 
-function FontPreview({ stack, sample }: { stack: string; sample: string }) {
-  return <span className="font-preview" style={{ fontFamily: stack }} aria-hidden="true">{sample}</span>;
-}
-
-/** A tiny console showing the scheme's background, text and ANSI colours. */
-function SchemePreview({ scheme, palette, theme }: { scheme: TerminalScheme; palette: IdePalette; theme: ResolvedTheme }) {
-  const colors = terminalTheme(resolveTerminalScheme(scheme, palette, theme));
-  return <span className="scheme-preview" style={{ background: colors.background, color: colors.foreground }} aria-hidden="true">
-    <span><b style={{ color: colors.green }}>$</b> npm test</span>
-    <span className="scheme-preview-dots">
-      {[colors.red, colors.green, colors.yellow, colors.blue, colors.magenta, colors.cyan].map((color, index) =>
-        <i key={index} style={{ background: color }} />)}
+function SwatchOption({ label, colors }: { label: string; colors: string[] }) {
+  return <span className="swatch-option">
+    <span className="swatch-option-chips" aria-hidden="true">
+      {colors.map((color, index) => <i key={index} style={{ background: color }} />)}
     </span>
+    <span>{label}</span>
   </span>;
 }
 
-/** A labelled on/off switch row for a boolean appearance preference. */
-function PlannerToggle({
-  label,
-  hint,
-  checked,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <label className="appearance-row appearance-toggle">
-      <div className="appearance-row-head">
-        <span className="appearance-row-label">{label}</span>
-        <span className="appearance-row-hint">{hint}</span>
-      </div>
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        aria-label={label}
-      />
-    </label>
-  );
+/** Reads the scheme's own tokens through data attributes, so swatches never drift. */
+function PaletteOption({ palette, theme }: { palette: IdePalette; theme: ResolvedTheme }) {
+  return <span className="swatch-option">
+    <span className="swatch-option-chips palette-chips" data-palette={palette} data-theme={theme} aria-hidden="true">
+      <i className="is-bg" /><i className="is-panel" /><i className="is-accent" /><i className="is-status" />
+    </span>
+    <span>{paletteLabel(palette)}</span>
+  </span>;
 }
 
+function schemeColors(scheme: TerminalScheme, palette: IdePalette, theme: ResolvedTheme): string[] {
+  const colors = terminalTheme(resolveTerminalScheme(scheme, palette, theme));
+  return [colors.background!, colors.foreground!, colors.green!, colors.blue!, colors.magenta!, colors.yellow!];
+}
 
-/** Fallback swatch shown in the terminal colour picker while on the theme default. */
-const TERMINAL_DEFAULT_SWATCH = '#d7e2f7';
-
-function Segmented<T extends string>({
-  label,
-  hint,
-  value,
-  options,
-  onChange,
-  render,
-  itemAriaLabel,
-}: {
-  label: string;
-  hint?: string;
-  value: T;
-  options: readonly T[];
-  onChange: (value: T) => void;
-  render?: (value: T) => string;
-  itemAriaLabel?: (value: T) => string;
-}) {
-  return (
-    <div className="appearance-row">
-      <div className="appearance-row-head">
-        <span className="appearance-row-label">{label}</span>
-        {hint && <span className="appearance-row-hint">{hint}</span>}
-      </div>
-      <div
-        className="segmented"
-        role="radiogroup"
-        aria-label={label}
-      >
-        {options.map((option) => (
-          <button
-            key={option}
-            type="button"
-            role="radio"
-            aria-checked={value === option}
-            aria-label={itemAriaLabel ? itemAriaLabel(option) : undefined}
-            className={`segmented-item${value === option ? ' is-active' : ''}`}
-            onClick={() => onChange(option)}
-          >
-            {render ? render(option) : optionLabel(option)}
-          </button>
-        ))}
-      </div>
+/** Live preview of the IDE chrome and console with the current preferences. */
+function AppearancePreview({ prefs, theme }: { prefs: UiPreferences; theme: ResolvedTheme }) {
+  const terminal = terminalAppearance(prefs);
+  const colors = terminalTheme(resolveTerminalScheme(prefs.terminalScheme, prefs.palette, theme), terminal.foreground);
+  const ansi = [colors.black, colors.red, colors.green, colors.yellow, colors.blue, colors.magenta, colors.cyan, colors.white,
+    colors.brightBlack, colors.brightRed, colors.brightGreen, colors.brightYellow, colors.brightBlue,
+    colors.brightMagenta, colors.brightCyan, colors.brightWhite];
+  return <section className="appearance-preview" aria-label="Live preview">
+    <div className="appearance-group-heading"><PreviewIcon size={15} /><span>Live preview</span>
+      <span className="appearance-preview-note">Preview only. Change the options above to update it.</span></div>
+    <div className="appearance-preview-grid">
+      <figure className="preview-ide" aria-label="IDE preview">
+        <div className="preview-ide-title"><i /><i /><i /> AI Project Studio</div>
+        <div className="preview-ide-body">
+          <div className="preview-ide-dock" aria-hidden="true">
+            <span className="is-active"><FilesIcon size={13} /></span>
+            <span><PlannerIcon size={13} /></span>
+            <span><SkillsIcon size={13} /></span>
+            <span><SettingsIcon size={13} /></span>
+          </div>
+          <div className="preview-ide-side">
+            <span className="preview-ide-heading">Explorer</span>
+            <span>▾ ai-project-studio</span>
+            <span className="is-selected">▸ Faster navigation</span>
+            <span>▸ Appearance polish</span>
+            <span className="is-muted">▸ Review board</span>
+          </div>
+          <div className="preview-ide-main">
+            <div className="preview-ide-tabs"><span className="is-active">appearance.tsx</span><span>terminal.ts</span></div>
+            <pre className="preview-ide-code"><span className="tok-key">export function</span> <span className="tok-fn">preview</span>() {'{'}{'\n'}{'  '}<span className="tok-key">return</span> <span className="tok-str">{"'Aa 0O1lI {} =>'"}</span>;{'\n'}{'}'}</pre>
+            <p className="preview-ide-text">Interface text in your font. <span className="preview-ide-muted">Muted details</span></p>
+            <div className="preview-ide-actions">
+              <span className="preview-btn is-primary">Start session</span>
+              <span className="preview-btn">Cancel</span>
+              <span className="preview-pill is-success">Passed</span>
+              <span className="preview-pill is-warning">Pending</span>
+              <span className="preview-pill is-danger">Failed</span>
+            </div>
+          </div>
+        </div>
+        <div className="preview-ide-status">Workspace · main · 3 sessions</div>
+      </figure>
+      <figure className="preview-console" aria-label="Console preview" style={{
+        background: colors.background, color: colors.foreground, fontFamily: terminal.fontFamily,
+        fontSize: terminal.fontSize, fontWeight: terminal.fontWeight, lineHeight: terminal.lineHeight,
+      }}>
+        <div><span style={{ color: colors.blue }}>PS C:\repo&gt;</span> npm test</div>
+        <div><span style={{ color: colors.green, fontWeight: terminal.fontWeightBold }}>✓</span> 42 tests passed</div>
+        <div><span style={{ color: colors.yellow }}>!</span> 1 warning <span style={{ color: colors.brightBlack }}>(deprecated API)</span></div>
+        <div><span style={{ color: colors.red }}>✗</span> 0 failed</div>
+        <div><span style={{ color: colors.magenta }}>●</span> <span style={{ color: colors.cyan }}>Working</span> · esc to interrupt</div>
+        <div><span style={{ color: colors.green }}>❯</span> git push<span className="preview-console-caret" style={{ background: colors.cursor }} /></div>
+        <div className="preview-console-ansi" aria-hidden="true">
+          {ansi.map((color, index) => <i key={index} style={{ background: color }} />)}
+        </div>
+      </figure>
     </div>
-  );
+  </section>;
 }
 
 /**
- * "Appearance" settings — a fully customizable UI: theme, accent colour, text
- * size, density, corner radius, motion and font. Every change is applied live
- * (via CSS custom properties on `<html>`) and persisted, so the user can shape
- * the IDE to their needs and it survives restarts.
+ * "Appearance" settings: a compact form of every visual preference with a live
+ * IDE and console preview beneath it. Changes apply instantly (CSS custom
+ * properties on `<html>`) and persist across restarts.
  */
 export function AppearanceSection({ embedded }: { embedded?: boolean } = {}) {
   const { mode, theme, setMode } = useTheme();
@@ -220,6 +194,11 @@ export function AppearanceSection({ embedded }: { embedded?: boolean } = {}) {
     return () => heading.remove();
   }, [embedded]);
 
+  const fontGroups = FONT_GROUPS.map((group) => ({ label: group.label, options: group.fonts }));
+  const monoGroups = TERMINAL_FONT_GROUPS.map((group) => ({ label: group.label, options: group.fonts }));
+  const monoOption = (sample: string) => (font: TerminalFont) =>
+    <FontOption label={optionLabel(font)} stack={monoFontStack(font)} sample={sample} />;
+
   const body = (
     <>
       <ErrorText error={saveError ? `Appearance changes could not be saved: ${saveError}` : null} />
@@ -227,286 +206,143 @@ export function AppearanceSection({ embedded }: { embedded?: boolean } = {}) {
       {embedded && (
         <div className="appearance-embedded-actions">
           <p className="settings-section-sub">
-            Personalize the look and feel. Changes apply instantly and are
-            remembered across restarts.
+            Changes apply instantly, appear in the live preview below and are remembered across restarts.
           </p>
-          <Button variant="ghost" onClick={reset}>
-            Reset to defaults
-          </Button>
+          <Button variant="ghost" onClick={reset}>Reset to defaults</Button>
         </div>
       )}
 
-      <AppearanceGroup icon={<PaletteIcon size={15} />} title="Look & colors">
-      <Segmented<(typeof APPEARANCES)[number]>
-        label="Appearance"
-        hint="Clarity adds stronger contrast and panel hierarchy without changing typography"
-        value={prefs.appearance}
-        options={APPEARANCES}
-        onChange={(appearance) => setPrefs({ appearance })}
-      />
-
-      <Segmented<ThemeMode>
-        label="Theme"
-        hint="Follow the OS or pick light/dark"
-        value={mode}
-        options={THEME_MODES}
-        onChange={setMode}
-        render={themeModeLabel}
-      />
-
-      <PreviewGrid<IdePalette>
-        label="IDE color scheme"
-        hint="Recolors panels, sidebars and the status bar in both light and dark themes"
-        value={prefs.palette}
-        options={IDE_PALETTES}
-        onChange={(palette) => setPrefs({ palette })}
-        itemLabel={(palette) => palette === 'default' ? 'Studio default' : optionLabel(palette)}
-        preview={(palette) => <PalettePreview palette={palette} theme={theme} />}
-      />
-
-      <div className="appearance-row">
-        <div className="appearance-row-head">
-          <span className="appearance-row-label">Accent color</span>
-          <span className="appearance-row-hint">
-            Used for highlights, primary actions and running states
-          </span>
-        </div>
-        <div className="accent-picker">
-          <div className="accent-swatches" role="radiogroup" aria-label="Accent color">
-            {ACCENT_KEYS.map((accent: AccentKey) => (
-              <button
-                key={accent}
-                type="button"
-                role="radio"
-                aria-checked={prefs.accent === accent}
-                aria-label={optionLabel(accent)}
-                title={optionLabel(accent)}
-                className={`accent-swatch${
-                  prefs.accent === accent ? ' is-active' : ''
-                }`}
-                style={{ background: accentColor(accent, theme) }}
-                onClick={() => setPrefs({ accent })}
-              />
-            ))}
-            <label
-              className={`accent-swatch accent-swatch-custom${
-                isAccentKey(prefs.accent) ? '' : ' is-active'
-              }`}
-              title="Custom color"
-              style={
-                isAccentKey(prefs.accent)
-                  ? undefined
-                  : { background: accentSwatch(prefs.accent, theme) }
-              }
-            >
-              <span className="sr-only">Custom accent color</span>
-              <input
-                type="color"
-                className="accent-color-input"
-                aria-label="Custom accent color"
-                value={accentSwatch(prefs.accent, theme)}
-                onChange={(event) => setPrefs({ accent: event.target.value })}
-              />
-            </label>
+      <Group icon={<PaletteIcon size={15} />} title="Look & colors">
+        <Field label="Theme">
+          <div className="segmented" role="radiogroup" aria-label="Theme">
+            {THEME_MODES.map((option) => <button key={option} type="button" role="radio" aria-checked={mode === option}
+              className={`segmented-item${mode === option ? ' is-active' : ''}`} onClick={() => setMode(option)}>
+              {themeModeLabel(option)}
+            </button>)}
           </div>
-          <div className="accent-hex">
-            <span className="accent-hex-prefix" aria-hidden="true">
-              #
-            </span>
-            <input
-              type="text"
-              className="accent-hex-input"
-              aria-label="Accent color hex value"
-              spellCheck={false}
-              maxLength={6}
-              value={accentSwatch(prefs.accent, theme).slice(1)}
-              onChange={(event) => {
-                const parsed = parseAccentValue(`#${event.target.value}`);
-                if (parsed) {
-                  setPrefs({ accent: parsed });
-                }
-              }}
-            />
+        </Field>
+        <Field label="Surface style" hint="Clarity adds contrast; Futuristic adds depth">
+          <Choice label="Surface style" value={prefs.appearance} options={APPEARANCES} onChange={(appearance) => setPrefs({ appearance })} />
+        </Field>
+        <Field label="IDE color scheme">
+          <RichSelect<IdePalette> label="IDE color scheme" value={prefs.palette} groups={[{ options: IDE_PALETTES }]}
+            onChange={(palette) => setPrefs({ palette })} optionLabel={paletteLabel}
+            renderOption={(palette) => <PaletteOption palette={palette} theme={theme} />} />
+        </Field>
+        <Field label="Accent color" hint={accentWasAdjusted(prefs.accent, theme)
+          ? `Lightened for contrast in the ${theme} theme; your hue is preserved.` : undefined}>
+          <div className="accent-picker">
+            <div className="accent-swatches" role="radiogroup" aria-label="Accent color">
+              {ACCENT_KEYS.map((accent: AccentKey) => (
+                <button key={accent} type="button" role="radio" aria-checked={prefs.accent === accent}
+                  aria-label={optionLabel(accent)} title={optionLabel(accent)}
+                  className={`accent-swatch${prefs.accent === accent ? ' is-active' : ''}`}
+                  style={{ background: accentColor(accent, theme) }} onClick={() => setPrefs({ accent })} />
+              ))}
+              <label className={`accent-swatch accent-swatch-custom${isAccentKey(prefs.accent) ? '' : ' is-active'}`}
+                title="Custom color" style={isAccentKey(prefs.accent) ? undefined : { background: accentSwatch(prefs.accent, theme) }}>
+                <span className="sr-only">Custom accent color</span>
+                <input type="color" className="accent-color-input" aria-label="Custom accent color"
+                  value={accentSwatch(prefs.accent, theme)} onChange={(event) => setPrefs({ accent: event.target.value })} />
+              </label>
+            </div>
+            <div className="accent-hex">
+              <span className="accent-hex-prefix" aria-hidden="true">#</span>
+              <input type="text" className="accent-hex-input" aria-label="Accent color hex value" spellCheck={false}
+                maxLength={6} value={accentSwatch(prefs.accent, theme).slice(1)}
+                onChange={(event) => {
+                  const parsed = parseAccentValue(`#${event.target.value}`);
+                  if (parsed) setPrefs({ accent: parsed });
+                }} />
+            </div>
           </div>
-        </div>
-      </div>
-      {accentWasAdjusted(prefs.accent, theme) && (
-        <p className="accent-adjusted-note" role="status">
-          Lightened for contrast in the {theme} theme so text stays readable —
-          your hue is preserved.
-        </p>
-      )}
-      </AppearanceGroup>
+        </Field>
+      </Group>
 
-      <AppearanceGroup icon={<FontIcon size={15} />} title="Typography">
-      <PreviewGrid
-        label="Interface font"
-        hint="Bundled with the app, so every choice renders the same offline"
-        value={prefs.font}
-        options={FONTS}
-        onChange={(font) => setPrefs({ font })}
-        itemLabel={(font) => font === 'system' ? 'Segoe UI (system)' : optionLabel(font)}
-        preview={(font) => <FontPreview stack={fontStack(font)} sample="Aa Build 42" />}
-      />
+      <Group icon={<FontIcon size={15} />} title="Typography">
+        <Field label="Interface font" hint="Bundled; renders the same offline">
+          <RichSelect<FontChoice> label="Interface font" value={prefs.font} groups={fontGroups}
+            onChange={(font) => setPrefs({ font })} optionLabel={fontLabel}
+            renderOption={(font) => <FontOption label={fontLabel(font)} stack={fontStack(font)} sample="Aa Build 42" />} />
+        </Field>
+        <Field label="Interface weight">
+          <Choice label="Interface weight" value={prefs.fontWeight} options={UI_FONT_WEIGHTS} onChange={(fontWeight) => setPrefs({ fontWeight })} />
+        </Field>
+        <Field label="Text size">
+          <Choice label="Text size" value={prefs.textSize} options={TEXT_SIZES} onChange={(textSize) => setPrefs({ textSize })} />
+        </Field>
+        <Field label="Code font" hint="Code blocks, diffs, paths and inline code">
+          <RichSelect<TerminalFont> label="Code font" value={prefs.codeFont} groups={monoGroups}
+            onChange={(codeFont) => setPrefs({ codeFont })} optionLabel={optionLabel} renderOption={monoOption('{ 0O1lI } =>')} />
+        </Field>
+      </Group>
 
-      <PreviewGrid
-        label="Code font"
-        hint="Code blocks, diffs, paths and inline code across the IDE"
-        value={prefs.codeFont}
-        options={TERMINAL_FONTS}
-        onChange={(codeFont) => setPrefs({ codeFont })}
-        itemLabel={optionLabel}
-        preview={(font) => <FontPreview stack={monoFontStack(font)} sample="{ 0O1lI } =>" />}
-      />
+      <Group icon={<ConfigIcon size={15} />} title="Layout & motion">
+        <Field label="Density">
+          <Choice label="Density" value={prefs.density} options={DENSITIES} onChange={(density) => setPrefs({ density })} />
+        </Field>
+        <Field label="Corner radius">
+          <Choice label="Corner radius" value={prefs.radius} options={RADII} onChange={(radius) => setPrefs({ radius })} />
+        </Field>
+        <Field label="Motion" hint="Loaders keep a calm rotation unless Off">
+          <Choice label="Motion" value={prefs.motion} options={MOTIONS} onChange={(motion) => setPrefs({ motion })} />
+        </Field>
+      </Group>
 
-      <Segmented
-        label="Text size"
-        value={prefs.textSize}
-        options={TEXT_SIZES}
-        onChange={(textSize) => setPrefs({ textSize })}
-      />
-      </AppearanceGroup>
-
-      <AppearanceGroup icon={<ConfigIcon size={15} />} title="Layout & motion">
-
-      <Segmented
-        label="Density"
-        hint="Spacing and control sizes"
-        value={prefs.density}
-        options={DENSITIES}
-        onChange={(density) => setPrefs({ density })}
-      />
-
-      <Segmented
-        label="Corner radius"
-        value={prefs.radius}
-        options={RADII}
-        onChange={(radius) => setPrefs({ radius })}
-      />
-
-      <Segmented
-        label="Motion"
-        hint="Transition and animation intensity"
-        value={prefs.motion}
-        options={MOTIONS}
-        onChange={(motion) => setPrefs({ motion })}
-      />
-      </AppearanceGroup>
-
-      <AppearanceGroup icon={<SessionIcon size={15} />} title="Console">
-      <PreviewGrid<TerminalScheme>
-        label="Console color scheme"
-        hint="Match IDE follows the IDE color scheme and light/dark theme"
-        value={prefs.terminalScheme}
-        options={TERMINAL_SCHEMES}
-        onChange={(terminalScheme) => setPrefs({ terminalScheme })}
-        itemLabel={terminalSchemeLabel}
-        preview={(scheme) => <SchemePreview scheme={scheme} palette={prefs.palette} theme={theme} />}
-      />
-
-      <PreviewGrid
-        label="Terminal font"
-        hint="Monospace family for session output; retro and pixel faces included"
-        value={prefs.terminalFont}
-        options={TERMINAL_FONTS}
-        onChange={(terminalFont) => setPrefs({ terminalFont })}
-        itemLabel={optionLabel}
-        preview={(font) => <FontPreview stack={monoFontStack(font)} sample="$ git push" />}
-      />
-
-      <Segmented
-        label="Terminal text size"
-        value={prefs.terminalTextSize}
-        options={TERMINAL_TEXT_SIZES}
-        onChange={(terminalTextSize) => setPrefs({ terminalTextSize })}
-        itemAriaLabel={(size) => `Terminal text size ${optionLabel(size)}`}
-      />
-
-      <Segmented
-        label="Terminal line spacing"
-        value={prefs.terminalLineHeight}
-        options={TERMINAL_LINE_HEIGHTS}
-        onChange={(terminalLineHeight) => setPrefs({ terminalLineHeight })}
-        itemAriaLabel={(spacing) => `Terminal line spacing ${optionLabel(spacing)}`}
-      />
-
-      <div className="appearance-row">
-        <div className="appearance-row-head">
-          <span className="appearance-row-label">Terminal text color</span>
-          <span className="appearance-row-hint">
-            Recolors default (uncolored) terminal text; ANSI colors are
-            preserved
-          </span>
-        </div>
-        <div className="accent-picker">
-          <div
-            className="accent-swatches"
-            role="radiogroup"
-            aria-label="Terminal text color"
-          >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={prefs.terminalTextColor === 'theme'}
-              className={`segmented-item${
-                prefs.terminalTextColor === 'theme' ? ' is-active' : ''
-              }`}
-              onClick={() => setPrefs({ terminalTextColor: 'theme' })}
-            >
-              Scheme default
-            </button>
-            <label
-              className={`accent-swatch accent-swatch-custom${
-                isHexColor(prefs.terminalTextColor) ? ' is-active' : ''
-              }`}
+      <Group icon={<SessionIcon size={15} />} title="Console">
+        <Field label="Console color scheme" hint="Match IDE follows the IDE scheme and theme">
+          <RichSelect<TerminalScheme> label="Console color scheme" value={prefs.terminalScheme} groups={[{ options: TERMINAL_SCHEMES }]}
+            onChange={(terminalScheme) => setPrefs({ terminalScheme })} optionLabel={terminalSchemeLabel}
+            renderOption={(scheme) => <SwatchOption label={terminalSchemeLabel(scheme)} colors={schemeColors(scheme, prefs.palette, theme)} />} />
+        </Field>
+        <Field label="Terminal font">
+          <RichSelect<TerminalFont> label="Terminal font" value={prefs.terminalFont} groups={monoGroups}
+            onChange={(terminalFont) => setPrefs({ terminalFont })} optionLabel={optionLabel} renderOption={monoOption('$ git push')} />
+        </Field>
+        <Field label="Terminal weight">
+          <Choice label="Terminal weight" value={prefs.terminalFontWeight} options={FONT_WEIGHTS}
+            onChange={(terminalFontWeight) => setPrefs({ terminalFontWeight })} />
+        </Field>
+        <Field label="Terminal text size">
+          <Choice label="Terminal text size" value={prefs.terminalTextSize} options={TERMINAL_TEXT_SIZES}
+            onChange={(terminalTextSize) => setPrefs({ terminalTextSize })} />
+        </Field>
+        <Field label="Line spacing">
+          <Choice label="Terminal line spacing" value={prefs.terminalLineHeight} options={TERMINAL_LINE_HEIGHTS}
+            onChange={(terminalLineHeight) => setPrefs({ terminalLineHeight })} />
+        </Field>
+        <Field label="Text color" hint="Recolors uncolored output; ANSI colors are kept">
+          <div className="accent-swatches" role="radiogroup" aria-label="Terminal text color">
+            <button type="button" role="radio" aria-checked={prefs.terminalTextColor === 'theme'}
+              className={`segmented-item${prefs.terminalTextColor === 'theme' ? ' is-active' : ''}`}
+              onClick={() => setPrefs({ terminalTextColor: 'theme' })}>Scheme default</button>
+            <label className={`accent-swatch accent-swatch-custom${isHexColor(prefs.terminalTextColor) ? ' is-active' : ''}`}
               title="Custom terminal text color"
-              style={
-                isHexColor(prefs.terminalTextColor)
-                  ? { background: prefs.terminalTextColor }
-                  : undefined
-              }
-            >
+              style={isHexColor(prefs.terminalTextColor) ? { background: prefs.terminalTextColor } : undefined}>
               <span className="sr-only">Custom terminal text color</span>
-              <input
-                type="color"
-                className="accent-color-input"
-                aria-label="Custom terminal text color"
-                value={
-                  isHexColor(prefs.terminalTextColor)
-                    ? prefs.terminalTextColor
-                    : TERMINAL_DEFAULT_SWATCH
-                }
-                onChange={(event) =>
-                  setPrefs({ terminalTextColor: event.target.value })
-                }
-              />
+              <input type="color" className="accent-color-input" aria-label="Custom terminal text color"
+                value={isHexColor(prefs.terminalTextColor) ? prefs.terminalTextColor : TERMINAL_DEFAULT_SWATCH}
+                onChange={(event) => setPrefs({ terminalTextColor: event.target.value })} />
             </label>
           </div>
-        </div>
-      </div>
-      </AppearanceGroup>
+        </Field>
+      </Group>
 
-      <AppearanceGroup icon={<PlannerIcon size={15} />} title="Planner quick-add">
+      <Group icon={<PlannerIcon size={15} />} title="Planner quick-add">
+        {([
+          ['plannerAutocorrect', 'Autocorrect', 'Fix common typos and acronyms as you type'],
+          ['plannerAutosuggest', 'Suggestions', 'Suggest previously used task titles'],
+          ['plannerAutoformat', 'Auto-format on add', 'Trim, collapse spaces and capitalize'],
+        ] as const).map(([key, label, hint]) => (
+          <label key={key} className="appearance-check">
+            <input type="checkbox" checked={prefs[key]} aria-label={label}
+              onChange={(event) => setPrefs({ [key]: event.target.checked })} />
+            <span>{label}<small>{hint}</small></span>
+          </label>
+        ))}
+      </Group>
 
-      <PlannerToggle
-        label="Autocorrect"
-        hint="Fix common typos and normalize acronyms as you type"
-        checked={prefs.plannerAutocorrect}
-        onChange={(plannerAutocorrect) => setPrefs({ plannerAutocorrect })}
-      />
-      <PlannerToggle
-        label="Suggestions"
-        hint="Suggest previously used task titles while typing"
-        checked={prefs.plannerAutosuggest}
-        onChange={(plannerAutosuggest) => setPrefs({ plannerAutosuggest })}
-      />
-      <PlannerToggle
-        label="Auto-format on add"
-        hint="Tidy the title (trim, collapse spaces, capitalize) when adding"
-        checked={prefs.plannerAutoformat}
-        onChange={(plannerAutoformat) => setPrefs({ plannerAutoformat })}
-      />
-      </AppearanceGroup>
+      <AppearancePreview prefs={prefs} theme={theme} />
     </>
   );
 
@@ -521,13 +357,10 @@ export function AppearanceSection({ embedded }: { embedded?: boolean } = {}) {
           <div className="page-header-main">
             <h2 className="settings-section-title">Appearance</h2>
             <p className="settings-section-sub">
-              Personalize the look and feel. Changes apply instantly and are
-              remembered across restarts.
+              Changes apply instantly, appear in the live preview below and are remembered across restarts.
             </p>
           </div>
-          <Button variant="ghost" onClick={reset}>
-            Reset to defaults
-          </Button>
+          <Button variant="ghost" onClick={reset}>Reset to defaults</Button>
         </div>
         {body}
       </Card>

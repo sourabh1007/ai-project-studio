@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   AZURE_DEVOPS_CREDENTIAL_ENV_KEYS,
+  AZURE_DEVOPS_UNSAFE_CHILD_ENV_KEYS,
   buildAzureDevOpsCredentialEnv,
+  scrubUnsafeChildCredentials,
 } from './azure-devops-credential-env.js';
 
 describe('buildAzureDevOpsCredentialEnv', () => {
@@ -17,7 +19,20 @@ describe('buildAzureDevOpsCredentialEnv', () => {
     expect(env.AZURE_DEVOPS_PAT).toBe('ado-token');
     expect(env.ADO_PAT).toBe('ado-token');
     expect(env.AZDO_PAT).toBe('ado-token');
-    expect(env.SYSTEM_ACCESSTOKEN).toBe('ado-token');
+  });
+
+  it('never publishes the token as the Azure Pipelines job token', () => {
+    const env = buildAzureDevOpsCredentialEnv('ado-token');
+    for (const key of AZURE_DEVOPS_UNSAFE_CHILD_ENV_KEYS) {
+      expect(env).not.toHaveProperty(key);
+      expect(AZURE_DEVOPS_CREDENTIAL_ENV_KEYS).not.toContain(key);
+    }
+  });
+
+  it('scrubs an inherited job token without touching other variables', () => {
+    const env: NodeJS.ProcessEnv = { SYSTEM_ACCESSTOKEN: 'leaked', AZURE_DEVOPS_EXT_PAT: 'kept', PATH: 'p' };
+    scrubUnsafeChildCredentials(env);
+    expect(env).toEqual({ AZURE_DEVOPS_EXT_PAT: 'kept', PATH: 'p' });
   });
 
   it('keeps inherited GCM/Git auth non-interactive', () => {

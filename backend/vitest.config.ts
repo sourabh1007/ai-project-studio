@@ -59,6 +59,8 @@ export default defineConfig({
         'src/repo-insights/repo-insights-git-adapter.ts',
         'src/pr-review/change-graph-worker-adapter.ts',
           'src/usage-summary/usage-summary-worker-adapter.ts',
+        'src/working-changes/document-text-worker-adapter.ts',
+        'src/working-changes/working-changes-fs-adapter.ts',
         'src/feature/feature-branch-git-adapter.ts',
         'src/mcp/mcp-config-file-adapter.ts',
         'src/config/early-config-file-adapter.ts',

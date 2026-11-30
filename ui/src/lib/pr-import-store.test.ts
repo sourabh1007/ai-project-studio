@@ -14,6 +14,7 @@ type Streamed = PrImportApi['createPrFeatureStreamed'];
 interface Call {
   number: number;
   parent: string | null | undefined;
+  group?: string | null;
   importOptions?: ReviewImportOptions;
   onStatus: (s: { phase: string; message: string }) => void;
   resolve: (v: { feature: Feature; alreadyImported: boolean }) => void;
@@ -30,9 +31,9 @@ function setup() {
     createFeature: createFeature as unknown as PrImportApi['createFeature'],
     listFeatures: vi.fn(async () => []) as unknown as PrImportApi['listFeatures'],
     getFeature: vi.fn(async (id: string) => feature(id)) as unknown as PrImportApi['getFeature'],
-    createPrFeatureStreamed: ((_repoId, number, onStatus, parent, _group, importOptions) =>
+    createPrFeatureStreamed: ((_repoId, number, onStatus, parent, group, importOptions) =>
       new Promise((resolve, reject) => {
-        calls.push({ number, parent, onStatus, resolve, reject, importOptions });
+        calls.push({ number, parent, group, onStatus, resolve, reject, importOptions });
       })) as Streamed,
   };
   let now = 1000;
@@ -154,8 +155,18 @@ describe('PrImportStore', () => {
     expect(t.createFeature).toHaveBeenCalledTimes(1);
   });
 
-  it('fails the batch jobs, not the app, when the parent cannot be created and retries it', async () => {
-    t.createFeature.mockRejectedValueOnce(new ApiError(400, 'invalid group'));
+  it('imports into a group: a single PR lands in the group, a batch parent does and nests its PRs', async () => {
+    t.store.enqueue(t.api, t.req([7], { parentFeatureId: 'feat', parentGroupId: 'grp' }));
+    await t.flush();
+    expect(t.calls[0]).toMatchObject({ parent: 'feat', group: 'grp' });
+    t.store.enqueue(t.api, t.req([8, 9], { parentFeatureId: 'feat', parentGroupId: 'grp' }));
+    await t.flush();
+    expect(t.createFeature).toHaveBeenCalledWith(
+      expect.objectContaining({ parentFeatureId: 'feat', parentGroupId: 'grp' }), expect.anything());
+    expect(t.calls.filter((c) => c.number !== 7).every((c) => c.parent === 'parent' && c.group === null)).toBe(true);
+  });
+
+  it('fails the batch jobs, not the app, when the parent cannot be created and retries it', async () => {    t.createFeature.mockRejectedValueOnce(new ApiError(400, 'invalid group'));
     t.store.enqueue(t.api, t.req([1, 2]));
     await t.flush();
     expect(t.jobs().map((j) => j.status)).toEqual(['failed', 'failed']);

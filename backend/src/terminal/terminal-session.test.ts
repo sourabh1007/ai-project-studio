@@ -547,6 +547,8 @@ describe('createTerminalSession', () => {
       f.emitData('x');
       session.resize(70, 20);
       expect(replay()).toEqual(['attach:70x20', 'out:x']);
+      // Unchanged sizes (the initial one and a repeat) never reach the PTY.
+      expect(f.resizes).toEqual([[90, 20], [70, 20]]);
     });
 
     it('keeps literal pipes and splits inside an in-progress ANSI sequence in order', () => {

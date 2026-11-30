@@ -74,19 +74,22 @@ export interface McpCategoryServiceDeps {
   authObservationStore?: McpAuthObservationStore;
   studio: { name: string; spec: Record<string, unknown>; tools: McpToolEntry[]; probe?: () => Promise<McpServerStatus> };
   /**
-   * Applies a persisted global built-in change to already-running sessions by
-   * recycling the provider's live terminals and warm metasession pool so the new
-   * configuration takes effect immediately instead of only on the next launch.
-   * IO-bound and wired in the composition root; absent in pure unit setups.
+   * Restarts the provider's running sessions so a saved global built-in change
+   * takes effect in them. Only invoked by an explicit, confirmed user request:
+   * restarting interrupts in-progress work. IO-bound and wired in the
+   * composition root; absent in pure unit setups.
    */
   applyGlobalBuiltinChange?: (providerId: string) => Promise<McpBuiltinApplyResult>;
+  /** Running sessions of a provider that still use the previous built-in configuration. */
+  countAffectedSessions?: (providerId: string) => number;
 }
 
-/** Outcome of applying a global built-in change to running sessions. */
+/** Outcome of restarting running sessions for a global built-in change. */
 export interface McpBuiltinApplyResult {
   restartedSessions: number;
-  recycledPool: boolean;
+  failedSessions: number;
 }
+
 
 const OPERATIONS: McpOperation[] = ['add', 'edit', 'remove', 'toggle', 'tools', 'toolToggle', 'restart'];
 const PROBE_NOTICE = 'Independent stdio tools probe only; this is not the CLI connection and does not restart or reload any running CLI session.';
@@ -198,6 +201,12 @@ export function createMcpCategoryService(deps: McpCategoryServiceDeps): McpServi
   const authObservations = new Map<string, NonNullable<McpServerEntry['authState']>>();
   for (const { key, state } of deps.authObservationStore?.load() ?? []) authObservations.set(key, state);
   let activeProbes = 0;
+  const inFlightInspections = new Map<string, Promise<McpServerEntry>>();
+  // Bumped by every configuration change so probes of an older configuration
+  // are neither shared with newer requests nor cached after the change.
+  let configGeneration = 0;
+  const inFlightApplies = new Map<string, Promise<McpBuiltinApplyResult>>();
+  const invalidateInspections = () => { configGeneration += 1; inspections.clear(); };
 
   function nativeConfiguration(entry: McpServerEntry): Record<string, unknown> {
     return entry.catalog ? {} : entry.spec;
@@ -212,7 +221,7 @@ export function createMcpCategoryService(deps: McpCategoryServiceDeps): McpServi
 
   function authenticationCapability(state: NonNullable<McpServerEntry['authState']>['state'], interrupted = false) {
     if (interrupted) return { supported: false, reason: NATIVE_AUTH_INTERRUPTED_MESSAGE };
-    const required = state === 'required' || state === 'expired';
+    const required = state === 'required' || state === 'expired' || state === 'rejected';
     return {
       supported: !!deps.authenticationJobs && state !== 'ready',
       reason: !deps.authenticationJobs ? 'Native authentication continuation is not available in this manager.'
@@ -231,28 +240,13 @@ export function createMcpCategoryService(deps: McpCategoryServiceDeps): McpServi
     return found;
   }
 
-  // After a global built-in change persists, recycle running sessions and the
-  // warm pool so it takes effect now. A failure here never undoes the saved
-  // change; it is surfaced as an actionable notice instead.
-  async function applyToSessions(id: string, config: ProviderMcpConfig): Promise<ProviderMcpConfig> {
-    if (!deps.applyGlobalBuiltinChange) return config;
-    const notices = config.notices!;
-    let applied: McpBuiltinApplyResult;
-    try {
-      applied = await deps.applyGlobalBuiltinChange(id);
-    } catch (error) {
-      config.notices = [...notices, `The change was saved, but applying it to running sessions failed: ${error instanceof Error ? error.message : String(error)}. Restart the affected sessions to pick it up.`];
-      return config;
-    }
-    const parts: string[] = [];
-    if (applied.restartedSessions > 0) parts.push(`restarted ${applied.restartedSessions} running session${applied.restartedSessions === 1 ? '' : 's'}`);
-    if (applied.recycledPool) parts.push('recycled the warm metasession pool');
-    config.notices = [...notices, parts.length > 0
-      ? `Saved the change and ${parts.join(' and ')} so it takes effect right away.`
-      : 'Saved the change. No running sessions needed restarting.'];
-    return config;
+  // A saved global built-in change applies to new sessions immediately. Running
+  // sessions are only restarted on an explicit request, because a restart ends
+  // in-progress work; report how many still use the previous configuration.
+  function withPendingApply(id: string, config: ProviderMcpConfig): ProviderMcpConfig {
+    const runningSessions = deps.countAffectedSessions?.(id) ?? 0;
+    return { ...config, pendingSessionRestart: { runningSessions } };
   }
-
   function studioEntry(): McpServerEntry {
     return {
       name: deps.studio.name, displayName: 'AI Project Studio', source: 'App-owned launch configuration',
@@ -440,7 +434,7 @@ export function createMcpCategoryService(deps: McpCategoryServiceDeps): McpServi
       const document = await source.store.read(source.path) ?? {};
       const result = action(document);
       await source.store.write(source.path, document);
-      inspections.clear();
+      invalidateInspections();
       return result;
     });
   }
@@ -465,7 +459,20 @@ export function createMcpCategoryService(deps: McpCategoryServiceDeps): McpServi
     }
   }
 
-  async function inspectServer(id: string, name: string): Promise<McpServerEntry> {
+  /** One probe per server at a time; concurrent requests share its result. */
+  function inspectServer(id: string, name: string): Promise<McpServerEntry> {
+    const key = `${configGeneration}/${id}/${name}`;
+    const pending = inFlightInspections.get(key);
+    if (pending) return pending;
+    const run = inspectServerNow(id, name).finally(() => {
+      if (inFlightInspections.get(key) === run) inFlightInspections.delete(key);
+    });
+    inFlightInspections.set(key, run);
+    return run;
+  }
+
+  async function inspectServerNow(id: string, name: string): Promise<McpServerEntry> {
+    const generation = configGeneration;
     const { entry, source } = await locate(id, name);
     requireCapability(entry, 'tools');
     if (entry.origin === 'app') return entry;
@@ -480,7 +487,7 @@ export function createMcpCategoryService(deps: McpCategoryServiceDeps): McpServi
       });
       cleanupUnconfirmed = result.cleanupUnconfirmed === true;
       const server = inspectedEntry(id, entry, source, result, !!runtime, runtime?.launch, runtime?.canonicalName);
-      inspections.set(`${id}/${name}`, server);
+      if (generation === configGeneration) inspections.set(`${id}/${name}`, server);
       return server;
     } finally { if (!cleanupUnconfirmed) activeProbes -= 1; }
   }
@@ -576,6 +583,18 @@ export function createMcpCategoryService(deps: McpCategoryServiceDeps): McpServi
       if (!deps.authenticationJobs) throw new ValidationError('Native authentication jobs are not supported.');
       return deps.authenticationJobs.cancel(`${id}/${name}`, jobId);
     },
+    async applyToRunningSessions(id) {
+      category(id);
+      const apply = deps.applyGlobalBuiltinChange;
+      if (!apply) throw new ValidationError('Restarting running sessions is not supported for this category.');
+      // Overlapping requests (two windows, a retry) share one restart pass
+      // rather than relaunching the same sessions twice.
+      const pending = inFlightApplies.get(id);
+      if (pending) return pending;
+      const run = apply(id).finally(() => inFlightApplies.delete(id));
+      inFlightApplies.set(id, run);
+      return run;
+    },
     async configureBuiltin(id, name, input) {
       const def = category(id);
       if (!def.builtinSetup) throw new ValidationError('Built-in configuration is not supported for this category.');
@@ -585,8 +604,8 @@ export function createMcpCategoryService(deps: McpCategoryServiceDeps): McpServi
       }
       requireCapability(entry, entry.catalog ? 'add' : 'edit');
       await def.builtinSetup.manager.configure(entry.builtinName, input.arguments, entry.catalog ? 'add' : 'edit');
-      const config = await getServers(id);
-      return applyToSessions(id, config);
+      invalidateInspections();
+      return withPendingApply(id, await getServers(id));
     },
     async putServer(id, input) {
       const def = category(id);
@@ -624,8 +643,8 @@ export function createMcpCategoryService(deps: McpCategoryServiceDeps): McpServi
       // explicitly scoped global built-in routed by name rather than mutate.
       if (def.builtinSetup && target.entry.builtinName) {
         await def.builtinSetup.manager.setEnabled(target.entry.builtinName, enabled);
-        inspections.clear();
-        return applyToSessions(id, await getServers(id));
+        invalidateInspections();
+        return withPendingApply(id, await getServers(id));
       }
       return mutate(id, name, 'toggle', (raw) => ({ ...(object(raw) ? raw : {}), enabled }));
     },

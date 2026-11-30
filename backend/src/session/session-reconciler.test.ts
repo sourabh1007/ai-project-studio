@@ -72,6 +72,20 @@ const NOW = '2025-06-01T12:00:00.000Z';
 const clock = createClock(() => Date.parse(NOW));
 
 describe('session-reconciler', () => {
+  it('saves the full stored row, never the prompt preview a list returns, and skips rows deleted meanwhile', () => {
+    const { repo, saved } = fakeRepo([
+      session({ id: 'running', status: 'running', prompt: 'full prompt' }),
+      session({ id: 'meta', kind: 'meta', status: 'completed', prompt: 'full meta prompt' }),
+      session({ id: 'gone', status: 'running' }),
+    ]);
+    const listed = repo.listAll().map((s) => ({ ...s, prompt: 'preview' }));
+    const previewRepo: SessionRepo = { ...repo, listAll: () => listed, get: (id) => (id === 'gone' ? null : repo.get(id)) };
+    const reconciler = createSessionReconciler({ sessions: previewRepo, clock });
+    expect(reconciler.reconcileOrphans()).toBe(1);
+    expect(reconciler.hideBackgroundMetaSessions()).toBe(1);
+    expect(saved.map((s) => [s.id, s.prompt])).toEqual([['running', 'full prompt'], ['meta', 'full meta prompt']]);
+  });
+
   it('cancels running and created orphans, stamping an end time', () => {
     const { repo, saved } = fakeRepo([
       session({ id: 'running', status: 'running', endedAt: null }),

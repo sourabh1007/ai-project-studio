@@ -18,6 +18,16 @@ export function nativeAuthenticationRequired(message: string | null, output: rea
     .test([message ?? '', ...output].join('\n'));
 }
 
+/**
+ * Credentials were presented and explicitly refused (HTTP 401/403). Distinct
+ * from "sign-in required": something signed in, but the service said no.
+ * Only explicit status evidence counts; timeouts and spawn errors never do.
+ */
+export function nativeAuthenticationRejected(message: string | null, output: readonly string[]): boolean {
+  return /\bstatus[=:\s]+40[13]\b|\b(?:upstream )?returned 40[13]\b|\bHTTP(?:\/[\d.]+)?\s+40[13]\b|\b40[13]\s+(?:unauthorized|forbidden)\b|\brejected (?:the )?(?:authentication|auth|access)? ?token\b/i
+    .test([message ?? '', ...output].join('\n'));
+}
+
 /** Only recognized Microsoft sign-in challenges are surfaced, never arbitrary stderr URLs/tokens. */
 export function nativeAuthenticationPrompt(output: readonly string[]): { authUrl: string | null; deviceCode: string | null } {
   const text = output.join('\n');
@@ -52,7 +62,8 @@ export function nativeToolInspection(result: McpToolInspection): McpToolInspecti
     ...result, status: 'failed', authenticationInterrupted: true,
     output: [], authUrl: null, authRequired: false, message: NATIVE_AUTH_INTERRUPTED_MESSAGE,
   };
-  const authRequired = result.status !== 'ok' && nativeAuthenticationRequired(result.message, result.output);
+  const rejected = result.status !== 'ok' && nativeAuthenticationRejected(result.message, result.output);
+  const authRequired = result.status !== 'ok' && (rejected || nativeAuthenticationRequired(result.message, result.output));
   return {
     ...result,
     output: [],
@@ -60,7 +71,9 @@ export function nativeToolInspection(result: McpToolInspection): McpToolInspecti
     authRequired,
     message: result.status === 'ok'
       ? 'Native tool inventory was returned. Authorization for individual tool calls has not been verified.'
-      : authRequired
+      : rejected
+        ? 'The server rejected the credentials it was given (HTTP 401/403). Sign in again or check your access to this service.'
+        : authRequired
         ? 'The native proxy reported an authentication requirement. The short probe has ended; continue explicitly to keep a native process running.'
         : 'Native tool discovery did not complete. No authentication requirement was confirmed. Run the configured native MCP command in a trusted terminal to inspect startup diagnostics. For managed or enterprise policy failures, ask your administrator to repair the approved configuration; this app will not bypass administrator policy or native safety flags.',
   };

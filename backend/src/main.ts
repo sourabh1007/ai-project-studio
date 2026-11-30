@@ -184,6 +184,7 @@ import {
 import {
   AZURE_DEVOPS_CREDENTIAL_ENV_KEYS,
   buildAzureDevOpsCredentialEnv,
+  scrubUnsafeChildCredentials,
 } from './azure-auth/azure-devops-credential-env.js';
 import { createCopilotProvider } from './provider/copilot-adapter/copilot-provider.js';
 import { createAgencyProvider } from './provider/agency-adapter/agency-provider.js';
@@ -628,6 +629,15 @@ import { createAgentAttachmentRepo } from './persistence/agent-attachment-repo.j
 import { createAgentUsageReader } from './persistence/agent-usage-reader.js';
 import { createBackgroundWorkRunner } from './kernel/background-work-runner.js';
 import { spawnUsageSummaryWorker, type UsageSummaryWorkInput } from './usage-summary/usage-summary-worker-adapter.js';
+import { spawnDocumentTextWorker, type DocumentTextWorkInput } from './working-changes/document-text-worker-adapter.js';
+import { createWorkingChangesService } from './working-changes/working-changes-service.js';
+import { createWorkingGitAdapter, workingFilesAdapter } from './working-changes/working-changes-fs-adapter.js';
+import {
+  WORKING_CHANGES_NAMESPACE,
+  workingChangesConfigSchema,
+  workingChangesDefaults,
+  type WorkingChangesConfig,
+} from './working-changes/config.js';
 import type { UsageSummary } from './usage-summary/usage-summary-contract.js';
 import {
   RESOURCE_PRESSURE_NAMESPACE,
@@ -756,6 +766,11 @@ async function main(): Promise<void> {
     namespace: NEW_TASK_NAMESPACE,
     schema: newTaskConfigSchema,
     defaults: newTaskDefaults,
+  });
+  registry.register({
+    namespace: WORKING_CHANGES_NAMESPACE,
+    schema: workingChangesConfigSchema,
+    defaults: workingChangesDefaults,
   });
   registry.register({
     namespace: BUG_BASH_NAMESPACE,
@@ -1634,6 +1649,9 @@ async function main(): Promise<void> {
   // OWN terminal git keeps its normal interactive prompts. The IDE's explicit
   // sign-in overrides this per-call via GCM_INTERACTIVE=auto in gitRun's env.
   process.env.GCM_INTERACTIVE = 'never';
+  // Drop any job token inherited before the first credential refresh so even
+  // the earliest sessions and MCP probes never forward it upstream.
+  scrubUnsafeChildCredentials(process.env);
   // Track every Azure DevOps target the IDE actually talks to so the warm loop
   // can refresh exactly those OAuth tokens. The account-level target is always
   // present so warming keeps the shared Entra refresh token alive even before
@@ -1643,6 +1661,9 @@ async function main(): Promise<void> {
     azureWarmTargets.set(`${target.host}|${target.org ?? ''}`, target);
   };
   const applyAzureCredentialEnv = (token: string | null): void => {
+    // Never let the IDE token (or an inherited one) masquerade as an Azure
+    // Pipelines job token; Agency forwards that upstream and gets HTTP 401.
+    scrubUnsafeChildCredentials(process.env);
     if (token) {
       for (const [key, value] of Object.entries(
         buildAzureDevOpsCredentialEnv(token),
@@ -3499,39 +3520,35 @@ async function main(): Promise<void> {
     now: () => clock.now(),
     maxAuthObservations: mcpConfig.authObservationMaxEntries ?? mcpDefaults.authObservationMaxEntries!,
     authObservationStore: mcpAuthObservationRepo,
-    // Agency global built-in changes only take effect at launch, so after one is
-    // saved we recycle the live Agency terminals and the warm pool (when it runs
-    // Agency) so the new configuration applies to running work right away.
-    applyGlobalBuiltinChange: async () => {
+    // Global built-in changes apply at launch. Running sessions keep their
+    // previous configuration until the user explicitly asks to restart them,
+    // because a restart ends in-progress work. The warm pool is left alone:
+    // its workers run tool-free, so MCP configuration does not affect them.
+    countAffectedSessions: (providerId) => sessionRepo.listAll()
+      .filter((session) => session.provider === providerId && terminalManager?.get(session.id)).length,
+    applyGlobalBuiltinChange: async (providerId) => {
+      const running = sessionRepo.listAll()
+        .filter((session) => session.provider === providerId && terminalManager?.get(session.id))
+        // Relaunch re-saves the session, so use the full row, not the list's prompt preview.
+        .flatMap((session) => sessionRepo.get(session.id) ?? []);
       let restartedSessions = 0;
-      for (const session of sessionRepo.listAll()) {
-        if (session.provider !== AGENCY_NAMESPACE) continue;
-        if (!terminalManager?.get(session.id)) continue;
-        try {
-          await terminalManager.relaunch(session, { cwd: await resolveSessionLaunchCwd(session) });
-          restartedSessions += 1;
-        } catch (error) {
-          logger.warn('Failed to restart session after Agency built-in change', {
-            sessionId: session.id,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-      let recycledPool = false;
-      if (warmProviderIdentity() === AGENCY_NAMESPACE) {
-        for (const pool of allWarmPools) {
+      let failedSessions = 0;
+      // Two at a time keeps restarts quick without spawning every CLI at once.
+      for (let index = 0; index < running.length; index += 2) {
+        await Promise.all(running.slice(index, index + 2).map(async (session) => {
           try {
-            pool.resize(0);
-            pool.resize(warmPoolCfg.size);
-            recycledPool = true;
+            await terminalManager!.relaunch(session, { cwd: await resolveSessionLaunchCwd(session) });
+            restartedSessions += 1;
           } catch (error) {
-            logger.warn('Failed to recycle warm pool after Agency built-in change', {
+            failedSessions += 1;
+            logger.warn('Failed to restart session after an MCP built-in change', {
+              sessionId: session.id,
               error: error instanceof Error ? error.message : String(error),
             });
           }
-        }
+        }));
       }
-      return { restartedSessions, recycledPool };
+      return { restartedSessions, failedSessions };
     },
     studio: {
       name: STUDIO_MCP_SERVER_NAME,
@@ -3670,6 +3687,28 @@ async function main(): Promise<void> {
     config: backgroundWorkConfig,
     spawn: (input, progress) => spawnUsageSummaryWorker(input, progress, backgroundWorkConfig.workerMemoryMb),
   });
+  const documentTextRunner = createBackgroundWorkRunner<DocumentTextWorkInput, string>({
+    config: backgroundWorkConfig,
+    spawn: (input, progress) => spawnDocumentTextWorker(input, progress, backgroundWorkConfig.workerMemoryMb),
+  });
+  const workingChangesConfig = config[WORKING_CHANGES_NAMESPACE] as WorkingChangesConfig;
+  const workingChangesService = workingChangesConfig.enabled ? createWorkingChangesService({
+    git: createWorkingGitAdapter(gitConfig.executable),
+    files: workingFilesAdapter,
+    documents: { docxText: (data) => documentTextRunner.run({ format: 'docx', data }) },
+    // A session reviews the checkout it runs in: its bound worktree, else its feature's checkout.
+    checkout: async (sessionId) => {
+      const session = sessionRepo.get(sessionId);
+      if (!session) return null;
+      const cwd = session.worktreePath ?? resolveSessionCwd(session.featureId);
+      return cwd ? { cwd, touched: sessionFilesRepo.list(sessionId).map((file) => file.path) } : null;
+    },
+    config: workingChangesConfig,
+    now: () => clock.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    id: () => randomUUID(),
+    caseInsensitivePaths: process.platform === 'win32',
+  }) : undefined;
   const prReviewService = createPrReviewService({
     reviews: prReviewRepo,
     diffs: prDiffCollector,
@@ -4789,6 +4828,7 @@ async function main(): Promise<void> {
       summaries: summaryRepo,
       workSummaries: workSummaryService,
       sessionFiles: sessionFilesRepo,
+      workingChanges: workingChangesService,
       sessionSummaries: sessionSummarizer,
       imports: sessionImportService,
       skills: skillsService,
@@ -5828,6 +5868,7 @@ async function main(): Promise<void> {
         yield { closeAndWait: (timeoutMs: number) => livePrompts.closeWithin(timeoutMs) };
         yield { closeAndWait: (timeoutMs: number) => backgroundRunner.closeWithin(timeoutMs) };
         yield { closeAndWait: (timeoutMs: number) => usageSummaryRunner.closeWithin(timeoutMs) };
+        yield { closeAndWait: (timeoutMs: number) => documentTextRunner.closeWithin(timeoutMs) };
         yield { closeAndWait: async () => { await claudeHistoryStore.close(); return true; } };
         yield {
           closeAndWait: async (timeoutMs: number) => {

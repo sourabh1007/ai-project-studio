@@ -200,6 +200,13 @@ const CORE_TABLES: readonly TableSchema[] = [
   )`,
   },
   {
+    name: 'session_prompts',
+    ddl: `CREATE TABLE IF NOT EXISTS session_prompts (
+    session_id TEXT PRIMARY KEY,
+    prompt TEXT NOT NULL
+  )`,
+  },
+  {
     name: 'feature_groups',
     ddl: `CREATE TABLE IF NOT EXISTS feature_groups (
     id TEXT PRIMARY KEY,
@@ -482,6 +489,7 @@ const USAGE_TABLES: readonly TableSchema[] = [
     key TEXT PRIMARY KEY,
     state TEXT NOT NULL CHECK (state IN ('unknown', 'required', 'expired', 'ready')),
     interrupted INTEGER NOT NULL DEFAULT 0,
+    rejected INTEGER NOT NULL DEFAULT 0,
     checked_at TEXT,
     message TEXT NOT NULL,
     recorded_at TEXT NOT NULL
@@ -1299,6 +1307,14 @@ const ADDED_COLUMNS: readonly {
     column: 'interrupted',
     schema: 'usage',
     ddl: 'ALTER TABLE usage.mcp_auth_observations ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0',
+  },
+  {
+    // Credentials were presented and refused (HTTP 401/403). Stored as state
+    // 'required' plus this flag so the existing CHECK constraint stays valid.
+    table: 'mcp_auth_observations',
+    column: 'rejected',
+    schema: 'usage',
+    ddl: 'ALTER TABLE usage.mcp_auth_observations ADD COLUMN rejected INTEGER NOT NULL DEFAULT 0',
   },
   {
     // The public tool identifier each observed MCP call invoked, enabling the
@@ -2296,6 +2312,35 @@ function backfillSessionSeq(db: DatabaseSync): void {
   }
 }
 
+/**
+ * Prompts longer than this are stored in `session_prompts`, with only this
+ * prefix kept inline. Review Board metasessions store the whole PR diff
+ * (megabytes each); inline, SQLite had to read through them to reach any later
+ * column, so session lists took seconds and exceeded the maximum string length.
+ */
+export const SESSION_INLINE_PROMPT_CHARS = 4000;
+
+/** Moves oversized prompts written by older builds into `session_prompts` (one-time). */
+function externalizeLargeSessionPrompts(db: DatabaseSync): void {
+  const limit = SESSION_INLINE_PROMPT_CHARS;
+  const oversized = db.prepare('SELECT id FROM sessions WHERE length(CAST(prompt AS BLOB)) > ?')
+    .all(limit) as unknown as { id: string }[];
+  if (oversized.length === 0) return;
+  const move = db.prepare('INSERT OR REPLACE INTO session_prompts (session_id, prompt) SELECT id, prompt FROM sessions WHERE id = ?');
+  const shrink = db.prepare('UPDATE sessions SET prompt = substr(prompt, 1, ?) WHERE id = ?');
+  db.exec('SAVEPOINT externalize_session_prompts');
+  try {
+    for (const { id } of oversized) {
+      move.run(id);
+      shrink.run(limit, id);
+    }
+    db.exec('RELEASE externalize_session_prompts');
+  } catch (error) {
+    db.exec('ROLLBACK TO externalize_session_prompts; RELEASE externalize_session_prompts');
+    throw error;
+  }
+}
+
 /** Applies the schema across the primary and attached databases. */
 export function applySchema(
   db: DatabaseSync,
@@ -2325,6 +2370,7 @@ export function applySchema(
     addColumnIfMissing(db, table, column, ddl, schema);
   }
   backfillSessionSeq(db);
+  externalizeLargeSessionPrompts(db);
   if (indexExistsIn(db, 'usage', LEGACY_USAGE_CAPTURE_ROWS_TURN_INDEX)) {
     db.exec(`DROP INDEX usage.${LEGACY_USAGE_CAPTURE_ROWS_TURN_INDEX}`);
   }

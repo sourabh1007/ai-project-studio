@@ -159,6 +159,15 @@ export function createTerminalDelivery(deps: DeliveryDeps) {
       geometry = { cols, rows };
       pump();
     },
+    /**
+     * Sends the current size again even if it was already sent. Another
+     * console attached to the same session (a pop-out window) can resize the
+     * PTY, and the dedupe would otherwise never correct it.
+     */
+    reassertGeometry() {
+      sentGeometry = '';
+      pump();
+    },
     receive(message: ServerMessage) {
       if (message.type === 'checkout-recovery' || message.type === 'worktree-selection') {
         recovering = true;
