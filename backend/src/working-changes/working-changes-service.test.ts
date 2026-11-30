@@ -11,6 +11,13 @@ import type { WorkingChangesDeps, WorkingGitPort } from './working-changes-contr
 
 const roots: string[] = [];
 
+// CI runners have no global git identity; every repository these tests create
+// (including submodule clones) commits as this test user.
+for (const [key, value] of Object.entries({
+  GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com',
+  GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com',
+})) process.env[key] ??= value;
+
 function repo(setup: (git: (...args: string[]) => string, root: string) => void = () => {}) {
   const root = mkdtempSync(join(tmpdir(), 'wc-'));
   roots.push(root);
@@ -521,6 +528,17 @@ describe('working changes (real git)', { timeout: 60_000 }, () => {
   });
 
   // Session paths with the wrong case only resolve on case-insensitive (Windows) file systems.
+  it('matches session-reported paths case-insensitively when the file system is', async () => {
+    const r = repo();
+    writeFileSync(r.file('app.txt'), 'changed\n');
+    const root = execFileSync('git', ['-C', r.root, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+    const listed = await service(r.root, {
+      caseInsensitivePaths: true,
+      files: { ...workingFilesAdapter, realpath: async () => null },
+    }, [`${root.toUpperCase()}/APP.TXT`]).list('s1');
+    expect(listed.files).toEqual([expect.objectContaining({ path: 'app.txt', touchedBySession: true })]);
+  });
+
   it.runIf(process.platform === 'win32')('keeps the real casing of new files the session reported', async () => {
     const r = repo();
     mkdirSync(r.file('Src'));
@@ -609,7 +627,7 @@ describe('working changes (real git)', { timeout: 60_000 }, () => {
     writeFileSync(join(local, 'logo.bin'), Buffer.from([0, 1, 2]));
     git('rm', '-q', 'old.txt');
     git('add', '-A');
-    git('-c', 'user.name=Dev', '-c', 'user.email=d@e', 'commit', '-q', '-m', 'Add lib');
+    git('commit', '-q', '--author', 'Dev <d@e>', '-m', 'Add lib');
     writeFileSync(join(local, 'app.txt'), 'one\nTWO\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n');
     writeFileSync(join(local, 'notes.md'), '# n\nline');
     writeFileSync(join(local, 'todo.md'), 'a\n');
