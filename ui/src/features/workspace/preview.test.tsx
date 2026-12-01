@@ -55,7 +55,7 @@ describe('PR preview', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Live');
     expect(await screen.findByText('new.ts')).toBeInTheDocument();
     expect(api.getPullRequestPreview).toHaveBeenCalledTimes(2);
-    expect(screen.getByText('new.ts').closest('li')).toHaveClass('is-fresh');
+    await waitFor(() => expect(screen.getByText('new.ts').closest('li')).toHaveClass('is-fresh'));
     expect(screen.getByText('app.ts').closest('li')).not.toHaveClass('is-fresh');
     view.rerender(wrap(api, <PreviewPane sessionId="s1" active={false} onOpen={vi.fn()} liveSignal={1} />));
     await waitFor(() => expect(screen.queryByText('Live')).toBeNull());
