@@ -6,7 +6,7 @@ import type {
   PlannerSummarizer,
   PlannerSummaryResult,
 } from './planner-summary-contract.js';
-import { buildPlannerSummaryPrompt } from './planner-summary-prompt.js';
+import { buildPlannerSummaryPrompt, defaultSummaryGuidance } from './planner-summary-prompt.js';
 import { finalizeSummary } from './planner-summary-response.js';
 import { scopeRange, tasksInScope } from './planner-summary-range.js';
 
@@ -37,6 +37,7 @@ export function createPlannerSummaryRunner(
   deps: PlannerSummaryRunnerDeps,
 ): PlannerSummarizer {
   return {
+    defaultGuidance: () => defaultSummaryGuidance(deps.config),
     async summarize(request): Promise<PlannerSummaryResult> {
       request.signal?.throwIfAborted();
       const tasks = tasksInScope(

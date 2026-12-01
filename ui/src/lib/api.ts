@@ -116,6 +116,10 @@ import type {
   WorkingActionResult,
   PreviewFileDiff,
   PullRequestPreview,
+  SessionChangeExplanation,
+  SessionChangeGraph,
+  SessionCodeGraph,
+  SessionImpactExplanation,
   WorkingChangeAction,
   WorkingChanges,
   WorkingFileDiff,
@@ -1309,6 +1313,14 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request<PullRequestPreview>(`/sessions/${encodeURIComponent(sessionId)}/changes/preview`),
     getPreviewFileDiff: (sessionId: string, path: string) =>
       request<PreviewFileDiff>(`/sessions/${encodeURIComponent(sessionId)}/changes/preview/diff?path=${encodeURIComponent(path)}`),
+    getSessionChangeGraph: (sessionId: string) =>
+      request<SessionChangeGraph>(`/sessions/${encodeURIComponent(sessionId)}/graphs/change`),
+    explainSessionChange: (sessionId: string, path: string) =>
+      request<SessionChangeExplanation>(`/sessions/${encodeURIComponent(sessionId)}/graphs/change/explain`, jsonBody({ path })),
+    getSessionCodeGraph: (sessionId: string) =>
+      request<SessionCodeGraph>(`/sessions/${encodeURIComponent(sessionId)}/graphs/code`),
+    explainSessionImpact: (sessionId: string, projectId: string) =>
+      request<SessionImpactExplanation>(`/sessions/${encodeURIComponent(sessionId)}/graphs/code/explain`, jsonBody({ projectId })),
     getSharedContext: async (scope: ContextScope, scopeId: string) => {
       const query = scopeId ? `?scopeId=${encodeURIComponent(scopeId)}` : '';
       try {
@@ -1362,6 +1374,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
         ...jsonBody(input),
         ...(signal ? { signal } : {}),
       }),
+    getPlannerSummaryGuidance: () =>
+      request<Record<PlannerSummaryScope, string>>('/planner/summary/guidance'),
     listAgents: () => request<AgentCatalogItem[]>('/agents'),
     getAgent: (agentId: string) =>
       request<AgentCatalogItem>(`/agents/${encodeURIComponent(agentId)}`),

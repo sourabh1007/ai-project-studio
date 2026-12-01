@@ -156,6 +156,8 @@ export interface PreviewFile {
   /** Has edits not yet committed (working tree or index). */
   uncommitted: boolean;
   touchedBySession: boolean;
+  /** A test file by path convention (same rule as the change graph). */
+  test: boolean;
 }
 
 /**
@@ -182,6 +184,24 @@ export interface PreviewFileDiff {
   hunks: HunkView[];
   binary: boolean;
   tooLarge: boolean;
+  /** A Word document's extracted text at the PR's base and now, so its change can be read. */
+  document: WorkingFileDiff['document'];
+}
+
+/** One changed file of the pull request preview with its own bounded patch. */
+export interface PreviewEntry {
+  path: string;
+  status: 'added' | 'modified' | 'deleted';
+  /** Unified diff for just this file (empty for binary or oversized diffs). */
+  patch: string;
+}
+
+/** The pull request preview as per-file patches, for analysis (e.g. graphs). */
+export interface PreviewEntries {
+  root: string;
+  branch: string | null;
+  base: string | null;
+  entries: PreviewEntry[];
 }
 
 export interface WorkingChangesService {
@@ -196,4 +216,6 @@ export interface WorkingChangesService {
   /** The pull request this checkout would open now, including uncommitted edits. */
   preview(sessionId: string): Promise<PullRequestPreview>;
   previewDiff(sessionId: string, path: string): Promise<PreviewFileDiff>;
+  /** The pull request preview split into per-file patches, for change analysis. */
+  previewEntries(sessionId: string): Promise<PreviewEntries>;
 }

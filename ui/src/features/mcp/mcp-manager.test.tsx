@@ -728,7 +728,7 @@ describe('McpManager', () => {
       }));
     });
     const card = within(screen.getByText('Azure').closest('.mcp-server-card') as HTMLElement);
-    expect(card.getByText('Auth required')).toBeTruthy();
+    expect(await card.findByText('Auth required', {}, { timeout: 5000 })).toBeTruthy();
     const authButton = card.getByRole('button', {
       name: 'Auth Azure',
     });

@@ -121,6 +121,8 @@ export interface TerminalManager {
     options?: LaunchOptions,
   ): Promise<TerminalSession>;
   get(sessionId: string): TerminalSession | undefined;
+  /** The directory a live session's CLI was started in; undefined when not running. */
+  cwdOf?(sessionId: string): string | undefined;
   /** Follows replacements; null means reconnecting, or failed when flagged. */
   onTerminal(
     sessionId: string,
@@ -187,6 +189,8 @@ export function createTerminalManager(
   const features = new Map<string, string>();
   const blockedFeatures = new Set<string>();
   const sessions = new Map<string, TerminalSession>();
+  /** Directory each live terminal was started in; read only while it is live. */
+  const launchCwds = new Map<string, string | undefined>();
   const pending = new Map<string, Promise<TerminalSession>>();
   const tombstones = new Set<string>();
   // Retain attempt identity after exit, so delayed recovery can distinguish a
@@ -412,6 +416,7 @@ export function createTerminalManager(
     });
 
     sessions.set(session.id, terminal);
+    launchCwds.set(session.id, options.cwd);
 
     // Show a one-line status when context was delivered as a silent
     // instructions file, so the user sees it is being applied rather than
@@ -1134,6 +1139,7 @@ export function createTerminalManager(
     getOrLaunch,
     relaunch,
     get: (sessionId) => sessions.get(sessionId),
+    cwdOf: (sessionId) => (sessions.has(sessionId) ? launchCwds.get(sessionId) : undefined),
     onTerminal(sessionId, listener) {
       let set = listeners.get(sessionId);
       if (!set) {

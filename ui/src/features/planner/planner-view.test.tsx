@@ -68,6 +68,7 @@ function client(overrides: Partial<ApiClient> = {}, tasks: PlannerTask[] = []): 
       taskCount: 1,
       createdAt: '2025-01-01T00:00:00.000Z',
     }),
+    getPlannerSummaryGuidance: vi.fn().mockResolvedValue({ day: 'Day guide', month: 'Month guide', year: 'Year guide' }),
     ...overrides,
   } as unknown as ApiClient;
 }
@@ -311,6 +312,25 @@ describe('PlannerView', () => {
       }),
     );
     expect(await screen.findByText('A calm day.')).toBeTruthy();
+  });
+
+  it('pre-fills an editable recommended prompt per scope', async () => {
+    const api = client({}, [task()]);
+    renderView(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'AI summary' }));
+    const box = screen.getByLabelText('Summary guidance');
+    await waitFor(() => expect(box).toHaveValue('Day guide'));
+    expect(screen.queryByText('Reset to the recommended prompt')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Year' }));
+    expect(box).toHaveValue('Year guide');
+    fireEvent.change(box, { target: { value: 'Year guide, plus risks' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Month' }));
+    expect(box).toHaveValue('Year guide, plus risks');
+    fireEvent.click(screen.getByText('Reset to the recommended prompt'));
+    expect(box).toHaveValue('Month guide');
+    fireEvent.click(screen.getByText('Generate summary'));
+    await waitFor(() => expect(api.generatePlannerSummary).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: 'month', prompt: 'Month guide' })));
   });
 
   it('surfaces an error when summary generation fails', async () => {

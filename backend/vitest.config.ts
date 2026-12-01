@@ -61,6 +61,7 @@ export default defineConfig({
           'src/usage-summary/usage-summary-worker-adapter.ts',
         'src/working-changes/document-text-worker-adapter.ts',
         'src/working-changes/working-changes-fs-adapter.ts',
+      'src/session-graphs/project-scan-worker-adapter.ts',
         'src/feature/feature-branch-git-adapter.ts',
         'src/mcp/mcp-config-file-adapter.ts',
         'src/config/early-config-file-adapter.ts',

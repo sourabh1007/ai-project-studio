@@ -92,4 +92,11 @@ describe('createPlannerSummaryRunner', () => {
     ).rejects.toThrow();
     expect(run).not.toHaveBeenCalled();
   });
+  it('exposes the per-scope default guidance as a copy', () => {
+    const { runner } = makeRunner({});
+    const guidance = runner.defaultGuidance();
+    expect(guidance).toEqual(plannerSummaryDefaults.defaultGuidance);
+    guidance.day = 'changed';
+    expect(runner.defaultGuidance().day).toBe(plannerSummaryDefaults.defaultGuidance.day);
+  });
 });

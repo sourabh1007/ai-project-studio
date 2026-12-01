@@ -10,6 +10,8 @@ import {
   groupWorkspaceTabs,
   normalizeWorkspaceTabsState,
   openWorkspaceTab,
+  openWorkspaceTabBeside,
+  activateWorkspaceTab,
   reconcileWorkspaceTabsState,
   removeFeatureWorkspaceTabs,
   removeSessionWorkspaceTabs,
@@ -18,6 +20,7 @@ import {
   setWorkspaceSplit,
   changesTabId,
   changesTabLabel,
+  sessionViewLabel,
   isWorkspaceTabsState,
   type WorkspaceTab,
 } from './workspace-tabs.js';
@@ -120,7 +123,49 @@ describe('changes tabs', () => {
     expect(changesTabLabel(null, 'Changes')).toBe('Changes');
   });
 
+  it('opens a PR preview beside the active console without changing the active tab', () => {
+    const preview: WorkspaceTab = { ...changes, id: changesTabId('s1', 'preview'), mode: 'preview', path: 'a.ts' };
+    const consoleOpen = openWorkspaceTab(emptyWorkspaceTabsState(), sessionTab(s1));
+    const beside = openWorkspaceTabBeside(consoleOpen, preview);
+    expect(beside).toMatchObject({ activeId: 's1', splitId: 'preview:s1' });
+    const updated = openWorkspaceTabBeside(beside, { ...preview, path: 'b.ts' });
+    expect(updated.tabs).toHaveLength(2);
+    expect(updated.tabs[1]).toMatchObject({ path: 'b.ts' });
+    expect(updated).toMatchObject({ activeId: 's1', splitId: 'preview:s1' });
+    expect(openWorkspaceTabBeside(emptyWorkspaceTabsState(), preview)).toMatchObject({ activeId: 'preview:s1', splitId: null });
+    const previewActive = openWorkspaceTab(consoleOpen, preview);
+    expect(openWorkspaceTabBeside(previewActive, { ...preview, path: 'c.ts' })).toMatchObject({ activeId: 'preview:s1' });
+  });
+
+  it('anchors a PR preview to its console, reopening the console and never hiding it', () => {
+    const preview: WorkspaceTab = { ...changes, id: changesTabId('s1', 'preview'), mode: 'preview', path: 'a.ts' };
+    const other = feature({ id: 'other' });
+    const elsewhere = openWorkspaceTab(emptyWorkspaceTabsState(), { kind: 'feature', id: 'feature:other', label: 'Other', feature: other });
+    const anchored = openWorkspaceTabBeside(elsewhere, preview, sessionTab(s1, 'Console'));
+    expect(anchored).toMatchObject({ activeId: 's1', splitId: 'preview:s1' });
+    expect(anchored.tabs.map((tab) => tab.id)).toEqual(['feature:other', 's1', 'preview:s1']);
+    const kept = openWorkspaceTabBeside(anchored, { ...preview, path: 'b.ts' }, sessionTab(s1, 'Stale label'));
+    expect(kept.tabs.find((tab) => tab.id === 's1')?.label).toBe('Console');
+    expect(openWorkspaceTabBeside(anchored, preview, preview)).toMatchObject({ activeId: 's1', splitId: 'preview:s1' });
+
+    const elsewhereActive = activateWorkspaceTab(anchored, 'feature:other');
+    expect(elsewhereActive).toMatchObject({ activeId: 'feature:other', splitId: 'preview:s1' });
+    expect(activateWorkspaceTab(elsewhereActive, 'preview:s1')).toMatchObject({ activeId: 's1', splitId: 'preview:s1' });
+    const withoutConsole = closeWorkspaceTab(anchored, 's1');
+    expect(activateWorkspaceTab(withoutConsole, 'preview:s1')).toMatchObject({ activeId: 'preview:s1' });
+  });
+
   it('keeps a separate PR preview tab per session', () => {
+    const graphs: WorkspaceTab[] = (['change-graph', 'code-graph'] as const).map((mode) => ({ ...changes, id: changesTabId('s1', mode), mode, path: null }));
+    expect(graphs.map((tab) => tab.id)).toEqual(['change-graph:s1', 'code-graph:s1']);
+    expect(isWorkspaceTabsState({ tabs: graphs, activeId: null })).toBe(true);
+    expect(isWorkspaceTabsState({ tabs: [{ ...graphs[0], mode: 'toString' }], activeId: null })).toBe(false);
+    expect(changesTabLabel('Fix', 'x', 'code-graph')).toBe('Code graph · Fix');
+    expect(sessionViewLabel('change-graph')).toBe('Change graph');
+    expect(sessionViewLabel()).toBe('Changes');
+    const consoleOpen = openWorkspaceTab(emptyWorkspaceTabsState(), sessionTab(s1));
+    const opened = openWorkspaceTabBeside(consoleOpen, graphs[1], sessionTab(s1));
+    expect(activateWorkspaceTab(opened, 'code-graph:s1')).toMatchObject({ activeId: 's1', splitId: 'code-graph:s1' });
     const preview: WorkspaceTab = { ...changes, id: changesTabId('s1', 'preview'), mode: 'preview' };
     expect(preview.id).toBe('preview:s1');
     expect(isWorkspaceTabsState({ tabs: [changes, preview], activeId: 'preview:s1' })).toBe(true);

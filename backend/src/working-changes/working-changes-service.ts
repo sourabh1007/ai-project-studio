@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { ConflictError, NotFoundError, ValidationError } from '../kernel/error-types.js';
 import { compareLink, type CompareLink } from './compare-link.js';
+import { classifyCategory } from '../pr-review/pr-review-parser.js';
 import { parseGitDiff, singleHunkPatch, utf8, type DiffHunk, type ParsedFileDiff } from './diff-parse.js';
 import { parseNameStatus, parseNumstat, parsePorcelainV2, type ChangeKind, type ParsedStatus, type StatusEntry } from './status-parse.js';
 import type {
@@ -9,6 +10,8 @@ import type {
   FileActions,
   HunkView,
   PreviewCommit,
+  PreviewEntries,
+  PreviewEntry,
   PreviewFile,
   PreviewFileDiff,
   PullRequestPreview,
@@ -41,6 +44,10 @@ const BULK_CHUNK = 100;
 /** Git's well-known empty tree: the base for a repository with no commits yet. */
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const MAX_PREVIEW_COMMITS = 100;
+/** A per-file patch handed to analysis is cut at this many characters. */
+const MAX_PATCH_CHARS = 40_000;
+/** The whole preview diff may be this many times maxDiffBytes before patches are dropped. */
+const PREVIEW_PATCH_BUDGET_FACTOR = 8;
 
 interface StoredUndo extends UndoEntry {
   files: { path: string; blob: string | null; after: string }[];
@@ -314,13 +321,12 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
     lines: hunk.lines.map((line) => utf8(line).replace(/\r$/, '')),
   });
 
-  async function documentText(root: string, path: string, entry: StatusEntry): Promise<WorkingFileDiff['document']> {
+  /** A Word document's text at `beforeRef` (null: it did not exist) and in the working tree. */
+  async function documentText(root: string, path: string, beforeRef: string | null, deleted: boolean): Promise<WorkingFileDiff['document']> {
     if (!deps.documents || !DOCUMENT_EXTENSIONS.test(path)) return null;
-    const head = entry.kind === 'untracked' || entry.kind === 'added'
-      ? null
-      : await git(root, ['cat-file', 'blob', `HEAD:${path}`]);
+    const head = beforeRef ? await git(root, ['cat-file', 'blob', `${beforeRef}:${path}`]) : null;
     const before = head && head.code === 0 ? head.stdout : null;
-    const after = entry.kind === 'deleted' ? null : await deps.files.read(posix.join(root, path));
+    const after = deleted ? null : await deps.files.read(posix.join(root, path));
     if ((before?.length ?? 0) > config.maxDocumentBytes || (after?.length ?? 0) > config.maxDocumentBytes) return null;
     const text = async (data: Buffer | null) => (data ? deps.documents!.docxText(data) : '');
     try {
@@ -339,7 +345,9 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
     ]);
     const binary = Boolean(unstaged.file?.binary || staged.file?.binary);
     const { actions, note } = actionsFor(entry, binary);
-    const document = binary ? await documentText(root, path, entry) : null;
+    const document = binary
+      ? await documentText(root, path, entry.kind === 'untracked' || entry.kind === 'added' ? null : 'HEAD', entry.kind === 'deleted')
+      : null;
     return {
       path,
       kind: entry.kind,
@@ -590,7 +598,7 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
     const { root } = checkout;
     const status = await statusFor(root, false);
     const { base, mergeBase } = await previewBase(root, status);
-    const from = mergeBase ?? (status.branch.head ? 'HEAD' : EMPTY_TREE);
+    const from = previewFrom(status, mergeBase);
     const none = Promise.resolve({ code: 0, stdout: Buffer.alloc(0), stderr: '' });
     const [names, stats, log, count] = await Promise.all([
       git(root, ['diff', '--name-status', '-z', '--no-renames', from]),
@@ -612,12 +620,13 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
         binary: stat !== undefined && stat.additions === null,
         uncommitted: uncommitted.has(fold(path)),
         touchedBySession: checkout.touched.has(fold(path)),
+        test: classifyCategory(path) === 'test',
       };
     });
     const added = await sessionUntracked(root, checkout, new Set([...kinds.keys()].map(fold)));
     for (const entry of added) {
       const stat = await newFileStats(root, entry.path);
-      files.push({ path: entry.path, kind: 'added', additions: stat.additions, deletions: stat.binary ? null : 0, binary: stat.binary, uncommitted: true, touchedBySession: true });
+      files.push({ path: entry.path, kind: 'added', additions: stat.additions, deletions: stat.binary ? null : 0, binary: stat.binary, uncommitted: true, touchedBySession: true, test: classifyCategory(entry.path) === 'test' });
     }
     files.sort((left, right) => Number(right.touchedBySession) - Number(left.touchedBySession) || left.path.localeCompare(right.path));
     const commits = latin1(log.stdout).split('\0').filter(Boolean).map((record): PreviewCommit => {
@@ -646,7 +655,7 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
     await assertInsideRoot(root, path);
     const status = await statusFor(root, false);
     const { mergeBase } = await previewBase(root, status);
-    const from = mergeBase ?? (status.branch.head ? 'HEAD' : EMPTY_TREE);
+    const from = previewFrom(status, mergeBase);
     const result = await git(root, [...DIFF_ARGS, from, '--', literal(path)]);
     if (result.code !== 0) failure('Reading the diff', result.stderr);
     let parsed: { file: ParsedFileDiff | null; tooLarge: boolean } = result.stdout.length > config.maxDiffBytes
@@ -656,8 +665,52 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
       const untracked = await git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', literal(path)]);
       if (untracked.stdout.length > 0) parsed = await untrackedDiff(root, path);
     }
-    return { path, hunks: (parsed.file?.hunks ?? []).map(toView), binary: parsed.file?.binary ?? false, tooLarge: parsed.tooLarge };
+    const binary = parsed.file?.binary ?? false;
+    // Word documents show their extracted text: before = the PR's base, after = the working tree.
+    const document = binary && DOCUMENT_EXTENSIONS.test(path)
+      ? await documentText(root, path, from, !(await deps.files.read(posix.join(root, path))))
+      : null;
+    return { path, hunks: (parsed.file?.hunks ?? []).map(toView), binary, tooLarge: parsed.tooLarge, document };
   }
 
-  return { list, diff, hunk, file, files, undo, commit, preview, previewDiff };
+  async function previewEntries(sessionId: string): Promise<PreviewEntries> {
+    const checkout = await resolveCheckout(sessionId);
+    const { root } = checkout;
+    const status = await statusFor(root, false);
+    const { base, mergeBase } = await previewBase(root, status);
+    const from = previewFrom(status, mergeBase);
+    const [names, full] = await Promise.all([
+      git(root, ['diff', '--name-status', '-z', '--no-renames', from]),
+      git(root, [...DIFF_ARGS, from]),
+    ]);
+    if (names.code !== 0) failure('Reading the pull request diff', names.stderr);
+    // A whole-change diff beyond the budget keeps the file list but drops patches.
+    const parsed = full.code === 0 && full.stdout.length <= config.maxDiffBytes * PREVIEW_PATCH_BUDGET_FACTOR
+      ? parseGitDiff(latin1(full.stdout)) : [];
+    const patches = new Map(parsed.map((file) => [utf8((file.newPath ?? file.oldPath)!), patchText(file)]));
+    const entries: PreviewEntry[] = [...parseNameStatus(latin1(names.stdout))].map(([path, kind]) => ({
+      path,
+      status: kind === 'added' || kind === 'deleted' ? kind : 'modified',
+      patch: patches.get(path) ?? '',
+    }));
+    const known = new Set(entries.map((entry) => fold(entry.path)));
+    for (const entry of await sessionUntracked(root, checkout, known)) {
+      const diff = await untrackedDiff(root, entry.path).catch(() => ({ file: null, tooLarge: true }));
+      entries.push({ path: entry.path, status: 'added', patch: diff.file ? patchText(diff.file) : '' });
+    }
+    return { root, branch: status.branch.branch, base, entries: entries.slice(0, config.maxFiles) };
+  }
+
+  return { list, diff, hunk, file, files, undo, commit, preview, previewDiff, previewEntries };
+}
+
+/** What the preview diffs against: the merge base, else HEAD, else the empty tree. */
+function previewFrom(status: ParsedStatus, mergeBase: string | null): string {
+  return mergeBase ?? (status.branch.head ? 'HEAD' : EMPTY_TREE);
+}
+
+/** A file's unified diff text, bounded so one huge file cannot crowd out the rest. */
+function patchText(file: ParsedFileDiff): string {
+  const text = utf8([...file.headerLines, ...file.hunks.flatMap((hunk) => [hunk.header, ...hunk.lines])].join('\n'));
+  return text.length > MAX_PATCH_CHARS ? `${text.slice(0, MAX_PATCH_CHARS)}\n… (diff truncated)` : text;
 }

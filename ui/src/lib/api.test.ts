@@ -1193,6 +1193,10 @@ describe('createApiClient', () => {
     await client.commitWorkingChanges('s1', 'msg');
     await client.getPullRequestPreview('s1');
     await client.getPreviewFileDiff('s1', 'a b.ts');
+    await client.getSessionChangeGraph('s1');
+    await client.explainSessionChange('s1', 'a.cs');
+    await client.getSessionCodeGraph('s1');
+    await client.explainSessionImpact('s1', 'p.csproj');
     expect(calls.map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual([
       'GET /api/sessions/s%201/changes',
       'GET /api/sessions/s1/changes?untracked=all',
@@ -1204,6 +1208,10 @@ describe('createApiClient', () => {
       'POST /api/sessions/s1/changes/commit',
       'GET /api/sessions/s1/changes/preview',
       'GET /api/sessions/s1/changes/preview/diff?path=a%20b.ts',
+      'GET /api/sessions/s1/graphs/change',
+      'POST /api/sessions/s1/graphs/change/explain',
+      'GET /api/sessions/s1/graphs/code',
+      'POST /api/sessions/s1/graphs/code/explain',
     ]);
     expect(calls[3][1]?.body).toBe(JSON.stringify({ path: 'a', hunkId: 'h', token: 't', action: 'stage' }));
     expect(calls[6][1]?.body).toBe(JSON.stringify({ undoId: 'u1' }));
@@ -1347,6 +1355,13 @@ describe('createApiClient', () => {
     );
     expect(calls[0][1]?.signal).toBeUndefined();
     expect(calls[1][1]?.signal).toBe(controller.signal);
+  });
+
+  it('reads the default planner summary guidance', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({ day: 'd', month: 'm', year: 'y' }));
+    const client = createApiClient({ fetchImpl });
+    await expect(client.getPlannerSummaryGuidance()).resolves.toEqual({ day: 'd', month: 'm', year: 'y' });
+    expect(calls[0][0]).toBe('/api/planner/summary/guidance');
   });
 
   it('reads IDE AI usage', async () => {

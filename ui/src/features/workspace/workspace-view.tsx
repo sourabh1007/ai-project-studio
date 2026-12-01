@@ -17,9 +17,9 @@ import { AiMagicIcon, ChevronIcon, CloseIcon, CollapseSidebarIcon, CollapseRight
 import { Tooltip } from '../../components/tooltip.js';
 import { useAnimatedPresence } from '../../hooks/use-motion.js';
 import { SessionHistoryPane } from './session-history-pane.js';
-import { ChangesPane } from './changes-panel.js';
 import { tabScrollDelta } from '../../lib/tab-scroll.js';
 import { PreviewPane } from './preview-panel.js';
+import { ChangeGraphPane, CodeGraphPane } from './session-graphs-panel.js';
 import { desktopBridge } from '../../lib/desktop-bridge.js';
 import { isPoppableTab, type PoppableTab } from './tab-popout.js';
 import { ErrorBoundary } from '../../components/error-boundary.js';
@@ -48,6 +48,10 @@ import {
   setWorkspaceSplit,
   changesTabId,
   changesTabLabel,
+  sessionViewLabel,
+  type SessionViewMode,
+  openWorkspaceTabBeside,
+  activateWorkspaceTab,
   type WorkspaceTab,
   type WorkspaceTabsState,
 } from './workspace-tabs.js';
@@ -86,6 +90,16 @@ const BulkReviewTracker = lazy(() =>
 const ChangesView = lazy(() =>
   import('./changes-view.js').then((m) => ({
     default: m.ChangesView,
+  })),
+);
+const SessionChangeGraphView = lazy(() =>
+  import('./session-graphs-view.js').then((m) => ({
+    default: m.SessionChangeGraphView,
+  })),
+);
+const SessionCodeGraphView = lazy(() =>
+  import('./session-graphs-view.js').then((m) => ({
+    default: m.SessionCodeGraphView,
   })),
 );
 const PullRequestPreviewView = lazy(() =>
@@ -558,21 +572,34 @@ export function WorkspaceView({
     openTab({ kind: 'session', id: session.id, label, session });
   }
 
-  /** Opens (or focuses) the session's Changes or PR preview tab, showing `path` when given. */
-  function openChanges(session: Session, path: string | null, mode?: 'preview') {
+  /**
+   * Opens the session's Changes or PR preview tab, showing `path` when given.
+   * When the session's console is the active tab it opens side by side, so the
+   * console keeps running in view and the right panel keeps driving the diff.
+   */
+  function openChanges(session: Session, path: string | null, mode?: SessionViewMode) {
     const name = session.name?.trim() || names[session.id]?.trim() || null;
     const id = changesTabId(session.id, mode);
     setTabState((prev) => {
       const existing = prev.tabs.find((tab) => tab.id === id);
       const keepPath = path ?? (existing?.kind === 'changes' ? existing.path : null);
-      return openWorkspaceTab(prev, {
+      const tab: WorkspaceTab = {
         kind: 'changes',
         id,
-        label: changesTabLabel(name, existing?.label ?? (mode === 'preview' ? 'PR preview' : 'Changes'), mode),
+        label: changesTabLabel(name, existing?.label ?? sessionViewLabel(mode), mode),
         session,
         path: keepPath,
         ...(mode ? { mode } : {}),
-      });
+      };
+      const active = prev.tabs.find((candidate) => candidate.id === prev.activeId);
+      if (mode && !fullscreen) {
+        // Session views always sit beside their session's console, reopening the console if needed.
+        const console = prev.tabs.find((candidate) => candidate.kind === 'session' && candidate.session.id === session.id)
+          ?? { kind: 'session' as const, id: session.id, label: name ?? 'Session', session };
+        return openWorkspaceTabBeside(prev, tab, console);
+      }
+      const beside = !fullscreen && active?.kind === 'session' && active.session.id === session.id;
+      return beside ? openWorkspaceTabBeside(prev, tab) : openWorkspaceTab(prev, tab);
     });
   }
 
@@ -938,14 +965,21 @@ export function WorkspaceView({
       );
     }
     if (tab.kind === 'changes') {
+      const liveSignal = live.fileChangesBySession[tab.session.id] ?? 0;
       return (
-        <ErrorBoundary label={tab.mode === 'preview' ? 'PR preview' : 'Changes'}>
+        <ErrorBoundary label={sessionViewLabel(tab.mode)}>
           <Suspense fallback={<ViewSkeleton label="changes" />}>
             {tab.mode === 'preview'
               ? <PullRequestPreviewView key={tab.session.id} session={tab.session} path={tab.path}
-                onSelectPath={(path) => selectChangesPath(tab.id, path)} />
-              : <ChangesView key={tab.session.id} session={tab.session} path={tab.path}
-                onSelectPath={(path) => selectChangesPath(tab.id, path)} />}
+                liveSignal={liveSignal} onSelectPath={(path) => selectChangesPath(tab.id, path)} />
+              : tab.mode === 'change-graph'
+                ? <SessionChangeGraphView key={tab.session.id} session={tab.session} focusPath={tab.path} liveSignal={liveSignal}
+                  onFocus={(path) => selectChangesPath(tab.id, path)} />
+                : tab.mode === 'code-graph'
+                  ? <SessionCodeGraphView key={tab.session.id} session={tab.session} focusId={tab.path} liveSignal={liveSignal}
+                    onSelect={(id) => selectChangesPath(tab.id, id)} />
+                  : <ChangesView key={tab.session.id} session={tab.session} path={tab.path}
+                    liveSignal={liveSignal} onSelectPath={(path) => selectChangesPath(tab.id, path)} />}
           </Suspense>
         </ErrorBoundary>
       );
@@ -1085,12 +1119,12 @@ export function WorkspaceView({
                       const target = tabGroups.find((item) => item.tabs.some((tab) => tab.id === next!.id))!;
                       setOpenTabGroups((current) => ({ ...current, [target.id]: true }));
                       pendingTabFocus.current = next.id;
-                      setTabState((prev) => setWorkspaceSplit({ ...prev, activeId: next.id }, prev.splitId));
+                      setTabState((prev) => activateWorkspaceTab(prev, next.id));
                     }
                   }}
                   onClick={() =>
                     setTabState((prev) =>
-                      setWorkspaceSplit({ ...prev, activeId: tab.id }, prev.splitId),
+                      activateWorkspaceTab(prev, tab.id),
                     )
                   }
                 >
@@ -1163,8 +1197,8 @@ export function WorkspaceView({
           {fullscreen && <div className="workspace-fullscreen-controls" role="group" aria-label="Fullscreen controls">
             <button type="button" className="tree-action" aria-label={explorerOpen ? 'Hide explorer' : 'Show explorer'}
               title={explorerOpen ? 'Hide explorer' : 'Show explorer'} aria-pressed={explorerOpen} onClick={toggleExplorer}><CollapseSidebarIcon size={15} /></button>
-            <button type="button" className="tree-action" aria-label={fullscreenRightOpen ? 'Hide prompt history' : 'Show prompt history'}
-              title={fullscreenRightOpen ? 'Hide prompt history' : 'Show prompt history'} aria-pressed={fullscreenRightOpen}
+            <button type="button" className="tree-action" aria-label={fullscreenRightOpen ? 'Hide session panel' : 'Show session panel'}
+              title={fullscreenRightOpen ? 'Hide session panel' : 'Show session panel'} aria-pressed={fullscreenRightOpen}
               disabled={!activeSessionId} onClick={() => setFullscreenRightOpen((value) => !value)}><CollapseRightPanelIcon size={15} /></button>
             <button type="button" className="tree-action" aria-label="Exit fullscreen" title="Exit fullscreen (Esc)"
               onClick={() => void toggleFullscreen()}><RestoreIcon size={15} /></button>
@@ -1364,13 +1398,20 @@ export function WorkspaceView({
       </section>
       <SessionHistoryPane sessionId={activeSessionId} open={fullscreen ? fullscreenRightOpen : undefined}
         onOpenChange={fullscreen ? setFullscreenRightOpen : undefined} hideCollapsed={fullscreen}
-        changesPanel={activeSession ? (visible) => (
-          <ChangesPane key={activeSession.id} sessionId={activeSession.id} active={visible}
-            onOpen={(path) => openChanges(activeSession, path)} />
-        ) : undefined}
         previewPanel={activeSession ? (visible) => (
           <PreviewPane key={activeSession.id} sessionId={activeSession.id} active={visible}
+            liveSignal={live.fileChangesBySession[activeSession.id] ?? 0}
             onOpen={(path) => openChanges(activeSession, path, 'preview')} />
+        ) : undefined}
+        changeGraphPanel={activeSession ? (visible) => (
+          <ChangeGraphPane key={activeSession.id} sessionId={activeSession.id} active={visible}
+            liveSignal={live.fileChangesBySession[activeSession.id] ?? 0}
+            onOpen={(path) => openChanges(activeSession, path, 'change-graph')} />
+        ) : undefined}
+        codeGraphPanel={activeSession ? (visible) => (
+          <CodeGraphPane key={activeSession.id} sessionId={activeSession.id} active={visible}
+            liveSignal={live.fileChangesBySession[activeSession.id] ?? 0}
+            onOpen={(id) => openChanges(activeSession, id, 'code-graph')} />
         ) : undefined} />
     </div>
   );

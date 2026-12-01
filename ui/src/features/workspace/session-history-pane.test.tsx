@@ -32,20 +32,63 @@ afterEach(() => {
 });
 
 describe('prompt history search', () => {
-  it('switches between Preview, History and Changes, Preview first', async () => {
+  it('orders Code preview, Change graph, Code graph and Prompt history tabs', () => {
+    localStorage.clear();
+    render(<SessionHistoryPane sessionId="s1" previewPanel={() => <p>preview</p>}
+      changeGraphPanel={(visible) => <p>change graph {String(visible)}</p>} codeGraphPanel={() => <p>code graph</p>} />);
+    const tablist = screen.getByRole('tablist', { name: 'Session panel' });
+    expect(within(tablist).getAllByRole('tab').map((tab) => tab.textContent?.trim())).toEqual(['Code preview', 'Change graph', 'Code graph', 'Prompt history']);
+    fireEvent.click(within(tablist).getByRole('tab', { name: /Change graph/ }));
+    expect(screen.getByText('change graph true')).toBeInTheDocument();
+    fireEvent.click(within(tablist).getByRole('tab', { name: /Code graph/ }));
+    expect(screen.getByText('code graph')).toBeInTheDocument();
+  });
+
+  it('shows Code preview, Changes and Prompt history as header tabs, each with its own panel', async () => {
     localStorage.clear();
     const preview = vi.fn((visible: boolean) => <p>preview {String(visible)}</p>);
     const view = render(<SessionHistoryPane sessionId="s1" previewPanel={preview} changesPanel={() => <p>changes view</p>} />);
-    const group = screen.getByRole('group', { name: 'Session panel view' });
-    expect(within(group).getAllByRole('button').map((button) => button.textContent?.trim())).toEqual(['Preview', 'History', 'Changes']);
-    fireEvent.click(within(group).getByRole('button', { name: 'Preview' }));
+    expect(screen.queryByText('Prompt history', { selector: '.history-pane-title' })).toBeNull();
+    const tablist = screen.getByRole('tablist', { name: 'Session panel' });
+    const tabs = within(tablist).getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual(['Code preview', 'Changes', 'Prompt history']);
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[2].id);
+    fireEvent.click(tabs[0]);
     expect(screen.getByText('preview true')).toBeInTheDocument();
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', tabs[0].getAttribute('aria-controls'));
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    expect(within(tablist).getByRole('tab', { name: /Changes/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(tablist).getByRole('tab', { name: /Changes/ })).toHaveFocus();
+    expect(screen.getByText('changes view')).toBeInTheDocument();
+    fireEvent.keyDown(tablist, { key: 'End' });
+    expect(within(tablist).getByRole('tab', { name: /Prompt history/ })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    expect(screen.getByText('preview true')).toBeInTheDocument();
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
+    fireEvent.keyDown(tablist, { key: 'Home' });
+    fireEvent.keyDown(tablist, { key: 'Enter' });
+    expect(screen.getByText('preview true')).toBeInTheDocument();
+
+    // Collapsed, the edge shows one vertical tab per view; each opens its own panel.
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse session panel' }));
+    const rail = screen.getByRole('group', { name: 'Session panel' });
+    expect(within(rail).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
+      .toEqual(['Expand session panel', 'Open Code preview', 'Open Changes', 'Open Prompt history']);
+    expect(within(rail).getByRole('button', { name: 'Open Code preview' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(rail).getByRole('button', { name: 'Open Changes' }));
+    expect(screen.getByRole('tab', { name: /Changes/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('changes view')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse session panel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand session panel' }));
+    expect(screen.getByText('changes view')).toBeInTheDocument();
+
     view.rerender(<SessionHistoryPane sessionId="s1" changesPanel={() => <p>changes view</p>} />);
+    fireEvent.click(screen.getByRole('tab', { name: /Prompt history/ }));
     expect(screen.queryByText(/preview/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'History' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /Code preview/ })).toBeNull();
     view.rerender(<SessionHistoryPane sessionId="s1" previewPanel={preview} />);
-    expect(within(screen.getByRole('group', { name: 'Session panel view' })).queryByRole('button', { name: 'Changes' })).toBeNull();
+    expect(within(screen.getByRole('tablist', { name: 'Session panel' })).queryByRole('tab', { name: /Changes/ })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Code preview/ }));
     await screen.findByText('preview true');
   });
   it('hides the fullscreen history panel completely and cancels polling without overwriting its saved normal state', async () => {

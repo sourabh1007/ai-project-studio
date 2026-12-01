@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useAnimatedPresence } from '../../hooks/use-motion.js';
 import { useApi } from '../../app/api-context.js';
 import { useStartupPending } from '../../app/desktop-lifecycle.js';
 import {
   ChangesIcon,
+  GraphIcon,
+  ProjectsIcon,
   PullRequestIcon,
   CheckIcon,
   ChevronIcon,
@@ -49,7 +51,14 @@ interface SessionHistoryPaneProps {
   changesPanel?: (visible: boolean) => ReactNode;
   /** Renders the session's pull request preview, shown as the first switch option. */
   previewPanel?: (visible: boolean) => ReactNode;
+  /** Renders the session's Change graph block list. */
+  changeGraphPanel?: (visible: boolean) => ReactNode;
+  /** Renders the session's Code graph (project impact) list. */
+  codeGraphPanel?: (visible: boolean) => ReactNode;
 }
+
+/** The right pane's views, in the persisted cw-side-pane-view setting. */
+type SideView = 'preview' | 'change-graph' | 'code-graph' | 'history' | 'changes';
 
 /** How often the pane re-polls so new prompts and status changes appear live. */
 const POLL_INTERVAL_MS = 2000;
@@ -427,11 +436,32 @@ function PromptList({
  * The list re-polls so new prompts and status changes appear without a manual
  * refresh. The open/closed state is persisted.
  */
-export function SessionHistoryPane({ sessionId, pollTimeoutMs = POLL_TIMEOUT_MS, open: controlledOpen, onOpenChange, hideCollapsed = false, changesPanel, previewPanel }: SessionHistoryPaneProps) {
+export function SessionHistoryPane({ sessionId, pollTimeoutMs = POLL_TIMEOUT_MS, open: controlledOpen, onOpenChange, hideCollapsed = false, changesPanel, previewPanel, changeGraphPanel, codeGraphPanel }: SessionHistoryPaneProps) {
   const api = useApi();
   const [savedOpen, setSavedOpen] = usePersistentState('cw-history-pane-open', true);
-  const [savedView, setSideView] = usePersistentState<'preview' | 'history' | 'changes'>('cw-side-pane-view', 'history');
-  const sideView = (savedView === 'changes' && changesPanel) || (savedView === 'preview' && previewPanel) ? savedView : 'history';
+  const [savedView, setSideView] = usePersistentState<SideView>('cw-side-pane-view', 'history');
+  const panels: Record<SideView, ((visible: boolean) => ReactNode) | undefined> = {
+    preview: previewPanel, 'change-graph': changeGraphPanel, 'code-graph': codeGraphPanel, changes: changesPanel, history: undefined,
+  };
+  const sideView: SideView = panels[savedView] ? savedView : 'history';
+  const tabbed = Boolean(changesPanel || previewPanel || changeGraphPanel || codeGraphPanel);
+  const panelId = useId();
+  const views = [
+    ...(previewPanel ? [{ id: 'preview' as const, label: 'Code preview', icon: <PullRequestIcon size={13} />, title: 'What a pull request from this session would contain, updated live', about: 'The PR this session would open, updated live.' }] : []),
+    ...(changeGraphPanel ? [{ id: 'change-graph' as const, label: 'Change graph', icon: <GraphIcon size={13} />, title: 'How the changed files fit together, explained block by block', about: 'How the changed files connect. Click one for its explanation.' }] : []),
+    ...(codeGraphPanel ? [{ id: 'code-graph' as const, label: 'Code graph', icon: <ProjectsIcon size={13} />, title: 'Which projects in the repository the change affects', about: 'Projects the change affects. Click one for its impact.' }] : []),
+    ...(changesPanel ? [{ id: 'changes' as const, label: 'Changes', icon: <ChangesIcon size={13} />, title: 'Review, accept and commit uncommitted changes', about: 'Accept, revert and commit edits.' }] : []),
+    { id: 'history' as const, label: 'Prompt history', icon: <ClockIcon size={13} />, title: 'Prompts sent in this session', about: 'Prompts sent in this session.' },
+  ];
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    const index = views.findIndex((view) => view.id === sideView);
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? views.length - 1 : step ? (index + step + views.length) % views.length : -1;
+    if (target < 0) return;
+    event.preventDefault();
+    setSideView(views[target].id);
+    document.getElementById(`${panelId}-tab-${views[target].id}`)?.focus();
+  };
   const open = controlledOpen ?? savedOpen;
   const setOpen = (next: boolean) => controlledOpen === undefined ? setSavedOpen(next) : onOpenChange?.(next);
   const historyPresence = useAnimatedPresence(open, '--motion-panel-duration');
@@ -565,46 +595,69 @@ export function SessionHistoryPane({ sessionId, pollTimeoutMs = POLL_TIMEOUT_MS,
           onChange={setWidth}
         />
       )}
-      <button
-        type="button"
-        className="history-pane-toggle"
-        aria-expanded={open}
-        aria-label={open ? 'Collapse prompt history' : 'Expand prompt history'}
-        title={open ? 'Collapse prompt history' : 'Expand prompt history'}
-        onClick={() => setOpen(!open)}
-      >
-        <ChevronIcon size={14} open={open} />
-        {open ? (
-          <>
-            <ClockIcon size={14} className="history-pane-toggle-icon" />
-            <span className="history-pane-title">Prompt history</span>
-          </>
-        ) : (
-          <span className="history-pane-rail">History</span>
-        )}
-      </button>
+      {tabbed && open ? (
+        <div className="side-pane-header">
+          <button
+            type="button"
+            className="history-pane-toggle side-pane-collapse"
+            aria-expanded
+            aria-label="Collapse session panel"
+            title="Collapse session panel"
+            onClick={() => setOpen(false)}
+          >
+            <ChevronIcon size={14} open />
+          </button>
+          <div className="side-pane-tabs" role="tablist" aria-label="Session panel" onKeyDown={onTabKeyDown}>
+            {views.map((view) => (
+              <button key={view.id} type="button" role="tab" id={`${panelId}-tab-${view.id}`}
+                aria-selected={sideView === view.id} aria-controls={`${panelId}-panel-${view.id}`}
+                tabIndex={sideView === view.id ? 0 : -1} title={view.title} onClick={() => setSideView(view.id)}>
+                {view.icon} {view.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : tabbed ? (
+        <div className="side-pane-rail" role="group" aria-label="Session panel">
+          <button type="button" className="side-pane-rail-expand" aria-expanded={false}
+            aria-label="Expand session panel" title="Expand session panel" onClick={() => setOpen(true)}>
+            <ChevronIcon size={14} open={false} />
+          </button>
+          {views.map((view) => (
+            <button key={view.id} type="button" className="side-pane-rail-tab" aria-pressed={sideView === view.id}
+              aria-label={`Open ${view.label}`} title={view.title}
+              onClick={() => { setSideView(view.id); setOpen(true); }}>
+              <span className="side-pane-rail-label">{view.label}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="history-pane-toggle"
+          aria-expanded={open}
+          aria-label={open ? 'Collapse prompt history' : 'Expand prompt history'}
+          title={open ? 'Collapse prompt history' : 'Expand prompt history'}
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronIcon size={14} open={open} />
+          {open ? (
+            <>
+              <ClockIcon size={14} className="history-pane-toggle-icon" />
+              <span className="history-pane-title">Prompt history</span>
+            </>
+          ) : (
+            <span className="history-pane-rail">History</span>
+          )}
+        </button>
+      )}
       {historyPresence.present && (
         <div className={`history-pane-body${historyPresence.exiting ? ' is-exiting' : ''}`}
           aria-hidden={!open || undefined} ref={(node) => { node?.toggleAttribute('inert', !open); }}>
-          {(changesPanel || previewPanel) && (
-            <div className="side-pane-tabs" role="group" aria-label="Session panel view">
-              {previewPanel && (
-                <button type="button" aria-pressed={sideView === 'preview'} onClick={() => setSideView('preview')}
-                  title="What a pull request from this session would contain">
-                  <PullRequestIcon size={13} /> Preview
-                </button>
-              )}
-              <button type="button" aria-pressed={sideView === 'history'} onClick={() => setSideView('history')}>
-                <ClockIcon size={13} /> History
-              </button>
-              {changesPanel && (
-                <button type="button" aria-pressed={sideView === 'changes'} onClick={() => setSideView('changes')}>
-                  <ChangesIcon size={13} /> Changes
-                </button>
-              )}
-            </div>
-          )}
-          {sideView === 'preview' && previewPanel ? previewPanel(open) : sideView === 'changes' && changesPanel ? changesPanel(open) : <>
+          <div className={tabbed ? 'side-pane-panel' : 'side-pane-panel is-plain'}
+            {...(tabbed ? { role: 'tabpanel', id: `${panelId}-panel-${sideView}`, 'aria-labelledby': `${panelId}-tab-${sideView}` } : {})}>
+          {tabbed && <p className="side-pane-about">{views.find((view) => view.id === sideView)?.about}</p>}
+          {panels[sideView] ? panels[sideView]!(open) : <>
           <div className="history-pane-header">
             <span className="history-pane-count" aria-live="polite">{resultLabel}</span>
             <div className="history-pane-actions">
@@ -640,6 +693,7 @@ export function SessionHistoryPane({ sessionId, pollTimeoutMs = POLL_TIMEOUT_MS,
             />
           </div>
           </>}
+          </div>
         </div>
       )}
       {expanded && (

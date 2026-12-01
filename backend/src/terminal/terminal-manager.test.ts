@@ -317,6 +317,17 @@ describe('createTerminalManager', () => {
     await expect(failed.manager.getOrLaunch(sampleSession())).rejects.toThrow('Unsupported CLI version');
     expect(policy.select('claude').providerId).toBe('claude');
   });
+  it('reports the directory a live terminal was started in until it exits', async () => {
+    const h = makeManager();
+    const session = sampleSession();
+    expect(h.manager.cwdOf!(session.id)).toBeUndefined();
+    await h.manager.getOrLaunch(session, { cwd: 'Q:/src/repo' });
+    expect(h.manager.cwdOf!(session.id)).toBe('Q:/src/repo');
+    h.env.emitExit(0);
+    expect(h.manager.cwdOf!(session.id)).toBeUndefined();
+    expect(await h.manager.waitForIdle(100)).toBe(true);
+  });
+
   it('drains for provider switching only after native exit and transcript completion without deleting history', async () => {
     const h = makeManager();
     const session = sampleSession();

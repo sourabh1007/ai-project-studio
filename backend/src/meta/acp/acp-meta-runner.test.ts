@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { ProviderError } from '../../kernel/error-types.js';
 import { createAcpMetaRunner, type AcpTurnPool } from './acp-meta-runner.js';
 import type { AcpTurnResult } from './acp-client.js';
 
@@ -97,6 +98,19 @@ describe('createAcpMetaRunner', () => {
     expect(beginAttempt).toHaveBeenCalledWith('warm-acp');
     expect(phase.mock.calls.flat()).toEqual(fail ? ['admission', 'preparing', 'failed']
       : ['admission', 'preparing', 'dispatched', 'returned']);
+  });
+  it('raises the CLI error a turn replied with instead of returning it as an answer', async () => {
+    const phase = vi.fn();
+    const runner = createAcpMetaRunner(deps({
+      run: async () => result("Error: Execution failed: Auto couldn't pick a model: the routing service is unavailable.\n"),
+    }));
+    const run = runner.runDetailed({ featureId: 'f', prompt: 'p', beginAttempt: () => phase });
+    await expect(run).rejects.toBeInstanceOf(ProviderError);
+    await expect(runner.runDetailed({ featureId: 'f', prompt: 'p' }))
+      .rejects.toThrow("The AI CLI failed: Auto couldn't pick a model: the routing service is unavailable.");
+    expect(phase).toHaveBeenCalledWith('failed');
+    const answer = createAcpMetaRunner(deps({ run: async () => result('Error: Execution failed: x\nbut then an answer') }));
+    await expect(answer.runDetailed({ featureId: 'f', prompt: 'p' })).resolves.toMatchObject({ text: 'Error: Execution failed: x\nbut then an answer' });
   });
   it('does not publish a synthetic warm attempt if bootstrap fails before a provider session exists', async () => {
     const onStart = vi.fn();

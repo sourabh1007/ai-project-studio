@@ -156,6 +156,11 @@ function createClient() {
   };
 }
 
+/** The editor's tab strip (the side panel has its own Preview/History/Changes tabs). */
+function workspaceTabs() {
+  return within(screen.getByRole('tablist', { name: 'Workspace tabs' }));
+}
+
 function stored(): WorkspaceTabsState {
   return JSON.parse(window.localStorage.getItem('cw-workspace-tabs')!);
 }
@@ -261,7 +266,7 @@ it('resumes a compatible provider session in the current feature without changin
   client.listSessions.mockResolvedValue([childSession, existing]);
   mount({ tabs: [sessionTab], activeId: sessionTab.id, splitId: null }, client, { providerId: 'claude', nonce: 1 });
   await screen.findByText('Terminal claude-existing');
-  await waitFor(() => expect(screen.getByRole('tab', { selected: true })).toHaveFocus());
+  await waitFor(() => expect(workspaceTabs().getByRole('tab', { selected: true })).toHaveFocus());
   expect(client.createTerminalSession).not.toHaveBeenCalled();
   expect(stored().tabs.some((tab) => tab.id === sessionTab.id)).toBe(true);
   expect(stored().tabs.find((tab) => tab.id === sessionTab.id)).toMatchObject({ session: { provider: 'copilot' } });
@@ -326,6 +331,27 @@ it('shows recorded session details on demand without inventing model or exit inf
   expect(details).toHaveTextContent('Recorded status');
 });
 
+it('opens the PR preview beside the console from the right panel, keeping the console active', async () => {
+  localStorage.setItem('cw-history-pane-open', 'true');
+  localStorage.setItem('cw-side-pane-view', JSON.stringify('preview'));
+  const client = {
+    ...createClient(),
+    getPullRequestPreview: vi.fn(async () => ({
+      root: 'C:/repo', branch: 'users/me/fix', base: 'origin/main', mergeBase: 'abc', commits: [], commitCount: 0,
+      files: [{ path: 'src/app.ts', kind: 'modified', additions: 1, deletions: 1, binary: false, uncommitted: true, touchedBySession: true }],
+      truncated: false, additions: 1, deletions: 1, compare: null,
+    })),
+    getPreviewFileDiff: vi.fn(async () => ({ path: 'src/app.ts', binary: false, tooLarge: false, hunks: [] })),
+  };
+  mount({ tabs: [sessionTab], activeId: sessionTab.id, splitId: null }, client);
+  const terminal = await screen.findByText('Terminal session');
+  fireEvent.click(await screen.findByText('app.ts'));
+  await waitFor(() => expect(stored()).toMatchObject({ activeId: sessionTab.id, splitId: 'preview:session' }));
+  expect(await screen.findByRole('tree', { name: 'Files in the pull request' }, { timeout: 5000 })).toBeInTheDocument();
+  expect(screen.getByText('Terminal session')).toBe(terminal);
+  expect(workspaceTabs().getByRole('tab', { selected: true })).toHaveTextContent('Child session');
+});
+
 it('scrolls a clipped tab fully into view when it becomes active', async () => {
   const scrollBy = vi.fn();
   const strip = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
@@ -338,7 +364,7 @@ it('scrolls a clipped tab fully into view when it becomes active', async () => {
     mount({ tabs: [sessionTab, featureTab(other)], activeId: sessionTab.id, splitId: null });
     await screen.findByText('Terminal session');
     scrollBy.mockClear();
-    fireEvent.click(screen.getByRole('tab', { name: /Other/ }));
+    fireEvent.click(workspaceTabs().getByRole('tab', { name: /Other/ }));
     await waitFor(() => expect(scrollBy).toHaveBeenCalledWith({ left: 174, behavior: 'smooth' }));
   } finally {
     strip.mockRestore();
@@ -350,14 +376,14 @@ it('scrolls a clipped tab fully into view when it becomes active', async () => {
 it('keeps a console mounted while another tab is shown, so returning never reconnects it', async () => {
   const view = mount({ tabs: [sessionTab, featureTab(other)], activeId: sessionTab.id, splitId: null });
   const terminal = await screen.findByText('Terminal session');
-  fireEvent.click(screen.getByRole('tab', { name: /Other/ }));
+  fireEvent.click(workspaceTabs().getByRole('tab', { name: /Other/ }));
   expect(await screen.findByText('Dashboard other')).toBeInTheDocument();
   const parked = view.container.querySelector('.session-editor')!;
   expect(parked).toHaveClass('is-parked');
   expect(parked).toHaveAttribute('aria-hidden', 'true');
   expect(parked.hasAttribute('inert')).toBe(true);
   expect(parked).toContainElement(terminal);
-  fireEvent.click(screen.getByRole('tab', { name: /Child session/ }));
+  fireEvent.click(workspaceTabs().getByRole('tab', { name: /Child session/ }));
   await waitFor(() => expect(view.container.querySelector('.session-editor')).not.toHaveClass('is-parked'));
   expect(screen.getByText('Terminal session')).toBe(terminal);
   expect(screen.queryByText('Dashboard other')).not.toBeInTheDocument();
@@ -390,9 +416,9 @@ it('fullscreens a tab without remounting its console, toggles both panels and re
     fireEvent.click(screen.getByRole('button', { name: 'Show explorer' }));
     expect(view.container.querySelector('.workspace-explorer')).not.toHaveAttribute('aria-hidden');
     fireEvent.click(screen.getByRole('button', { name: 'Hide explorer' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Show prompt history' }));
-    expect(screen.getByRole('button', { name: 'Collapse prompt history' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse prompt history' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show session panel' }));
+    expect(screen.getByRole('button', { name: 'Collapse session panel' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse session panel' }));
     expect(view.container.querySelector('.history-pane')).toBeNull();
     expect(localStorage.getItem('cw-history-pane-open')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Child session' }));
@@ -403,7 +429,7 @@ it('fullscreens a tab without remounting its console, toggles both panels and re
     fireEvent.click(screen.getByRole('button', { name: 'Exit fullscreen' }));
     await waitFor(() => expect(workspace).not.toHaveClass('is-fullscreen'));
     expect(exit).toHaveBeenCalledOnce();
-    expect(screen.getByRole('button', { name: 'Collapse prompt history' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Collapse session panel' })).toBeVisible();
     expect(view.container.querySelector('.workspace-explorer')).not.toHaveAttribute('aria-hidden');
     expect(await screen.findByText('Dashboard other')).toBeInTheDocument();
     expect(stored().splitId).toBe('feature:other');
@@ -436,8 +462,8 @@ it('keeps the visual selection on exactly the selected tab independently of hove
     tabs: [sessionTab, featureTab(other)], activeId: sessionTab.id, splitId: 'feature:other',
   });
   await screen.findByText('Terminal session');
-  const selected = screen.getByRole('tab', { name: 'Child session', selected: true });
-  const inactive = screen.getByRole('tab', { name: 'Other', selected: false });
+  const selected = workspaceTabs().getByRole('tab', { name: 'Child session', selected: true });
+  const inactive = workspaceTabs().getByRole('tab', { name: 'Other', selected: false });
   expect(selected.closest('.tab')).toHaveClass('tab-active');
   expect(inactive.closest('.tab')).not.toHaveClass('tab-active');
 
@@ -459,7 +485,7 @@ it('keeps the visual selection on exactly the selected tab independently of hove
 it('supports roving tab focus, linked panels, arrow navigation and Delete with focus restoration', async () => {
   mount({ tabs: [sessionTab, featureTab(other), repoTab], activeId: sessionTab.id, splitId: null });
   await screen.findByText('Terminal session');
-  const tabs = screen.getAllByRole('tab');
+  const tabs = workspaceTabs().getAllByRole('tab');
   expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
   expect(document.getElementById(tabs[0].getAttribute('aria-controls')!)).toHaveAttribute('aria-labelledby', tabs[0].id);
   act(() => tabs[0].focus());
@@ -473,8 +499,8 @@ it('supports roving tab focus, linked panels, arrow navigation and Delete with f
   fireEvent.keyDown(tabs[2], { key: 'ArrowRight' });
   expect(tabs[0]).toHaveFocus();
   fireEvent.keyDown(tabs[0], { key: 'Delete' });
-  expect(screen.queryByRole('tab', { name: 'Child session' })).not.toBeInTheDocument();
-  expect(screen.getByRole('tab', { selected: true })).toHaveFocus();
+  expect(workspaceTabs().queryByRole('tab', { name: 'Child session' })).not.toBeInTheDocument();
+  expect(workspaceTabs().getByRole('tab', { selected: true })).toHaveFocus();
   await screen.findByText('Repository dashboard');
 });
 
@@ -488,7 +514,7 @@ it('offers keyboard-accessible tab actions with menu navigation and Escape focus
   expect(screen.getByRole('menuitem', { name: 'Close all' })).toHaveFocus();
   fireEvent.keyDown(menu, { key: 'Escape' });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-  expect(screen.getByRole('tab', { selected: true })).toHaveFocus();
+  expect(workspaceTabs().getByRole('tab', { selected: true })).toHaveFocus();
 });
 
 describe('WorkspaceView deletion reconciliation', () => {
@@ -512,7 +538,7 @@ describe('WorkspaceView deletion reconciliation', () => {
     await waitFor(() => expect(client.deleteFeature).toHaveBeenCalledOnce());
     expect(screen.queryByText('Loading Explorer')).not.toBeInTheDocument();
     expect(view.container.querySelector('.editor')).not.toHaveAttribute('inert');
-    expect(screen.getByRole('tab', { name: 'Unrelated session' })).toBeEnabled();
+    expect(workspaceTabs().getByRole('tab', { name: 'Unrelated session' })).toBeEnabled();
     expect(client.listSessions).not.toHaveBeenCalled();
     await act(async () => finish());
     await waitFor(() => expect(stored().tabs.map((tab) => tab.id)).toEqual([unrelated.id]));
@@ -611,7 +637,7 @@ describe('WorkspaceView deletion reconciliation', () => {
     view.unmount();
     mount(stored(), view.client);
     expect(await screen.findByText('Dashboard other')).toBeInTheDocument();
-    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(workspaceTabs().getAllByRole('tab')).toHaveLength(1);
   });
 
   it('reconciles deletion completed by a previous workspace mount without closing unrelated tabs', async () => {
@@ -825,7 +851,7 @@ describe('WorkspaceView tab context menu', () => {
     await screen.findByRole('tab', { name: /Root/ });
 
     // Right-clicking the middle tab opens the bulk-close menu.
-    fireEvent.contextMenu(screen.getByRole('tab', { name: /Child/ }));
+    fireEvent.contextMenu(workspaceTabs().getByRole('tab', { name: /Child/ }));
     expect(screen.getByRole('menu')).toBeInTheDocument();
 
     // Close everything to the right of Child — Other disappears.
@@ -851,7 +877,7 @@ describe('WorkspaceView tab context menu', () => {
     await screen.findByRole('tab', { name: /Root/ });
 
     // On the leftmost tab, "Close tabs to the left" is disabled.
-    fireEvent.contextMenu(screen.getByRole('tab', { name: /Root/ }));
+    fireEvent.contextMenu(workspaceTabs().getByRole('tab', { name: /Root/ }));
     expect(
       screen.getByRole('menuitem', { name: 'Close tabs to the left' }),
     ).toBeDisabled();
@@ -868,7 +894,7 @@ describe('WorkspaceView tab context menu', () => {
     });
     await screen.findByRole('tab', { name: /Root/ });
 
-    fireEvent.contextMenu(screen.getByRole('tab', { name: /Other/ }));
+    fireEvent.contextMenu(workspaceTabs().getByRole('tab', { name: /Other/ }));
     expect(screen.getByRole('menu')).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());

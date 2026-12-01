@@ -211,6 +211,19 @@ describe('working changes (real git)', { timeout: 60_000 }, () => {
     expect((await service(r.root, { documents: undefined }).diff('s1', 'spec.docx')).document).toBeNull();
   });
 
+  it('shows Word documents in the PR preview as extracted text', async () => {
+    const r = repo((_git, root) => writeFileSync(join(root, 'spec.docx'), Buffer.from([0, 0x50, 0x4b, 0x01])));
+    writeFileSync(r.file('spec.docx'), Buffer.from([0, 0x50, 0x4b, 0x02]));
+    writeFileSync(r.file('fresh.docx'), Buffer.from([0, 0x51]));
+    writeFileSync(r.file('logo.png'), Buffer.from([0, 1]));
+    const s = service(r.root, {}, [r.file('fresh.docx'), r.file('logo.png')]);
+    expect(await s.previewDiff('s1', 'spec.docx')).toMatchObject({ binary: true, document: { format: 'docx', before: 'text:\0PK\u0001', after: 'text:\0PK\u0002' } });
+    expect((await s.previewDiff('s1', 'fresh.docx')).document).toEqual({ format: 'docx', before: '', after: 'text:\0Q' });
+    expect((await s.previewDiff('s1', 'logo.png')).document).toBeNull();
+    rmSync(r.file('spec.docx'));
+    expect((await service(r.root).previewDiff('s1', 'spec.docx')).document).toMatchObject({ after: '' });
+  });
+
   it('reports oversized diffs and blocks hunk actions on them', async () => {
     const r = repo();
     writeFileSync(r.file('app.txt'), 'changed\n'.repeat(50));
@@ -651,7 +664,7 @@ describe('working changes (real git)', { timeout: 60_000 }, () => {
     expect((await s.previewDiff('s1', 'app.txt')).hunks[0].lines).toContain('+TWO');
     expect((await s.previewDiff('s1', 'lib.txt')).hunks[0].lines).toEqual(['+a', '+b']);
     expect((await s.previewDiff('s1', 'notes.md')).hunks[0].lines).toContain('+# n');
-    expect(await s.previewDiff('s1', 'keep.txt')).toEqual({ path: 'keep.txt', hunks: [], binary: false, tooLarge: false });
+    expect(await s.previewDiff('s1', 'keep.txt')).toEqual({ path: 'keep.txt', hunks: [], binary: false, tooLarge: false, document: null });
     expect(await s.previewDiff('s1', 'logo.bin')).toMatchObject({ binary: true, hunks: [] });
     git('push', '-q', '-u', 'origin', 'users/me/fix');
     expect((await service(local, {}, touched).preview('s1')).base).toBe('origin/main');
@@ -691,4 +704,36 @@ describe('working changes (real git)', { timeout: 60_000 }, () => {
     const noCounts = await service(r.root, { git: failing((args) => args.includes('--numstat')), files: { ...workingFilesAdapter, read: async () => null } }, [r.file('new.txt')]).preview('s1');
     expect(noCounts.files.map((file) => [file.path, file.additions, file.binary])).toEqual([['new.txt', null, false], ['app.txt', null, false]]);
     await expect(service(r.root).previewDiff('s1', '../x')).rejects.toThrow(ValidationError);
+  });
+  it('splits the pull request preview into per-file patches for analysis', async () => {
+    const r = repo((_git, root) => writeFileSync(join(root, 'gone.txt'), 'bye\n'));
+    writeFileSync(r.file('app.txt'), 'one\nTWO\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n');
+    rmSync(r.file('gone.txt'));
+    writeFileSync(r.file('big.txt'), `${'x'.repeat(100)}\n`.repeat(500));
+    r.git('add', 'big.txt');
+    writeFileSync(r.file('notes.md'), '# notes\n');
+    writeFileSync(r.file('pic.bin'), Buffer.from([0, 1, 2]));
+    const touched = [r.file('notes.md'), r.file('pic.bin')];
+    const result = await service(r.root, {}, touched).previewEntries('s1');
+    expect(result).toMatchObject({ branch: 'main', base: null });
+    const byPath = new Map(result.entries.map((entry) => [entry.path, entry]));
+    expect([...byPath.keys()].sort()).toEqual(['app.txt', 'big.txt', 'gone.txt', 'notes.md', 'pic.bin']);
+    expect(byPath.get('app.txt')).toMatchObject({ status: 'modified', patch: expect.stringContaining('+TWO') });
+    expect(byPath.get('gone.txt')).toMatchObject({ status: 'deleted', patch: expect.stringContaining('-bye') });
+    expect(byPath.get('notes.md')).toMatchObject({ status: 'added', patch: expect.stringContaining('+# notes') });
+    expect(byPath.get('pic.bin')!.patch).toMatch(/Binary|pic\.bin/);
+    expect(byPath.get('big.txt')!.patch).toMatch(/diff truncated\)$/);
+
+    const small = service(r.root, { config: { ...workingChangesDefaults, statusCacheMs: 0, maxDiffBytes: 10 } }, touched);
+    const trimmed = await small.previewEntries('s1');
+    expect(trimmed.entries.find((entry) => entry.path === 'app.txt')!.patch).toBe('');
+    expect(trimmed.entries.find((entry) => entry.path === 'notes.md')!.patch).toBe('');
+
+    const real = createWorkingGitAdapter();
+    const failing = (match: (args: string[]) => boolean): WorkingGitPort => ({
+      run: async (cwd, args, options) => (match(args) ? { code: 2, stdout: Buffer.alloc(0), stderr: 'broken' } : real.run(cwd, args, options)),
+    });
+    await expect(service(r.root, { git: failing((args) => args.includes('--name-status')) }).previewEntries('s1')).rejects.toThrow(/Reading the pull request diff failed/);
+    const degraded = await service(r.root, { git: failing((args) => args.includes('-U3')) }, touched).previewEntries('s1');
+    expect(degraded.entries.every((entry) => entry.patch === '')).toBe(true);
   });});

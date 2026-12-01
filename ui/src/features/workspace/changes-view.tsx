@@ -66,7 +66,7 @@ export function HunkGroup({ title, path, hunks, viewType, diffType, busyHunk, ac
 }
 
 /** Hunk-level review of one file: accept, revert or unstage each change. */
-function FileDiffPanel({ sessionId, path, revision, onChanged }: {
+export function FileDiffPanel({ sessionId, path, revision, onChanged }: {
   sessionId: string;
   path: string;
   /** Changes when the file's row in the list changes, so the diff refreshes only for real edits. */
@@ -183,13 +183,15 @@ export function fileSignature(file: object | undefined): string {
  * The Changes tab: every change in the session's checkout with a hunk-level
  * diff, accept/revert per hunk or file, undo, and commit of accepted changes.
  */
-export function ChangesView({ session, path, onSelectPath }: {
+export function ChangesView({ session, path, onSelectPath, liveSignal = 0 }: {
   session: Session;
   path: string | null;
   onSelectPath: (path: string | null) => void;
+  /** Bumped whenever the session reports a file edit; refreshes at once. */
+  liveSignal?: number;
 }) {
   const [scanUntracked] = usePersistentState('cw-changes-scan-untracked', false);
-  const changes = useWorkingChanges(session.id, { active: true, scanUntracked });
+  const changes = useWorkingChanges(session.id, { active: true, scanUntracked, signal: liveSignal });
   const actions = useFileActions(session.id, changes.refresh);
   const files = changes.data?.files ?? [];
   const selected = path && files.some((file) => file.path === path) ? path : files[0]?.path ?? null;
@@ -214,7 +216,7 @@ export function ChangesView({ session, path, onSelectPath }: {
     <div className="changes-view">
       <aside className="changes-view-files" aria-label="Changed files">
         <div className="changes-toolbar">
-          <BranchSummary data={changes.data} />
+          <BranchSummary data={changes.data} live={changes.live} />
           <button type="button" className="changes-icon-btn" aria-label="Refresh changes" title="Refresh" onClick={refresh}><RefreshIcon size={13} /></button>
         </div>
         {actions.error && <p role="alert" className="changes-error">{actions.error}</p>}
@@ -222,7 +224,7 @@ export function ChangesView({ session, path, onSelectPath }: {
         <div className="changes-scroll">
           {files.length === 0
             ? <p className="changes-empty">No uncommitted changes in this checkout.</p>
-            : <ChangeFileList files={files} selectedPath={selected} busyPath={actions.busyPath}
+            : <ChangeFileList files={files} scope={session.id} selectedPath={selected} busyPath={actions.busyPath}
               onSelect={(file) => onSelectPath(file.path)} onAction={(file, action) => void actions.run(file, action)} />}
         </div>
         <CommitBox sessionId={session.id} staged={staged} onCommitted={changes.refresh} />

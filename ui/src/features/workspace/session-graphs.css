@@ -1,0 +1,280 @@
+/* Change graph / Code graph: right-panel lists and the diagrams beside the console. */
+
+.graph-pane-summary {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+}
+
+.graph-pane-hint,
+.graph-view-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+}
+
+.graph-pane-group + .graph-pane-group {
+  margin-top: var(--space-2);
+}
+
+.graph-tag {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.graph-dot {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--warning);
+}
+
+.graph-dot.is-impacted {
+  background: var(--accent);
+}
+
+.graph-dot.is-impacted.is-far {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.graph-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--panel-editor);
+}
+
+.graph-view-empty {
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.graph-view-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3, 12px);
+  padding: 6px var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.graph-view-bar .graph-view-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-view-toggle button {
+  width: auto;
+  padding: 2px 10px;
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+}
+
+.graph-view-toggle button span {
+  margin-left: 4px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.graph-view-canvas {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-2);
+}
+
+.graph-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+  font-size: var(--fs-meta);
+}
+
+.graph-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Bullet explanations (also used by the change-graph detail panel). */
+.cg-bullets {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.cg-bullets li + li {
+  margin-top: 3px;
+}
+
+/* Code graph diagram */
+.code-graph-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.code-graph-edge {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  stroke-width: 1.4;
+}
+
+.code-graph-edge.is-path {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+
+.code-graph-arrowhead {
+  fill: var(--text-muted);
+}
+
+.code-graph-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.code-graph-node rect {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  transition: fill 120ms ease, stroke-width 120ms ease;
+}
+
+.code-graph-node.is-changed rect {
+  fill: color-mix(in srgb, var(--warning) 16%, var(--surface));
+  stroke: var(--warning);
+}
+
+.code-graph-node.is-far rect {
+  stroke-dasharray: 4 3;
+}
+
+.code-graph-node:hover rect,
+.code-graph-node:focus-visible rect,
+.code-graph-node.is-path rect {
+  stroke-width: 2.5;
+}
+
+.code-graph-node.is-selected rect {
+  fill: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  stroke-width: 3;
+}
+
+.code-graph-name {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.code-graph-meta {
+  fill: var(--text-muted);
+  font-size: 11px;
+}
+
+.code-graph-detail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 340px;
+  max-width: 45%;
+  padding: var(--space-2) var(--space-3, 12px);
+  border-left: 1px solid var(--border);
+  overflow-y: auto;
+  animation: code-graph-detail-in var(--motion-panel-duration) ease-out;
+}
+
+@keyframes code-graph-detail-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+.code-graph-detail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.code-graph-detail-head h4 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.code-graph-facts {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+  font-size: var(--fs-secondary);
+}
+
+.code-graph-section h5 {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.graph-explaining {
+  margin: 0;
+}
+
+/* One-line description of the active session-panel tab. */
+.side-pane-about {
+  margin: 0;
+  padding: 4px 10px 2px;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+}
+
+/* A Change graph file loaded as a page beside the console (no popup). */
+.graph-back {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.graph-back:hover,
+.graph-back:focus-visible {
+  background: var(--surface-strong);
+}
+
+.graph-file-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.graph-file-scroll .cg-panel-inline {
+  position: static;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  box-shadow: none;
+  border: 0;
+  transform: none;
+  animation: none;
+}

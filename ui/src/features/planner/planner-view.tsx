@@ -28,6 +28,7 @@ import {
   RefreshIcon,
 } from '../../components/icons.js';
 import { renderMarkdownComment } from '../../lib/markdown.js';
+import { promptForScope, type PlannerSummaryGuidance } from '../../lib/planner-summary-prompt.js';
 import { PlannerImportDialog } from './planner-import-dialog.js';
 import { PlannerTaskEvidence, PlannerTrackingControl } from './planner-tracking.js';
 import {
@@ -286,6 +287,28 @@ export function PlannerView({
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [summary, setSummary] = useState<PlannerSummaryResult | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [summaryGuidance, setSummaryGuidance] = useState<PlannerSummaryGuidance | null>(null);
+
+  // Pre-fill the prompt with the scope's recommended guidance the first time
+  // the dialog opens; the user can edit it freely.
+  useEffect(() => {
+    if (!summaryOpen || summaryGuidance) return;
+    let cancelled = false;
+    api.getPlannerSummaryGuidance().then(
+      (guidance) => {
+        if (cancelled) return;
+        setSummaryGuidance(guidance);
+        setSummaryPrompt((current) => (current.trim() === '' ? guidance[summaryScope] : current));
+      },
+      () => undefined,
+    );
+    return () => { cancelled = true; };
+  }, [api, summaryOpen, summaryGuidance, summaryScope]);
+
+  function changeSummaryScope(scope: PlannerSummaryScope) {
+    setSummaryPrompt((current) => promptForScope(current, summaryGuidance, summaryScope, scope));
+    setSummaryScope(scope);
+  }
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [trackedExportOpen, setTrackedExportOpen] = useState(false);
@@ -1145,7 +1168,7 @@ export function PlannerView({
                       ? 'planner-summary-scope-btn is-active'
                       : 'planner-summary-scope-btn'
                   }
-                  onClick={() => setSummaryScope(scope)}
+                  onClick={() => changeSummaryScope(scope)}
                 >
                   {label}
                 </button>
@@ -1170,9 +1193,15 @@ export function PlannerView({
             }
           }}
           placeholder="e.g. focus on blockers, group by repo, highlight what shipped…"
-          rows={3}
+          rows={8}
           aria-label="Summary guidance"
         />
+        {summaryGuidance && summaryPrompt !== summaryGuidance[summaryScope] && (
+          <button type="button" className="planner-summary-reset"
+            onClick={() => setSummaryPrompt(summaryGuidance[summaryScope])}>
+            Reset to the recommended prompt
+          </button>
+        )}
         <div className="planner-summary-actions">
           <button
             type="button"

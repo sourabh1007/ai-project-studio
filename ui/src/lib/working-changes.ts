@@ -1,5 +1,5 @@
 import { structuredPatch } from 'diff';
-import type { WorkingChangeFile, WorkingChangeKind, WorkingHunk } from './types.js';
+import type { PullRequestPreview, WorkingChangeFile, WorkingChangeKind, WorkingHunk } from './types.js';
 
 /** Short status letter and readable label per change kind (VS Code-style). */
 export const CHANGE_KIND: Record<WorkingChangeKind, { letter: string; label: string }> = {
@@ -89,4 +89,16 @@ export function commitLabel(staged: number): string {
 /** "1 file" / "3 files". */
 export function countLabel(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** The preview without test files, with totals recomputed from what remains. */
+export function previewWithoutTests(data: PullRequestPreview): PullRequestPreview {
+  const files = data.files.filter((file) => !file.test);
+  if (files.length === data.files.length) return data;
+  return {
+    ...data,
+    files,
+    additions: files.reduce((sum, file) => sum + (file.additions ?? 0), 0),
+    deletions: files.reduce((sum, file) => sum + (file.deletions ?? 0), 0),
+  };
 }

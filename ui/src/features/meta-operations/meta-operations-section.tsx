@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
-import { Button, StatusBadge } from '../../components/ui.js';
+import { Button, Modal, StatusBadge } from '../../components/ui.js';
 import { RefreshIcon } from '../../components/icons.js';
 import type { MetaOperation, MetaOperationPage, MetaOperationSummary } from './meta-operation-types.js';
 
@@ -93,6 +93,7 @@ export function MetaOperationsSection({ featureId, sessionId, automationId, embe
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [detail, setDetail] = useState<{ id: string; operation: MetaOperation | null; failed: boolean } | null>(null);
+  const [filter, setFilter] = useState<OpState | null>(null);
   const listGeneration = useRef(0);
   const detailGeneration = useRef(0);
 
@@ -130,6 +131,7 @@ export function MetaOperationsSection({ featureId, sessionId, automationId, embe
   const close = () => { detailGeneration.current += 1; setDetail(null); };
 
   const counts = stateCounts(page.items);
+  const shown = filter ? page.items.filter((item) => item.state === filter) : page.items;
 
   const body = (
     <>
@@ -140,14 +142,15 @@ export function MetaOperationsSection({ featureId, sessionId, automationId, embe
       )}
 
       {counts.length > 0 && (
-        <div className="meta-ops-summary" aria-label="Operations by state">
+        <div className="meta-ops-summary" role="group" aria-label="Filter operations by state">
           {counts.map(({ state, count }) => (
-            <StatusBadge
-              key={state}
-              status={STATE_META[state].badgeStatus}
-              label={`${count} ${STATE_META[state].label.toLowerCase()}`}
-            />
+            <button key={state} type="button" className="meta-ops-filter" aria-pressed={filter === state}
+              title={filter === state ? 'Show all operations' : `Show only ${STATE_META[state].label.toLowerCase()} operations`}
+              onClick={() => setFilter(filter === state ? null : state)}>
+              <StatusBadge status={STATE_META[state].badgeStatus} label={`${count} ${STATE_META[state].label.toLowerCase()}`} />
+            </button>
           ))}
+          {filter && <button type="button" className="meta-ops-filter-clear" onClick={() => setFilter(null)}>Show all</button>}
         </div>
       )}
 
@@ -162,7 +165,7 @@ export function MetaOperationsSection({ featureId, sessionId, automationId, embe
       )}
 
       <ul className="meta-ops-list">
-        {page.items.map((operation) => {
+        {shown.map((operation) => {
           const meta = STATE_META[operation.state];
           const stamp = operation.finishedAt ?? operation.updatedAt ?? operation.createdAt;
           const when = timeAgo(stamp);
@@ -221,6 +224,10 @@ export function MetaOperationsSection({ featureId, sessionId, automationId, embe
               <div className="meta-op-meta">
                 {credits(operation)}{' · '}{operation.providerId ?? 'Provider unknown'}{' / '}{operation.requestedModel ?? 'Model unknown'}
                 {!operation.hasResult && ' · No durable result yet'}
+                <button type="button" className="meta-op-open" onClick={() => void open(operation.operationId)}
+                  aria-label={`View details of ${operation.label ?? operation.purpose ?? operation.operationId}`}>
+                  View details →
+                </button>
               </div>
             </li>
           );
@@ -229,28 +236,48 @@ export function MetaOperationsSection({ featureId, sessionId, automationId, embe
       {page.nextCursor !== null && (
         <Button variant="ghost" className="meta-ops-more" disabled={loading} onClick={() => void loadPage(page.nextCursor)}>Load more operations</Button>
       )}
-      {detail && (
-        <div role="dialog" aria-modal="true" aria-label="Saved AI operation">
-          <button type="button" onClick={close}>Close saved operation</button>
-          <h4>{detail.id}</h4>
-          {!detail.operation && !detail.failed && <p role="status">Loading saved result…</p>}
-          {detail.failed && <>
-            <p role="alert">Unable to load the saved result.</p>
-            <button type="button" onClick={() => void open(detail.id)}><RefreshIcon size={13} /> Retry saved result</button>
-          </>}
-          {detail.operation && <>
-            <p>{detail.operation.state} · Outcome: {detail.operation.outcome} · {credits(detail.operation)}</p>
-            <p>Application session: {detail.operation.sessionId ?? 'Unknown'} · Provider session: {detail.operation.providerSessionId ?? 'Unknown'}</p>
-            {detail.operation.errorMessage && <p>{detail.operation.errorMessage}</p>}
-            {detail.operation.resultText === null
-              ? <p>No result was durably captured. This does not prove that no effects occurred.</p>
-              : detail.operation.resultText === ''
-                ? <p>The saved result is empty.</p>
-                : <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '24rem', overflow: 'auto' }}>{detail.operation.resultText}</pre>}
-          </>}
-        </div>
-      )}
-    </>
+      {detail && (() => {
+        const summary = page.items.find((item) => item.operationId === detail.id);
+        const operation = detail.operation;
+        const meta = operation ? STATE_META[operation.state] : null;
+        const took = operation ? durationLabel(operation.startedAt, operation.finishedAt) : '';
+        return (
+          <Modal title={summary?.label ?? summary?.purpose ?? 'Saved AI operation'} size="lg" onClose={close} className="meta-op-modal">
+            <div className="meta-op-detail-body" aria-label="Saved AI operation">
+              {!operation && !detail.failed && <p role="status" className="meta-ops-note">Loading saved result…</p>}
+              {detail.failed && (
+                <div role="alert" className="meta-ops-callout meta-ops-callout-error">
+                  Unable to load the saved result.{' '}
+                  <Button variant="ghost" onClick={() => void open(detail.id)}><RefreshIcon size={13} /> Retry saved result</Button>
+                </div>
+              )}
+              {operation && meta && <>
+                <div className="meta-op-card-top">
+                  <StatusBadge status={meta.badgeStatus} label={meta.label} />
+                  <span className="meta-op-caption">{meta.caption}</span>
+                </div>
+                <dl className="meta-op-details">
+                  <div className="meta-op-detail"><dt>Outcome</dt><dd>{operation.outcome}</dd></div>
+                  <div className="meta-op-detail"><dt>Usage</dt><dd>{credits(operation)}</dd></div>
+                  {took && <div className="meta-op-detail"><dt>Time taken</dt><dd>{took}</dd></div>}
+                  <div className="meta-op-detail"><dt>Operation</dt><dd title={detail.id}>{shortId(detail.id)}</dd></div>
+                </dl>
+                <p className="meta-op-meta">Application session: {operation.sessionId ?? 'Unknown'} · Provider session: {operation.providerSessionId ?? 'Unknown'}</p>
+                {operation.errorMessage && <p className="meta-op-reason">{operation.errorMessage}</p>}
+                <h4 className="meta-op-result-title">Saved result</h4>
+                {operation.resultText === null
+                  ? <p className="meta-ops-note">No result was durably captured. This does not prove that no effects occurred.</p>
+                  : operation.resultText === ''
+                    ? <p className="meta-ops-note">The saved result is empty.</p>
+                    : <pre className="meta-op-result">{operation.resultText}</pre>}
+              </>}
+              <div className="meta-op-detail-actions">
+                <Button variant="ghost" onClick={close}>Close saved operation</Button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}    </>
   );
 
   if (embedded) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeGraphNode, TestMethodExplanation } from './types.js';
 import {
+  bulletLines,
   changeKindLabel,
   contentExtent,
   explanationForSegment,
@@ -141,5 +142,14 @@ describe('explanationForSegment', () => {
 describe('LEGEND_KINDS', () => {
   it('lists the change kinds in display order', () => {
     expect(LEGEND_KINDS).toEqual(['added', 'modified', 'deleted', 'renamed']);
+  });
+});
+
+describe('bulletLines', () => {
+  it('reads a dash bullet list and rejects other text', () => {
+    expect(bulletLines('- One\n  - Two  \n\n')).toEqual(['One', 'Two']);
+    expect(bulletLines('Plain sentence.')).toBeNull();
+    expect(bulletLines('- One\nnot a bullet')).toBeNull();
+    expect(bulletLines('  ')).toBeNull();
   });
 });

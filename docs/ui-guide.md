@@ -193,6 +193,13 @@ empty new session; it never submits another provider's old prompt.
 
 - **Workspace** (`features/workspace/`) — the IDE shell: explorer sidebar, session tabs, embedded terminal, new-session form, import-session panel, feature dashboard tabs.
 - **Planner** (`features/planner/`) — dated tasks/backlog, imports, summaries, exports and workspace launch recovery.
+  **AI summary** pre-fills an editable, recommended prompt for the chosen Day, Month or Year
+  (a stand-up update, a monthly report or a year-in-review, each with fixed Markdown sections).
+  Switching scope swaps the prompt unless you edited it; **Reset to the recommended prompt**
+  restores it. The defaults live in the backend `plannerSummary.defaultGuidance` config
+  (`GET /api/planner/summary/guidance`). The backend sends each task's status, date,
+  priority, title, PR link and clipped notes, with done/open totals worked out in code, and
+  tells the model to use only those tasks.
 - **Skills** (`features/skills/`) — manage/tag reusable instruction skills.
 - **Automations** (`features/automations/`) — monitor and manage background monitors and tracked subagents.
 - **MCP Servers** (`features/mcp/`) — manage Model Context Protocol servers and their tools per provider.
@@ -478,18 +485,77 @@ a newer live turn with SQLite history that may be one turn behind.
 
 ### Reviewing a session's changes
 
-The right pane switches between **Preview**, **History** and **Changes**.
+The right pane's header is a tab bar: **Code preview**, **Change graph**,
+**Code graph** and **Prompt history**, each with its own panel and a one-line
+description of what it shows under the tabs. Collapsed, the pane's edge shows one vertical tab per
+view; clicking one opens the pane on that view. Code preview reads the checkout
+the session's console was actually started in; when the console is not running
+it falls back to the session's bound worktree, then its feature's checkout.
 
-**Preview** (`preview-panel.tsx`) shows the pull request the session's branch
-would open right now: the branch against its target (the remote's default
-branch, else `main`/`master`) from their merge base, with the commits since the
-target and every changed file, including edits not committed yet (marked with
-a hollow dot). It refreshes every few seconds while visible, so the session's
-work appears as it happens. Without a target branch it shows changes since the
-last commit. Opening a file, or the PR icon, opens the read-only **PR preview**
-tab (`preview-view.tsx`), whose open diff reloads on each refresh.
+**Code preview** (`preview-panel.tsx`) shows the pull request the session's
+branch would open right now: the branch against its target (the remote's
+default branch, else `main`/`master`) from their merge base, with the commits
+since the target and every changed file, including edits not committed yet
+(marked with a hollow dot). Files are shown as a folder tree like a pull
+request's Files view: collapsible folders, single-folder chains merged into one
+row (`Core/Diagnostics`), file type badges and +/− counts. It refreshes as soon
+as the session reports a file edit (bursts coalesce) and every few seconds while
+visible. Rows the session just added or changed slide in with a fading
+highlight, the +/− totals pulse when they change, and a pulsing **Live** marker
+shows for ten seconds after the last edit (motion settings turn the animations
+off). Without a target branch it shows changes since the last commit.
 
-**Changes** lists
+Opening a file, or the PR icon, opens the read-only **PR preview**
+(`preview-view.tsx`) side by side with the session's console, reopening the
+console tab if it was closed. The console stays the active pane, selecting the
+PR preview tab shows the same side-by-side layout, and clicking files in the
+right panel switches the diff beside the console. The open diff reloads on each
+refresh. In fullscreen it opens as a regular tab.
+
+The PR preview is a full-width diff of the file selected in the right panel (it
+has no file list of its own). For a file with edits not committed yet, a **PR
+diff | Review edits** switch shows the uncommitted edits with **Accept**,
+**Revert** and **Unstage** per hunk and per file (the same stale-change
+protection and undo as the Changes review). The tab also shows **Undo** for the
+latest revert and a commit box that commits only accepted changes. The PR diff
+opens **side by side** by default (its layout is remembered separately from the
+edit review's), with a narrow gutter and a divider so both sides fit beside the
+console. Word documents (`.docx`) show their extracted text as a diff against
+the PR's base (labelled "document" in the file tree); Markdown and other text
+documents show a normal line diff.
+
+A **Tests** switch in Code preview, Change graph and Code graph (one shared,
+remembered setting, `tests-toggle.tsx`) hides test files and test projects; the
+totals are recounted without them and the switch shows how many are hidden.
+Files are classified by the same path rules as the PR review's change graph.
+
+**Change graph** lists the session's changed files as blocks grouped by
+project, with the links found between them (type references and callers).
+The diagram icon opens the diagram beside the console (`session-graphs-view.tsx`,
+reusing the PR review's change-graph renderer). Clicking a block, in the right
+panel or in the diagram, loads that file as a page in the same tab, like the PR
+preview, not as a popup: concise AI bullets on what the file does and what
+changed (generated on first click and cached until its diff changes), its
+focused diagram and its diff. **← Change graph** returns to the diagram.
+
+**Code graph** shows the reach of the change itself, not of the changed files:
+the projects containing changed files, then only the projects whose code uses
+the changed code. The changed code is worked out from the diff
+(`change-symbols.ts`): types declared on changed lines, and the non-private
+methods, properties and fields whose declaration or body changed, each with its
+type (edits inside private members stay inside their type and reach no other
+project). Uses are found with `git grep` (`usage-finder.ts`): a file counts
+when it mentions a changed member together with its type, or a changed type.
+Dependent projects are followed through `ProjectReference`s (up to eight
+levels and 60 projects, with the rest counted), including references written
+with MSBuild properties. Each project row shows which changed code it uses and
+in how many files. Clicking a project opens the diagram beside the console with
+the path from the change highlighted and a side panel of facts (changed files,
+or the changed code it uses and how the change reaches it) and AI bullets on
+its impact, risks and what to check, limited to this change.
+
+The standalone **Changes** review (`changes-panel.tsx`, `changes-view.tsx`) is no
+longer shown in the right pane; its review runs inside the PR preview. It lists
 the uncommitted changes in the session's checkout (`ui/src/features/workspace/changes-panel.tsx`).
 It works the same for Azure DevOps, GitHub and local repositories.
 

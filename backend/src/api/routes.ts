@@ -7,6 +7,7 @@ import type { FeatureService } from '../feature/feature-service.js';
 import type { FeatureWorkSummaryService } from '../feature/feature-work-summary-contract.js';
 import type { SessionFilesStore } from '../session-files/session-files-contract.js';
 import type { WorkingChangesService } from '../working-changes/working-changes-contract.js';
+import type { SessionGraphsService } from '../session-graphs/session-graphs-contract.js';
 import type { SessionSummarizer } from '../session-summary/session-summary-contract.js';
 import type { SessionImportService } from '../session-import/session-import-contract.js';
 import type { SkillsService } from '../skills/skills-service.js';
@@ -102,6 +103,7 @@ import { createSummaryRoutes } from './summary-controller.js';
 import { createWorkSummaryRoutes } from './work-summary-controller.js';
 import { createSessionFilesRoutes } from './session-files-controller.js';
 import { createWorkingChangesRoutes } from './working-changes-controller.js';
+import { createSessionGraphsRoutes } from './session-graphs-controller.js';
 import { createTextAttachmentRoutes } from './text-attachments-controller.js';
 import type { TextAttachments } from '../text-attachments/text-attachments-contract.js';
 import { createSessionSummaryRoutes } from './session-summary-controller.js';
@@ -196,6 +198,8 @@ export interface ApiRoutesDeps {
   workSummaries: FeatureWorkSummaryService;
   sessionFiles: Pick<SessionFilesStore, 'list'>;
   workingChanges?: WorkingChangesService;
+  /** Change graph and Code graph for a session; omitted when disabled. */
+  sessionGraphs?: SessionGraphsService;
   textAttachments?: TextAttachments;
   sessionSummaries: SessionSummarizer;
   imports: SessionImportService;
@@ -389,6 +393,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
     ...createWorkSummaryRoutes({ workSummaries: deps.workSummaries }),
     ...createSessionFilesRoutes({ sessionFiles: deps.sessionFiles }),
     ...(deps.workingChanges ? createWorkingChangesRoutes({ workingChanges: deps.workingChanges }) : []),
+    ...(deps.sessionGraphs ? createSessionGraphsRoutes({ sessionGraphs: deps.sessionGraphs }) : []),
     ...(deps.textAttachments ? createTextAttachmentRoutes(deps.textAttachments) : []),
     ...createSessionSummaryRoutes({
       sessionSummaries: deps.sessionSummaries,

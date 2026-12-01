@@ -559,3 +559,379 @@
   flex: none;
   color: var(--text-muted);
 }
+
+/* Session side panel: header row is the collapse chevron plus the view tabs. */
+.side-pane-header {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.side-pane-header .side-pane-collapse {
+  width: auto;
+  flex: none;
+  border-bottom: none;
+  padding-inline: 10px 4px;
+}
+
+.side-pane-header .side-pane-tabs {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border-bottom: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.side-pane-header .side-pane-tabs button {
+  padding: 10px var(--space-2) 8px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.side-pane-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.side-pane-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.side-pane-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Live updates: rows the session just added or changed slide in with a highlight
+   that fades, totals pulse when they change, and a dot marks live editing. */
+.changes-row.is-fresh {
+  animation: changes-row-fresh 2.5s ease-out;
+}
+
+@keyframes changes-row-fresh {
+  0% {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    transform: translateX(-6px);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  12% {
+    transform: translateX(0);
+  }
+  70% {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: inset 2px 0 0 transparent;
+  }
+}
+
+.preview-totals {
+  display: inline-block;
+  animation: preview-totals-pulse 700ms ease-out;
+}
+
+@keyframes preview-totals-pulse {
+  0% {
+    transform: scale(1.18);
+    filter: brightness(1.5);
+  }
+  100% {
+    transform: scale(1);
+    filter: none;
+  }
+}
+
+.preview-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: var(--space-1);
+  color: var(--success, #3fb950);
+  font-weight: 600;
+}
+
+.preview-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success, #3fb950);
+  animation: preview-live-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes preview-live-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--success, #3fb950) 60%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px transparent;
+  }
+}
+
+/* Collapsed session panel: one vertical tab per view, like an editor side bar. */
+.side-pane-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.side-pane-rail-expand {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0;
+  border: none;
+  border-bottom: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.side-pane-rail-tab {
+  display: flex;
+  justify-content: center;
+  padding: 12px 0;
+  border: none;
+  border-left: 2px solid transparent;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease;
+}
+
+.side-pane-rail-expand:hover,
+.side-pane-rail-tab:hover {
+  color: var(--text);
+  background: var(--surface-strong);
+}
+
+.side-pane-rail-tab[aria-pressed='true'] {
+  border-left-color: var(--accent);
+  color: var(--text);
+}
+
+.side-pane-rail-expand:focus-visible,
+.side-pane-rail-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.side-pane-rail-label {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+/* Pull request file tree (Azure DevOps-style Files view). */
+.preview-tree,
+.preview-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.preview-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px var(--space-2) 3px calc(var(--space-1) + var(--tree-depth, 0) * 14px);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.preview-tree-folder > .preview-tree-row {
+  color: var(--text-muted);
+}
+
+.preview-tree-folder > .preview-tree-row:hover,
+.preview-tree-file > .preview-tree-row:hover {
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
+.preview-tree-folder-icon {
+  flex: none;
+  color: #d9b45f;
+}
+
+.preview-tree-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Files sit under their folder's chevron, so indent past it. */
+.preview-tree-file > .preview-tree-row {
+  padding-left: calc(var(--space-1) + var(--tree-depth, 0) * 14px + 18px);
+}
+
+.preview-file-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  color: var(--accent);
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.preview-tree-kind {
+  margin-left: auto;
+  font-size: 10px;
+}
+
+/* PR preview tab: full-width diff driven by the right panel, with review and commit. */
+.preview-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--panel-editor);
+}
+
+.preview-view > .changes-error,
+.preview-view > .changes-undo {
+  margin: var(--space-1) var(--space-2) 0;
+}
+
+.preview-view-diff,
+.preview-file-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.preview-file-pane > .changes-diff-panel {
+  flex: 1;
+  height: auto;
+}
+
+.preview-mode-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.preview-mode-toggle button {
+  width: auto;
+  padding: 2px 10px;
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+}
+
+.preview-mode-hint {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-view-commit {
+  flex: none;
+  padding: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.preview-view-commit .changes-commit {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.preview-view-commit .changes-commit-message {
+  flex: 1;
+  min-height: 34px;
+  max-height: 96px;
+}
+
+/* Include/exclude tests switch shared by Code preview, Change graph and Code graph. */
+.tests-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.tests-toggle:hover,
+.tests-toggle:focus-visible {
+  color: var(--text);
+  background: var(--surface-strong);
+}
+
+.tests-toggle-track {
+  position: relative;
+  width: 24px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background 150ms ease;
+}
+
+.tests-toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface);
+  transition: transform 150ms ease;
+}
+
+.tests-toggle[aria-checked='true'] .tests-toggle-track {
+  background: var(--accent);
+}
+
+.tests-toggle[aria-checked='true'] .tests-toggle-thumb {
+  transform: translateX(10px);
+}
+
+.tests-toggle-count {
+  color: var(--text-faint, var(--text-muted));
+}
+
+/* Side-by-side diffs stay readable in a narrow pane beside the console. */
+.changes-diff .diff-gutter-col {
+  width: 5ch;
+}
+
+.changes-diff.diff-split td.diff-gutter:nth-child(3) {
+  border-left: 1px solid var(--border-strong);
+}

@@ -27,6 +27,7 @@ function deps(): ApiRoutesDeps {
     workSummaries: empty,
     sessionFiles: empty,
     workingChanges: empty,
+    sessionGraphs: empty,
     sessionSummaries: empty,
     imports: empty,
     skills: empty,
@@ -147,8 +148,9 @@ describe('createApiRoutes', () => {
     expect(routes.some((route) => route.method === 'post' && route.path === '/sessions/:sessionId/text-attachments')).toBe(true);
   });
   it('registers working-change review routes only when the service is injected', () => {
-    const without = createApiRoutes({ ...deps(), workingChanges: undefined });
+    const without = createApiRoutes({ ...deps(), workingChanges: undefined, sessionGraphs: undefined });
     expect(without.some((route) => route.path === '/sessions/:sessionId/changes')).toBe(false);
+    expect(without.some((route) => route.path === '/sessions/:sessionId/graphs/code')).toBe(false);
     expect(createApiRoutes(deps()).some((route) => route.path === '/sessions/:sessionId/changes')).toBe(true);
   });
   it('registers source-aware skill usage routes when their store is injected', () => {
@@ -235,6 +237,10 @@ describe('createApiRoutes', () => {
       'post /sessions/:sessionId/changes/files',
       'post /sessions/:sessionId/changes/undo',
       'post /sessions/:sessionId/changes/commit',
+      'get /sessions/:sessionId/graphs/change',
+      'post /sessions/:sessionId/graphs/change/explain',
+      'get /sessions/:sessionId/graphs/code',
+      'post /sessions/:sessionId/graphs/code/explain',
       'post /features/:featureId/sessions/:sessionId/summary',
       'get /features/:featureId/sessions/:sessionId/summary',
       'get /importable-sessions',
@@ -260,6 +266,7 @@ describe('createApiRoutes', () => {
       'post /planner/tasks',
       'put /planner/tasks/:taskId',
       'delete /planner/tasks/:taskId',
+      'get /planner/summary/guidance',
       'post /planner/summary',
       'get /features/:featureId/groups',
       'post /features/:featureId/groups',

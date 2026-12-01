@@ -1,8 +1,11 @@
+import { ProviderError } from '../../kernel/error-types.js';
 import type { MetaRequest, MetaRunResult, MetaRunner } from '../meta-runner.js';
 import type { AcpTurnResult } from './acp-client.js';
 
 /** Longest a single streamed activity line may be before it is elided. */
 const MAX_ACTIVITY_CHARS = 160;
+/** A turn whose whole reply is the CLI's own error line, e.g. "Error: Execution failed: …". */
+const CLI_FAILURE = /^Error: Execution failed: ([^\n]{1,2000})$/;
 
 function clip(value: string): string {
   const text = value.replace(/\s+/g, ' ').trim();
@@ -108,11 +111,19 @@ export function createAcpMetaRunner(
         },
         { purpose: request.purpose ?? deps.purpose, label: request.label, operationId: request.operationId },
         );
-        phase?.('returned');
       } catch (error) {
         phase?.('failed');
         throw error;
       }
+      // The CLI reports its own failures (for example "Auto couldn't pick a
+      // model") as the turn's reply. Raise them as provider errors so callers
+      // show the real cause instead of failing to parse the text as an answer.
+      const cliFailure = CLI_FAILURE.exec(result.text.trim());
+      if (cliFailure) {
+        phase?.('failed');
+        throw new ProviderError(`The AI CLI failed: ${cliFailure[1].trim()}`);
+      }
+      phase?.('returned');
 
       if (emit) {
         const trailing = clip(buffer);

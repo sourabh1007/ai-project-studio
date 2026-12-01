@@ -117,3 +117,10 @@ export function explanationForSegment(
   });
   return hit?.whatChanged.trim() || null;
 }
+
+/** The items of a `- `-bulleted text, or null when the text is not a bullet list. */
+export function bulletLines(text: string): string[] | null {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length === 0 || !lines.every((line) => line.startsWith('- '))) return null;
+  return lines.map((line) => line.slice(2).trim());
+}

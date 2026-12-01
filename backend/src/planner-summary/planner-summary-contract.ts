@@ -28,4 +28,6 @@ export interface PlannerSummaryResult {
 /** Produces an AI summary of a scope of planner tasks. */
 export interface PlannerSummarizer {
   summarize(request: PlannerSummaryRequest): Promise<PlannerSummaryResult>;
+  /** The guidance used per scope when a request sends none (pre-filled in the UI). */
+  defaultGuidance(): Record<PlannerSummaryScope, string>;
 }

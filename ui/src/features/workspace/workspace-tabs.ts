@@ -27,12 +27,25 @@ export type WorkspaceTab =
       feature: Feature;
     }
   | { kind: 'repo'; id: string; label: string; repo: Repository }
-  /** Review a session's working changes (or, in `preview` mode, its pull request preview); `path` is the file shown. */
-  | { kind: 'changes'; id: string; label: string; session: Session; path: string | null; mode?: 'preview' };
+  /**
+   * A session's change view: the working-changes review (no mode), its pull
+   * request preview, Change graph or Code graph. `path` is the file (or, for
+   * the Code graph, project) in focus.
+   */
+  | { kind: 'changes'; id: string; label: string; session: Session; path: string | null; mode?: SessionViewMode };
+
+/** Session views opened beside the console from the right panel. */
+export type SessionViewMode = 'preview' | 'change-graph' | 'code-graph';
+
+const SESSION_VIEW_LABELS: Record<SessionViewMode, string> = {
+  preview: 'PR preview',
+  'change-graph': 'Change graph',
+  'code-graph': 'Code graph',
+};
 
 /** The one Changes tab id per session. */
-export function changesTabId(sessionId: string, mode?: 'preview'): string {
-  return `${mode === 'preview' ? 'preview' : 'changes'}:${sessionId}`;
+export function changesTabId(sessionId: string, mode?: SessionViewMode): string {
+  return `${mode ?? 'changes'}:${sessionId}`;
 }
 
 export interface WorkspaceTabsState {
@@ -211,7 +224,7 @@ function isWorkspaceTab(value: unknown): value is WorkspaceTab {
     case 'repo':
       return isRepository(value.repo);
     case 'changes':
-      return isSession(value.session) && isNullableString(value.path) && (value.mode === undefined || value.mode === 'preview');
+      return isSession(value.session) && isNullableString(value.path) && (value.mode === undefined || (isString(value.mode) && Object.hasOwn(SESSION_VIEW_LABELS, value.mode)));
     default:
       return false;
   }
@@ -313,6 +326,42 @@ export function openWorkspaceTab(
         )
       : [...state.tabs, tab];
   return buildState(tabs, tab.id, state.splitId);
+}
+
+/**
+ * Show a tab in the secondary pane, side by side with the active tab, adding it
+ * (or updating it in place) without changing which tab is active. Used to open
+ * a session's PR preview or changes next to its console. When the tab is itself
+ * the active one it simply stays active.
+ */
+export function openWorkspaceTabBeside(
+  state: WorkspaceTabsState,
+  tab: WorkspaceTab,
+  anchor?: WorkspaceTab,
+): WorkspaceTabsState {
+  const upsert = (tabs: WorkspaceTab[], item: WorkspaceTab) =>
+    (tabs.some((candidate) => candidate.id === item.id) ? tabs.map((candidate) => (candidate.id === item.id ? item : candidate)) : [...tabs, item]);
+  if (anchor && anchor.id !== tab.id) {
+    // Keep an open anchor as it is (its label may be newer than the caller's copy).
+    const tabs = upsert(state.tabs.some((candidate) => candidate.id === anchor.id) ? state.tabs : [...state.tabs, anchor], tab);
+    return buildState(tabs, anchor.id, tab.id);
+  }
+  if (state.activeId === null || state.activeId === tab.id) return openWorkspaceTab(state, tab);
+  return buildState(upsert(state.tabs, tab), state.activeId, tab.id);
+}
+
+/**
+ * Makes a tab active. A session's PR preview never hides its console: when the
+ * console is open, activating the preview shows the console with the preview
+ * beside it instead.
+ */
+export function activateWorkspaceTab(state: WorkspaceTabsState, id: string): WorkspaceTabsState {
+  const tab = state.tabs.find((candidate) => candidate.id === id);
+  const console = tab?.kind === 'changes' && tab.mode !== undefined
+    ? state.tabs.find((candidate) => candidate.kind === 'session' && candidate.session.id === tab.session.id)
+    : undefined;
+  if (console) return buildState(state.tabs, console.id, id);
+  return buildState(state.tabs, id, state.splitId);
 }
 
 /**
@@ -578,8 +627,13 @@ function reconcileTab(
 }
 
 /** "Changes · <session>", keeping the previous label when the session is unnamed. */
-export function changesTabLabel(sessionName: string | null, previous: string, mode?: 'preview'): string {
-  return sessionName ? `${mode === 'preview' ? 'PR preview' : 'Changes'} · ${sessionName}` : previous;
+export function changesTabLabel(sessionName: string | null, previous: string, mode?: SessionViewMode): string {
+  return sessionName ? `${mode ? SESSION_VIEW_LABELS[mode] : 'Changes'} · ${sessionName}` : previous;
+}
+
+/** The default label of a session view tab. */
+export function sessionViewLabel(mode?: SessionViewMode): string {
+  return mode ? SESSION_VIEW_LABELS[mode] : 'Changes';
 }
 
 export function reconcileWorkspaceTabsState(

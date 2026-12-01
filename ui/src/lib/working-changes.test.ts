@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  previewWithoutTests,
   CHANGE_KIND, changeCounts, changedLineCount, commitLabel, countLabel, documentHunks, filterChangeFiles, isProse, splitPath, unifiedText,
 } from './working-changes.js';
-import type { WorkingChangeFile, WorkingHunk } from './types.js';
+import type { PullRequestPreview, WorkingChangeFile, WorkingHunk } from './types.js';
 
 const file = (path: string, overrides: Partial<WorkingChangeFile> = {}): WorkingChangeFile => ({
   path, kind: 'modified', staged: false, unstaged: true, additions: 2, deletions: 1, binary: false,
@@ -54,5 +55,26 @@ describe('working-changes view helpers', () => {
     expect(commitLabel(3)).toBe('Commit 3 accepted files');
     expect(countLabel(1, 'commit')).toBe('1 commit');
     expect(countLabel(0, 'file')).toBe('0 files');
+  });
+});
+
+describe('previewWithoutTests', () => {
+  const file = (path: string, test: boolean, additions: number | null) => ({
+    path, kind: 'modified' as const, additions, deletions: additions === null ? null : 1, binary: false, uncommitted: false, touchedBySession: true, test,
+  });
+  const preview = (files: PullRequestPreview['files']): PullRequestPreview => ({
+    root: '/r', branch: null, base: null, mergeBase: null, commits: [], commitCount: 0, files, truncated: false,
+    additions: 99, deletions: 99, compare: null,
+  });
+
+  it('drops test files and recounts the totals', () => {
+    const result = previewWithoutTests(preview([file('a.cs', false, 3), file('b.cs', false, null), file('aTests.cs', true, 5)]));
+    expect(result.files.map((item) => item.path)).toEqual(['a.cs', 'b.cs']);
+    expect([result.additions, result.deletions]).toEqual([3, 1]);
+  });
+
+  it('returns the same preview when nothing is a test', () => {
+    const data = preview([file('a.cs', false, 3)]);
+    expect(previewWithoutTests(data)).toBe(data);
   });
 });

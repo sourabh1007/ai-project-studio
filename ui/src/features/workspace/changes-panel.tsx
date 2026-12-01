@@ -7,6 +7,7 @@ import { desktopBridge } from '../../lib/desktop-bridge.js';
 import { CHANGE_KIND, changeCounts, commitLabel, filterChangeFiles, splitPath, type ChangeScope } from '../../lib/working-changes.js';
 import type { WorkingChangeFile, WorkingChanges, WorkingUndoEntry } from '../../lib/types.js';
 import { usePersistentState } from '../../hooks/use-persistent-state.js';
+import { useFreshRows } from '../../hooks/use-fresh-rows.js';
 import { errorText, useWorkingChanges } from './use-working-changes.js';
 import './changes.css';
 
@@ -20,19 +21,21 @@ export function openExternal(url: string): void {
 }
 
 /** One changed file: status letter, name, folder, +/− and hover actions. */
-function ChangeRow({ file, accepted, selected, busy, onSelect, onAction }: {
+function ChangeRow({ file, accepted, selected, busy, fresh, onSelect, onAction }: {
   file: WorkingChangeFile;
   /** Rows in the Accepted section only offer Unstage; pending rows offer Accept/Revert. */
   accepted: boolean;
   selected: boolean;
   busy: boolean;
+  /** Just added or changed by the session: briefly highlighted. */
+  fresh: boolean;
   onSelect: () => void;
   onAction: (action: FileAction) => void;
 }) {
   const { name, dir } = splitPath(file.path);
   const kind = CHANGE_KIND[file.kind];
   return (
-    <li className={`changes-row${selected ? ' is-selected' : ''}`} data-kind={file.kind}>
+    <li className={`changes-row${selected ? ' is-selected' : ''}${fresh ? ' is-fresh' : ''}`} data-kind={file.kind}>
       <button type="button" className="changes-row-main" onClick={onSelect} title={`${kind.label}: ${file.path}${file.note ? `\n${file.note}` : ''}`}
         aria-current={selected || undefined}>
         <span className="changes-kind" aria-hidden="true">{kind.letter}</span>
@@ -61,13 +64,17 @@ function ChangeRow({ file, accepted, selected, busy, onSelect, onAction }: {
 }
 
 /** Accepted (staged) and pending (unstaged) sections; a partly accepted file appears in both. */
-export function ChangeFileList({ files, selectedPath, busyPath, onSelect, onAction }: {
+export function ChangeFileList({ files, selectedPath, busyPath, onSelect, onAction, scope = '' }: {
   files: WorkingChangeFile[];
   selectedPath?: string | null;
   busyPath: string | null;
   onSelect: (file: WorkingChangeFile) => void;
   onAction: (file: WorkingChangeFile, action: FileAction) => void;
+  /** Rows that change within the same scope (session) briefly highlight. */
+  scope?: string;
 }) {
+  const fresh = useFreshRows(scope, files.map((file) =>
+    [file.path, `${file.kind}:${file.staged}:${file.unstaged}:${file.additions}:${file.deletions}`] as const));
   const accepted = files.filter((file) => file.staged);
   const pending = files.filter((file) => file.unstaged);
   const section = (title: string, items: WorkingChangeFile[]) => items.length > 0 && (
@@ -76,7 +83,7 @@ export function ChangeFileList({ files, selectedPath, busyPath, onSelect, onActi
       <ul className="changes-list">
         {items.map((file) => (
           <ChangeRow key={`${title}:${file.path}`} file={file} accepted={title === 'Accepted'} selected={file.path === selectedPath} busy={busyPath === file.path}
-            onSelect={() => onSelect(file)} onAction={(action) => onAction(file, action)} />
+            fresh={fresh.has(file.path)} onSelect={() => onSelect(file)} onAction={(action) => onAction(file, action)} />
         ))}
       </ul>
     </section>
@@ -169,10 +176,10 @@ export function useFileActions(sessionId: string, refresh: () => void) {
 }
 
 /** Branch, ahead/behind and the compare link in Azure DevOps or GitHub. */
-export function BranchSummary({ data }: { data: WorkingChanges }) {
+export function BranchSummary({ data, live = false }: { data: WorkingChanges; live?: boolean }) {
   return (
     <div className="changes-branch">
-      <BranchIcon size={13} />
+      {live ? <span className="preview-live" role="status"><span className="preview-live-dot" aria-hidden="true" /><span className="sr-only">Live</span></span> : <BranchIcon size={13} />}
       <span className="changes-branch-name" title={data.root}>{data.branch ?? 'detached HEAD'}</span>
       {data.upstream && <span className="changes-branch-sync" title={`Compared with ${data.upstream}`}>↑{data.ahead ?? 0} ↓{data.behind ?? 0}</span>}
       {data.compare && (
@@ -191,16 +198,18 @@ export function BranchSummary({ data }: { data: WorkingChanges }) {
  * session's checkout (its own files first), accepts or reverts whole files, and
  * commits accepted changes. Opening a file shows its hunks in the Changes tab.
  */
-export function ChangesPane({ sessionId, active, onOpen }: {
+export function ChangesPane({ sessionId, active, onOpen, liveSignal = 0 }: {
   sessionId: string;
   active: boolean;
   onOpen: (path: string | null) => void;
+  /** Bumped whenever the session reports a file edit; refreshes at once. */
+  liveSignal?: number;
 }) {
   const api = useApi();
   const [scope, setScope] = usePersistentState<ChangeScope>('cw-changes-scope', 'session');
   const [scanUntracked, setScanUntracked] = usePersistentState('cw-changes-scan-untracked', false);
   const [query, setQuery] = useState('');
-  const changes = useWorkingChanges(sessionId, { active, scanUntracked });
+  const changes = useWorkingChanges(sessionId, { active, scanUntracked, signal: liveSignal });
   const actions = useFileActions(sessionId, changes.refresh);
   const [confirmRevert, setConfirmRevert] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -239,7 +248,7 @@ export function ChangesPane({ sessionId, active, onOpen }: {
   return (
     <div className="changes-pane">
       <div className="changes-toolbar">
-        <BranchSummary data={data} />
+        <BranchSummary data={data} live={changes.live} />
         <button type="button" className="changes-icon-btn" aria-label="Open the review tab" title="Review hunk by hunk" onClick={() => onOpen(null)}><ChangesIcon size={14} /></button>
         <button type="button" className="changes-icon-btn" aria-label="Refresh changes" title="Refresh" onClick={changes.refresh}><RefreshIcon size={13} /></button>
       </div>
@@ -261,7 +270,7 @@ export function ChangesPane({ sessionId, active, onOpen }: {
             ? 'No uncommitted changes in this checkout.'
             : scope === 'session' && !query ? 'This session has not changed any files yet. Switch to "All in checkout" to see other changes.' : 'No files match the filter.'}</p>
         ) : (
-          <ChangeFileList files={visible} busyPath={actions.busyPath} onSelect={(file) => onOpen(file.path)}
+          <ChangeFileList files={visible} scope={sessionId} busyPath={actions.busyPath} onSelect={(file) => onOpen(file.path)}
             onAction={(file, action) => void actions.run(file, action)} />
         )}
         {data.truncated && <p className="changes-empty">Showing the first {files.length} files.</p>}

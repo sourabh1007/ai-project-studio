@@ -9,7 +9,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { basename, dirname, join as pathJoin, delimiter as pathDelimiter, resolve as pathResolve } from 'node:path';
-import { access, open, opendir, readdir, realpath } from 'node:fs/promises';
+import { access, open, opendir, readdir, readFile, realpath } from 'node:fs/promises';
 import { createSessionLaunchCwdResolver } from './session-worktree/session-launch-cwd.js';
 import {
   SESSION_WORKTREE_NAMESPACE, sessionWorktreeConfigSchema, sessionWorktreeDefaults,
@@ -631,6 +631,12 @@ import { createBackgroundWorkRunner } from './kernel/background-work-runner.js';
 import { spawnUsageSummaryWorker, type UsageSummaryWorkInput } from './usage-summary/usage-summary-worker-adapter.js';
 import { spawnDocumentTextWorker, type DocumentTextWorkInput } from './working-changes/document-text-worker-adapter.js';
 import { createWorkingChangesService } from './working-changes/working-changes-service.js';
+import { createSessionGraphsService } from './session-graphs/session-graphs-service.js';
+import { createProjectLister } from './session-graphs/project-lister.js';
+import { createUsageFinder } from './session-graphs/usage-finder.js';
+import { spawnProjectScanWorker, type ProjectScanWorkInput } from './session-graphs/project-scan-worker-adapter.js';
+import type { ScannedProject } from './session-graphs/project-graph.js';
+import { SESSION_GRAPHS_NAMESPACE, sessionGraphsConfigSchema, sessionGraphsDefaults, type SessionGraphsConfig } from './session-graphs/config.js';
 import { createWorkingGitAdapter, workingFilesAdapter } from './working-changes/working-changes-fs-adapter.js';
 import {
   WORKING_CHANGES_NAMESPACE,
@@ -771,6 +777,11 @@ async function main(): Promise<void> {
     namespace: WORKING_CHANGES_NAMESPACE,
     schema: workingChangesConfigSchema,
     defaults: workingChangesDefaults,
+  });
+  registry.register({
+    namespace: SESSION_GRAPHS_NAMESPACE,
+    schema: sessionGraphsConfigSchema,
+    defaults: sessionGraphsDefaults,
   });
   registry.register({
     namespace: BUG_BASH_NAMESPACE,
@@ -3696,11 +3707,12 @@ async function main(): Promise<void> {
     git: createWorkingGitAdapter(gitConfig.executable),
     files: workingFilesAdapter,
     documents: { docxText: (data) => documentTextRunner.run({ format: 'docx', data }) },
-    // A session reviews the checkout it runs in: its bound worktree, else its feature's checkout.
+    // A session reviews the checkout its console actually runs in; when the
+    // console is not live, its bound worktree, else its feature's checkout.
     checkout: async (sessionId) => {
       const session = sessionRepo.get(sessionId);
       if (!session) return null;
-      const cwd = session.worktreePath ?? resolveSessionCwd(session.featureId);
+      const cwd = terminalManager?.cwdOf?.(sessionId) ?? session.worktreePath ?? resolveSessionCwd(session.featureId);
       return cwd ? { cwd, touched: sessionFilesRepo.list(sessionId).map((file) => file.path) } : null;
     },
     config: workingChangesConfig,
@@ -3708,6 +3720,28 @@ async function main(): Promise<void> {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     id: () => randomUUID(),
     caseInsensitivePaths: process.platform === 'win32',
+  }) : undefined;
+  // Session graphs get their own worker slots so a running PR review never blocks them.
+  const sessionChangeGraphRunner = createBackgroundWorkRunner<ChangeGraphWorkInput, BuiltChangeGraph>({
+    config: backgroundWorkConfig,
+    spawn: (input, progress) => spawnChangeGraphWorker(input, progress, backgroundWorkConfig.workerMemoryMb),
+  });
+  const projectScanRunner = createBackgroundWorkRunner<ProjectScanWorkInput, ScannedProject[]>({
+    config: backgroundWorkConfig,
+    spawn: (input, progress) => spawnProjectScanWorker(input, progress, backgroundWorkConfig.workerMemoryMb),
+  });
+  const sessionGraphsConfig = config[SESSION_GRAPHS_NAMESPACE] as SessionGraphsConfig;
+  const sessionGraphsService = sessionGraphsConfig.enabled && workingChangesService ? createSessionGraphsService({
+    preview: (sessionId) => workingChangesService.previewEntries(sessionId),
+    featureOf: (sessionId) => sessionRepo.get(sessionId)?.featureId ?? null,
+    buildChangeGraph: (input) => sessionChangeGraphRunner.run(input),
+    listProjects: createProjectLister(createWorkingGitAdapter(gitConfig.executable), workingChangesConfig.gitTimeoutMs),
+    findUsages: createUsageFinder(createWorkingGitAdapter(gitConfig.executable), workingChangesConfig.gitTimeoutMs),
+    readText: (root, path) => readFile(pathJoin(root, path), 'utf8').catch(() => null),
+    scanProjects: (input) => projectScanRunner.run(input),
+    ai: metaAi,
+    config: sessionGraphsConfig,
+    now: () => clock.now().getTime(),
   }) : undefined;
   const prReviewService = createPrReviewService({
     reviews: prReviewRepo,
@@ -4829,6 +4863,7 @@ async function main(): Promise<void> {
       workSummaries: workSummaryService,
       sessionFiles: sessionFilesRepo,
       workingChanges: workingChangesService,
+      sessionGraphs: sessionGraphsService,
       sessionSummaries: sessionSummarizer,
       imports: sessionImportService,
       skills: skillsService,
@@ -5869,6 +5904,8 @@ async function main(): Promise<void> {
         yield { closeAndWait: (timeoutMs: number) => backgroundRunner.closeWithin(timeoutMs) };
         yield { closeAndWait: (timeoutMs: number) => usageSummaryRunner.closeWithin(timeoutMs) };
         yield { closeAndWait: (timeoutMs: number) => documentTextRunner.closeWithin(timeoutMs) };
+        yield { closeAndWait: (timeoutMs: number) => sessionChangeGraphRunner.closeWithin(timeoutMs) };
+        yield { closeAndWait: (timeoutMs: number) => projectScanRunner.closeWithin(timeoutMs) };
         yield { closeAndWait: async () => { await claudeHistoryStore.close(); return true; } };
         yield {
           closeAndWait: async (timeoutMs: number) => {

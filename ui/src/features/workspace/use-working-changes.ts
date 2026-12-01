@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
-import type { PullRequestPreview, WorkingChanges } from '../../lib/types.js';
+import type { PullRequestPreview, SessionChangeGraph, SessionCodeGraph, WorkingChanges } from '../../lib/types.js';
 
 /** The message to show for a failed request. */
 export function errorText(cause: unknown): string {
@@ -9,6 +9,10 @@ export function errorText(cause: unknown): string {
 
 /** Refresh cadence while the view is visible; doubled (up to 4x) after failures. */
 export const CHANGES_POLL_MS = 5000;
+/** Delay that coalesces a burst of reported file edits into one refresh. */
+export const LIVE_REFRESH_DEBOUNCE_MS = 300;
+/** How long after the last reported edit a view shows that it is updating live. */
+export const LIVE_INDICATOR_MS = 10_000;
 
 interface Snapshot<T> {
   key: string;
@@ -23,7 +27,7 @@ interface Snapshot<T> {
  * a switch (e.g. to another session) never shows stale data; failures keep the
  * last good value and back off.
  */
-function usePolled<T>(key: string, active: boolean, fetch: () => Promise<T>) {
+function usePolled<T>(key: string, active: boolean, fetch: () => Promise<T>, signal = 0) {
   const [snapshot, setSnapshot] = useState<Snapshot<T> | null>(null);
   const [tick, setTick] = useState(0);
   const failures = useRef(0);
@@ -64,25 +68,55 @@ function usePolled<T>(key: string, active: boolean, fetch: () => Promise<T>) {
     };
   }, [key, active, tick, refresh]);
 
+  // A file edit reported by the session refreshes at once (bursts coalesce)
+  // instead of waiting for the next poll, and marks the view as live.
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    if (!active || signal === 0) {
+      setLive(false);
+      return;
+    }
+    setLive(true);
+    const refreshTimer = setTimeout(refresh, LIVE_REFRESH_DEBOUNCE_MS);
+    const liveTimer = setTimeout(() => setLive(false), LIVE_INDICATOR_MS);
+    return () => {
+      clearTimeout(refreshTimer);
+      clearTimeout(liveTimer);
+    };
+  }, [signal, active, refresh]);
+
   const current = snapshot?.key === key ? snapshot : null;
   return {
     data: current?.data ?? null,
     error: current?.error ?? null,
     loading: current === null,
     version: current?.version ?? 0,
+    live,
     refresh,
   };
 }
 
 /** A session's working changes (HEAD → working tree), refreshed while visible. */
-export function useWorkingChanges(sessionId: string, options: { active: boolean; scanUntracked: boolean }) {
+export function useWorkingChanges(sessionId: string, options: { active: boolean; scanUntracked: boolean; signal?: number }) {
   const api = useApi();
   return usePolled<WorkingChanges>(`${sessionId}\0${options.scanUntracked}`, options.active,
-    () => api.getWorkingChanges(sessionId, { scanUntracked: options.scanUntracked }));
+    () => api.getWorkingChanges(sessionId, { scanUntracked: options.scanUntracked }), options.signal);
 }
 
 /** The pull request a session's checkout would open now, refreshed while visible. */
-export function usePullRequestPreview(sessionId: string, options: { active: boolean }) {
+export function usePullRequestPreview(sessionId: string, options: { active: boolean; signal?: number }) {
   const api = useApi();
-  return usePolled<PullRequestPreview>(`preview\0${sessionId}`, options.active, () => api.getPullRequestPreview(sessionId));
+  return usePolled<PullRequestPreview>(`preview\0${sessionId}`, options.active, () => api.getPullRequestPreview(sessionId), options.signal);
+}
+
+/** A session's Change graph (files and their links), refreshed while visible. */
+export function useSessionChangeGraph(sessionId: string, options: { active: boolean; signal?: number }) {
+  const api = useApi();
+  return usePolled<SessionChangeGraph>(`change-graph\0${sessionId}`, options.active, () => api.getSessionChangeGraph(sessionId), options.signal);
+}
+
+/** A session's Code graph (affected projects), refreshed while visible. */
+export function useSessionCodeGraph(sessionId: string, options: { active: boolean; signal?: number }) {
+  const api = useApi();
+  return usePolled<SessionCodeGraph>(`code-graph\0${sessionId}`, options.active, () => api.getSessionCodeGraph(sessionId), options.signal);
 }

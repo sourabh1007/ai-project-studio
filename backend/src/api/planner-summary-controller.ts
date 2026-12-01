@@ -19,6 +19,11 @@ export function createPlannerSummaryRoutes(
 ): Route[] {
   return [
     {
+      method: 'get',
+      path: '/planner/summary/guidance',
+      handler: () => ({ status: 200, body: deps.plannerSummarizer.defaultGuidance() }),
+    },
+    {
       method: 'post',
       path: '/planner/summary',
       handler: async (req) => {

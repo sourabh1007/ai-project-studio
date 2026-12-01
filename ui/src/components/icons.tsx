@@ -38,6 +38,8 @@ import {
   GitBranch,
   GitCompareArrows,
   GitPullRequest,
+  Workflow,
+  Boxes,
   FileDiff,
   Undo2,
   Rows2,
@@ -182,6 +184,8 @@ export const SessionIcon = makeIcon(Terminal);
 export const MoveIcon = makeIcon(FolderInput);
 export const DragHandleIcon = makeIcon(GripVertical);
 export const PullRequestIcon = makeIcon(GitPullRequest);
+export const GraphIcon = makeIcon(Workflow);
+export const ProjectsIcon = makeIcon(Boxes);
 export const PrReviewIcon = makeIcon(ScanSearch);
 export const AutomationIcon = makeIcon(Radar);
 export const PlannerIcon = makeIcon(ListChecks);

@@ -67,6 +67,27 @@ describe('saved AI operation result viewer', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Implementation' })).toBeNull());
   });
 
+  it('filters by state and opens details from the View details button in a dialog titled by the operation', async () => {
+    const done = operation('done', { label: 'Planner summary', resultText: 'Summary text' });
+    const broken = operation('broken', { label: 'Review board', state: 'failed', resultText: null });
+    const fetch = vi.fn<FetchLike>(async (url) => (url.endsWith('/done') ? response(done) : response(page(done, broken))));
+    setup(fetch);
+    await screen.findByRole('button', { name: 'Planner summary' });
+    const filters = screen.getByRole('group', { name: 'Filter operations by state' });
+    fireEvent.click(within(filters).getByRole('button', { name: /1 failed/ }));
+    expect(within(filters).getByRole('button', { name: /1 failed/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Planner summary' })).toBeNull();
+    fireEvent.click(within(filters).getByRole('button', { name: 'Show all' }));
+    expect(screen.getByRole('button', { name: 'Planner summary' })).toBeDefined();
+    fireEvent.click(within(filters).getByRole('button', { name: /1 completed/ }));
+    fireEvent.click(within(filters).getByRole('button', { name: /1 completed/ }));
+    expect(screen.getByRole('button', { name: 'Review board' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'View details of Planner summary' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Planner summary' });
+    expect(await within(dialog).findByText('Summary text')).toBeDefined();
+    expect(within(dialog).getByText('Saved result')).toBeDefined();
+  });
+
   it('keeps interrupted/unsupported metadata honest and distinguishes absent output from a saved empty result', async () => {
     const missing = operation('missing', { state: 'interrupted', outcome: 'unknown', resultText: null, sessionId: null,
       providerSessionId: null, providerId: null, requestedModel: null, usageState: 'unsupported', errorMessage: 'Termination unconfirmed' });
@@ -138,7 +159,7 @@ describe('saved AI operation result viewer', () => {
     expect(screen.queryByRole('heading', { name: 'Saved AI operations' })).toBeNull();
     expect(await screen.findByRole('button', { name: 'embedded-operation' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Refresh operations' })).toBeDefined();
-    expect(screen.getByLabelText('Operations by state')).toHaveTextContent('1 running');
+    expect(screen.getByRole('group', { name: 'Filter operations by state' })).toHaveTextContent('1 running');
   });
 });
 

@@ -10,6 +10,7 @@ import {
 import { useChangeGraphLayout } from './use-change-graph-layout.js';
 import { segmentTestMethods, segmentAnnotatedTestMethods } from '../../lib/test-method-diff.js';
 import {
+  bulletLines,
   changeKindLabel,
   contentExtent,
   explanationForSegment,
@@ -37,6 +38,13 @@ import { rightSideLines } from '../../lib/diff-lines.js';
 
 /** Padding added around the placed layout so labels are never clipped. */
 const CANVAS_PAD = 40;
+
+/** An explanation as a bullet list when it is one (`- item` lines), otherwise a paragraph. */
+function BulletText({ text }: { text: string }) {
+  const items = bulletLines(text);
+  if (!items) return <p>{text}</p>;
+  return <ul className="cg-bullets">{items.map((item, index) => <li key={index}>{item}</li>)}</ul>;
+}
 const FOCUSED_CANVAS_PAD = 28;
 
 /** A user-applied positional offset (in SVG units) for a draggable element. */
@@ -645,6 +653,7 @@ function SelectionPanel({
   onClose,
   onNavigate,
   onChat,
+  inline = false,
 }: {
   step: ChangeGraphStep;
   node: ChangeGraphNode;
@@ -656,26 +665,31 @@ function SelectionPanel({
   onNavigate?: (path: string) => void;
   /** Sends a turn of the focused diagram's "explain this" chat; enables it. */
   onChat?: GraphChatSend;
+  /** Renders in place (a page in its tab) instead of a modal popup. */
+  inline?: boolean;
 }) {
   useEffect(() => {
+    if (inline) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, inline]);
   const [activeFinding, setActiveFinding] = useState<number | null>(null);
   const label = node.path.split(/[\\/]/).pop() ?? node.path;
+  const panelProps = {
+    className: inline ? 'cg-panel cg-panel-inline' : 'cg-panel',
+    'aria-label': `${label} details`,
+    ...(inline ? { role: 'region' } : { role: 'dialog', 'aria-modal': true }),
+    onClick: (e: React.MouseEvent) => e.stopPropagation(),
+  };
+  const frame = (panel: JSX.Element) => inline
+    ? panel
+    : createPortal(<div className="cg-modal-overlay" onClick={onClose}>{panel}</div>, document.body);
   if (node.kind === 'boundary') {
-    return createPortal(
-      <div className="cg-modal-overlay" onClick={onClose}>
-        <aside
-          className="cg-panel"
-          aria-label={`${label} details`}
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => e.stopPropagation()}
-        >
+    return frame(
+        <aside {...panelProps}>
           <header className="cg-panel-head">
             <span className="cg-panel-kind cg-panel-kind-boundary">Caller</span>
             <button
@@ -699,21 +713,12 @@ function SelectionPanel({
               it marks the boundary of who is calling the change.
             </p>
           </div>
-        </aside>
-      </div>,
-      document.body,
+        </aside>,
     );
   }
   const pendingExplanation = explaining && nodeNeedsExplanation(node);
-  return createPortal(
-    <div className="cg-modal-overlay" onClick={onClose}>
-      <aside
-        className="cg-panel"
-        aria-label={`${label} details`}
-        role="dialog"
-        aria-modal="true"
-        onClick={(e) => e.stopPropagation()}
-      >
+  return frame(
+      <aside {...panelProps}>
         <header className="cg-panel-head">
           <span className="cg-panel-kind cg-panel-kind-file">File</span>
           {node.changeKind && (
@@ -743,7 +748,7 @@ function SelectionPanel({
               Explaining this file…
             </p>
           ) : (
-            <p>{node.whatItDoes}</p>
+            <BulletText text={node.whatItDoes} />
           )}
         </div>
         {!pendingExplanation && (
@@ -753,7 +758,7 @@ function SelectionPanel({
                 ? 'What this test change means'
                 : 'What this change means'}
             </span>
-            <p>{node.whatChanged}</p>
+            <BulletText text={node.whatChanged} />
           </div>
         )}
         <div className="cg-panel-section">
@@ -870,10 +875,20 @@ function SelectionPanel({
               </div>
             );
           })()}
-      </aside>
-    </div>,
-    document.body,
+      </aside>,
   );
+}
+
+/** One changed file's explanation, diagram and diff as a page (no popup). */
+export function ChangeFileDetail(props: {
+  step: ChangeGraphStep;
+  node: ChangeGraphNode;
+  category: ChangeGraphCategory;
+  explaining: boolean;
+  onClose: () => void;
+  onNavigate?: (path: string) => void;
+}) {
+  return <SelectionPanel {...props} inline />;
 }
 
 /**
@@ -1017,6 +1032,7 @@ export function ChangeGraph({
   comments,
   focusPath,
   concerns,
+  onSelectFile,
 }: {
   step: ChangeGraphStep;
   concerns?: Readonly<Record<string, number>>;
@@ -1035,6 +1051,11 @@ export function ChangeGraph({
    * automatically so the reviewer lands on the code with the inline comment box.
    */
   focusPath?: string | null;
+  /**
+   * Takes over file clicks: when set, clicking a block calls this instead of
+   * opening the detail popup (the host shows the detail itself).
+   */
+  onSelectFile?: (path: string) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [showConcerns, setShowConcerns] = useState(false);
@@ -1072,10 +1093,15 @@ export function ChangeGraph({
   }, [fullscreen]);
   // Open the requested file's popup when the board hands us a focus path that
   // names a changed file in THIS category. Guarded by category+kind so only the
-  // matching graph (code vs test) opens, never both. Re-runs when the focus
-  // path changes so successive evidence clicks re-open the right file.
+  // matching graph (code vs test) opens, never both. Each focus opens once:
+  // later data refreshes (a new `step`) must not reopen a popup the user closed.
+  const appliedFocus = useRef<string | null>(null);
   useEffect(() => {
-    if (!focusPath) {
+    if (!focusPath || onSelectFile) {
+      appliedFocus.current = null;
+      return;
+    }
+    if (appliedFocus.current === focusPath) {
       return;
     }
     const match = step.nodes.some(
@@ -1085,6 +1111,7 @@ export function ChangeGraph({
         node.kind === 'changed',
     );
     if (match) {
+      appliedFocus.current = focusPath;
       setSelected(focusPath);
     }
   }, [focusPath, step, category]);
@@ -1293,6 +1320,10 @@ export function ChangeGraph({
     // A pan gesture ends with a synthetic click; ignore it so dragging the
     // canvas never opens a node's detail panel.
     if (panned.current) {
+      return;
+    }
+    if (onSelectFile) {
+      onSelectFile(node.path);
       return;
     }
     setSelected(node.path);

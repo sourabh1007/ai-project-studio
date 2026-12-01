@@ -1614,6 +1614,8 @@ export interface PreviewFile {
   /** Has edits not committed yet. */
   uncommitted: boolean;
   touchedBySession: boolean;
+  /** A test file by path convention. */
+  test: boolean;
 }
 
 /** The pull request a session's checkout would open now (target branch → working tree). */
@@ -1636,6 +1638,62 @@ export interface PreviewFileDiff {
   hunks: WorkingHunk[];
   binary: boolean;
   tooLarge: boolean;
+  /** A Word document's extracted text at the PR's base and now. */
+  document: { format: 'docx'; before: string; after: string } | null;
+}
+
+/** A session's change as a file graph (same nodes/edges as the PR review change graph). */
+export interface SessionChangeGraph {
+  root: string;
+  branch: string | null;
+  base: string | null;
+  projects: ChangeGraphProject[];
+  nodes: ChangeGraphNode[];
+  edges: ChangeGraphEdge[];
+}
+
+export interface SessionChangeExplanation {
+  path: string;
+  whatItDoes: string[];
+  whatChanged: string[];
+}
+
+/** A project in a session's Code graph: changed, or depending on changed code. */
+export interface ImpactProject {
+  id: string;
+  name: string;
+  role: 'changed' | 'impacted';
+  depth: number;
+  via: string | null;
+  test: boolean;
+  changedFiles: string[];
+  dependents: number;
+  /** Changed types this project's code mentions (projects using the change). */
+  uses: string[];
+  /** How many of its files mention a changed type. */
+  usageFiles: number;
+}
+
+/** A session's change as a project-level impact graph of the repository. */
+export interface SessionCodeGraph {
+  root: string;
+  branch: string | null;
+  base: string | null;
+  projects: ImpactProject[];
+  /** `from` references (depends on) `to`. */
+  edges: Array<{ from: string; to: string }>;
+  totalProjects: number;
+  hiddenImpacted: number;
+  unmappedFiles: string[];
+  /** The changed types looked for in other projects. */
+  symbols: string[];
+}
+
+export interface SessionImpactExplanation {
+  projectId: string;
+  impact: string[];
+  risks: string[];
+  verify: string[];
 }
 
 /** The three layers of the shared-context store, most general to most specific. */
