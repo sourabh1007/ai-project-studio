@@ -2327,6 +2327,8 @@ export interface MetaPoolStat {
   served: number;
   /** Per-session live status, ordered by creation. */
   sessions: MetaSessionInfo[];
+  /** The latest failed boot since the last successful one, if any. */
+  bootFailure?: { sessionId: string; message: string; at: number; consecutive: number; retryInMs: number };
 }
 
 /** Aggregate warm metasession pool status for the Settings page. */

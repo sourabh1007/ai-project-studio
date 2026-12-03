@@ -3213,6 +3213,7 @@ async function main(): Promise<void> {
           turnTimeoutMs: warmPoolCfg.turnTimeoutMs,
         });
       },
+      onBootFailure: (failure) => logger.warn('Warm metasession failed to start; retrying with backoff', { ...failure }),
     });
     allWarmPools.add(pool);
     const warming = pool.start().catch((error: unknown) => {

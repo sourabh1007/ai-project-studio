@@ -230,6 +230,25 @@ it.each([false, true])('shows capacity-blocked targets and actual headless budge
   expect(screen.getByText(/Headless process budget:/).textContent?.includes('Process admission is closed')).toBe(closed);
 });
 
+it('shows why a metasession could not start and when it retries', async () => {
+  const api: Partial<ApiClient> = {
+    getConfig: vi.fn().mockResolvedValue({ current: { meta: { warmPool: { enabled: true, size: 2 } } } }),
+    getMetaPools: vi.fn().mockResolvedValue({
+      enabled: true,
+      pool: {
+        size: 2, suggestedSize: 2, live: 1, idle: 1, busy: 0, ready: true, served: 0,
+        sessions: [{ id: 's1', state: 'idle', served: 0, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [] }],
+        bootFailure: { sessionId: 's7', message: 'ACP initialize timed out', at: 0, consecutive: 3, retryInMs: 4000 },
+      },
+    }),
+    getMetaSettings: vi.fn().mockResolvedValue({ model: 'fixture' }),
+    getMetaModels: vi.fn().mockResolvedValue([{ id: 'fixture', name: 'Fixture' }]),
+  };
+  render(<ApiProvider value={api as ApiClient}><MetasessionPoolsSection /></ApiProvider>);
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    's7 could not start (3 times in a row): ACP initialize timed out. Retrying in 4s; other sessions keep starting.');
+});
+
 it('surfaces a failed live pool request and recovers without misreporting that a saved pool needs saving', async () => {
   const pool = {
     size: 1, suggestedSize: 1, live: 1, idle: 1, busy: 0,

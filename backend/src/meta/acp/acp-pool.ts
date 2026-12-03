@@ -42,6 +42,28 @@ export interface MetaSessionPoolConfig {
   replenishDelayMs?: number;
   /** How long to wait for a disposed client to confirm exit before giving up. */
   terminationGraceMs?: number;
+  /**
+   * Sessions that may boot at once, so one slow or failing boot cannot hold up
+   * the rest of the pool. Defaults to {@link DEFAULT_MAX_CONCURRENT_BOOTS}.
+   */
+  maxConcurrentBoots?: number;
+  /** Longest wait between boot retries after repeated failures (backoff cap). */
+  maxReplenishDelayMs?: number;
+  /** Reports each failed boot, so the cause reaches the log instead of looping silently. */
+  onBootFailure?: (failure: MetaSessionBootFailure) => void;
+}
+
+/** Why a warm session failed to start, and when the pool will try again. */
+export interface MetaSessionBootFailure {
+  /** Id of the session that failed to start. */
+  sessionId: string;
+  message: string;
+  /** Epoch ms of the failure. */
+  at: number;
+  /** Boot failures in a row since the last successful boot. */
+  consecutive: number;
+  /** Delay before the next boot attempt. */
+  retryInMs: number;
 }
 
 /** Lifecycle state of a single warm session. */
@@ -155,6 +177,8 @@ export interface MetaSessionPoolStats {
   served: number;
   /** Per-session live status, ordered by creation. */
   sessions: MetaSessionInfo[];
+  /** The latest boot failure since the last successful boot, if any. */
+  bootFailure?: MetaSessionBootFailure;
 }
 
 interface Waiter {
@@ -196,6 +220,8 @@ const MAX_TURN_PROMPT_CHARS = 2000;
 /** Longest streamed-response preview retained per historical turn. */
 const MAX_TURN_RESPONSE_CHARS = 12000;
 const DEFAULT_REPLENISH_DELAY_MS = 1_000;
+const DEFAULT_MAX_REPLENISH_DELAY_MS = 60_000;
+const DEFAULT_MAX_CONCURRENT_BOOTS = 3;
 const DEFAULT_TERMINATION_GRACE_MS = 1_000;
 
 /** Truncates `text` to `max` characters, marking any elision with an ellipsis. */
@@ -229,12 +255,20 @@ export class MetaSessionPool {
   private seq = 0;
   private leaseSeq = 0;
   private closed = false;
-  private spawning = false;
+  /** Clients whose boot is in flight; their exit is handled by the boot itself. */
+  private readonly booting = new Set<PooledClient>();
+  /** Boots started but not yet finished (includes ones before a client exists). */
+  private bootsInFlight = 0;
+  private bootFailure: MetaSessionBootFailure | null = null;
+  /** No new boot starts before this epoch ms (backoff after failures). */
+  private nextBootAt = 0;
   private replenishTimer: ReturnType<typeof setTimeout> | null = null;
   private targetSize: number;
   private readonly now: () => number;
   private readonly replenishDelayMs: number;
   private readonly terminationGraceMs: number;
+  private readonly maxConcurrentBoots: number;
+  private readonly maxReplenishDelayMs: number;
   private detachAdmission?: () => void;
 
   constructor(private readonly config: MetaSessionPoolConfig) {
@@ -248,13 +282,23 @@ export class MetaSessionPool {
       1,
       Math.floor(config.terminationGraceMs ?? DEFAULT_TERMINATION_GRACE_MS),
     );
+    this.maxConcurrentBoots = Math.max(1, Math.floor(config.maxConcurrentBoots ?? DEFAULT_MAX_CONCURRENT_BOOTS));
+    this.maxReplenishDelayMs = Math.max(this.replenishDelayMs,
+      Math.floor(config.maxReplenishDelayMs ?? DEFAULT_MAX_REPLENISH_DELAY_MS));
     this.detachAdmission = config.processAdmission?.onCapacityChange(() => this.ensureTargetSize());
   }
 
-  /** Warms available capacity; shared admission may leave part of the target unfilled. */
+  /**
+   * Warms available capacity, booting up to {@link MetaSessionPoolConfig.maxConcurrentBoots}
+   * sessions at once; shared admission may leave part of the target unfilled.
+   * Rejects with the first boot failure (the pool keeps retrying with backoff).
+   */
   async start(): Promise<void> {
     while (!this.closed && this.capacityCount() < this.targetSize) {
-      if (!await this.spawn({ throwOnFailure: true, continueAfterSuccess: false })) break;
+      const slots = Math.min(this.maxConcurrentBoots - this.bootsInFlight, this.targetSize - this.capacityCount());
+      const booted = await Promise.all(Array.from({ length: Math.max(1, slots) },
+        () => this.spawn({ throwOnFailure: true, continueAfterSuccess: false })));
+      if (!booted.every(Boolean)) break;
     }
   }
 
@@ -646,6 +690,7 @@ export class MetaSessionPool {
       ready: this.ready,
       served: this.servedCount,
       sessions,
+      ...(this.bootFailure ? { bootFailure: { ...this.bootFailure } } : {}),
       ...(this.config.processAdmission ? {
         waitingForCapacity: this.capacityCount() < this.targetSize && !this.config.processAdmission.canAcquireWarm(),
       } : {}),
@@ -656,22 +701,24 @@ export class MetaSessionPool {
     throwOnFailure: boolean;
     continueAfterSuccess: boolean;
   }): Promise<boolean> {
-    if (this.closed || this.spawning || this.capacityCount() >= this.targetSize) {
+    if (this.closed || this.bootsInFlight >= this.maxConcurrentBoots || this.capacityCount() >= this.targetSize) {
       return false;
     }
     const processPermit = this.config.processAdmission?.tryAcquireWarm();
     if (this.config.processAdmission && !processPermit) return false;
     this.clearReplenishTimer();
-    this.spawning = true;
+    this.bootsInFlight += 1;
     let client: PooledClient | null = null;
     let error: unknown;
     this.seq += 1;
+    const id = `s${this.seq}`;
     try {
       client = this.config.createClient();
+      this.booting.add(client);
       this.records.set(client, {
         processPermit: processPermit ?? undefined,
         seq: this.seq,
-        id: `s${this.seq}`,
+        id,
         state: 'warming',
         active: true,
         disposeOnRelease: false,
@@ -696,10 +743,11 @@ export class MetaSessionPool {
         processPermit?.release();
       }
     } finally {
-      this.spawning = false;
+      this.bootsInFlight -= 1;
+      if (client) this.booting.delete(client);
     }
     if (error !== undefined) {
-      this.ensureTargetSize(this.replenishDelayMs);
+      this.recordBootFailure(id, error);
       if (options.throwOnFailure) {
         throw error;
       }
@@ -708,7 +756,7 @@ export class MetaSessionPool {
     const warmed = client as PooledClient;
     const record = this.records.get(warmed);
     if (!record) {
-      this.ensureTargetSize(this.replenishDelayMs || DEFAULT_REPLENISH_DELAY_MS);
+      this.recordBootFailure(id, new Error('The CLI exited while starting.'));
       return false;
     }
     if (this.closed || !record.active || !warmed.alive || !warmed.reusable) {
@@ -716,11 +764,35 @@ export class MetaSessionPool {
       this.ensureTargetSize(this.replenishDelayMs || DEFAULT_REPLENISH_DELAY_MS);
       return false;
     }
+    this.bootFailure = null;
+    this.nextBootAt = 0;
     this.settle(warmed, record);
     if (options.continueAfterSuccess) {
       this.ensureTargetSize();
     }
     return true;
+  }
+
+  /**
+   * Remembers why a boot failed and backs off exponentially (capped) before the
+   * next one, so a CLI that cannot start is reported instead of being restarted
+   * every second forever.
+   */
+  private recordBootFailure(sessionId: string, error: unknown): void {
+    const consecutive = (this.bootFailure?.consecutive ?? 0) + 1;
+    const base = this.replenishDelayMs || DEFAULT_REPLENISH_DELAY_MS;
+    const retryInMs = Math.min(this.maxReplenishDelayMs, base * 2 ** (consecutive - 1));
+    const at = this.now();
+    this.bootFailure = {
+      sessionId,
+      message: error instanceof Error ? error.message : String(error),
+      at,
+      consecutive,
+      retryInMs,
+    };
+    this.nextBootAt = at + retryInMs;
+    try { this.config.onBootFailure?.({ ...this.bootFailure }); } catch { /* reporting must not stop recovery */ }
+    this.ensureTargetSize(retryInMs);
   }
 
   private markBusy(client: PooledClient): PooledClientLease {
@@ -823,7 +895,7 @@ export class MetaSessionPool {
     if (index !== -1) {
       this.idle.splice(index, 1);
     }
-    if (wasActive && !(this.spawning && record.state === 'warming')) {
+    if (wasActive && !this.booting.has(client)) {
       this.ensureTargetSize();
     }
     this.notifyClosedIfNeeded();
@@ -833,20 +905,27 @@ export class MetaSessionPool {
     return [...this.records.values()].filter((record) => record.active).length;
   }
 
+  /** Active sessions, plus a boot that has not created its client yet. */
   private capacityCount(): number {
-    return this.activeCount() + (this.spawning ? 1 : 0);
+    return this.activeCount() + (this.bootsInFlight - this.booting.size);
   }
 
   private ensureTargetSize(delayMs = 0): void {
-    if (this.closed || this.spawning || this.capacityCount() >= this.targetSize) {
+    if (this.closed || this.bootsInFlight >= this.maxConcurrentBoots || this.capacityCount() >= this.targetSize) {
       return;
     }
-    if (delayMs <= 0) {
+    // After a failed boot, every path (exits, resizes, other boots finishing) waits out the backoff.
+    const wait = Math.max(delayMs, this.nextBootAt - this.now());
+    if (wait <= 0) {
       this.clearReplenishTimer();
-      void this.spawn({
-        throwOnFailure: false,
-        continueAfterSuccess: true,
-      }).catch(() => undefined);
+      // Boot several sessions at once; each successful boot tops the pool up again.
+      const slots = Math.min(this.maxConcurrentBoots - this.bootsInFlight, this.targetSize - this.capacityCount());
+      for (let started = 0; started < slots; started += 1) {
+        void this.spawn({
+          throwOnFailure: false,
+          continueAfterSuccess: true,
+        }).catch(() => undefined);
+      }
       return;
     }
     if (this.replenishTimer) {
@@ -855,7 +934,7 @@ export class MetaSessionPool {
     this.replenishTimer = setTimeout(() => {
       this.replenishTimer = null;
       this.ensureTargetSize();
-    }, delayMs);
+    }, wait);
     this.replenishTimer.unref?.();
   }
 

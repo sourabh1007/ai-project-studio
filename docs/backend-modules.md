@@ -242,6 +242,12 @@ actual native exit or proven failure before spawn. Queue cancellation releases
 its queue slot without releasing any still-live process. Global shutdown closes
 admission before cancelling producers, preventing replenishment during drains.
 Pool closure attempts every client even when an individual disposal fails.
+Warm sessions boot up to three at a time (`maxConcurrentBoots`), so one slow or
+failing boot cannot hold the rest of the pool back. A failed boot (initialize
+error, timeout, or the CLI exiting while starting) is logged with its cause,
+shown in Settings → Metasession pools, and retried with exponential backoff
+(capped at one minute) that every refill path respects, instead of restarting
+the same slot every second.
 Quarantined live clients remain eligible for later termination retries; a
 successful kill request alone never releases their reservations.
 Live resizing also continues its retirement sweep after a failed termination

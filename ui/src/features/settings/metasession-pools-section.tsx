@@ -562,6 +562,15 @@ function PoolStatus({
         )}
       </div>
 
+      {pool.bootFailure && (
+        <p className="metapool-pending metapool-boot-failure" role="alert">
+          {pool.bootFailure.sessionId} could not start
+          {pool.bootFailure.consecutive > 1 ? ` (${pool.bootFailure.consecutive} times in a row)` : ''}:{' '}
+          <strong>{pool.bootFailure.message}</strong>. Retrying in{' '}
+          {Math.max(1, Math.round(pool.bootFailure.retryInMs / 1000))}s; other sessions keep starting.
+        </p>
+      )}
+
       {!hasPending && pool.waitingForCapacity && (
         <p className="metapool-pending" role="status" aria-live="polite">
           Waiting for shared process capacity — <strong>{readyCount}</strong> of{' '}

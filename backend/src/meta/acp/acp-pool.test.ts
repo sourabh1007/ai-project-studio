@@ -1417,30 +1417,156 @@ describe('MetaSessionPool', () => {
     pool.close();
   });
 
-  it('warms sessions sequentially instead of spawning multiple warming clients at once', async () => {
+  it('boots several sessions at once, so a slow boot does not hold up the rest', async () => {
     let resolveFirst: () => void = () => undefined;
     const first = new FakeClient({ disposeExits: false });
     first.initialize = () =>
       new Promise<void>((resolve) => {
         resolveFirst = resolve;
       });
-    const second = new FakeClient({ disposeExits: false });
-    const queue = [first, second];
+    const queue = [first, new FakeClient({ disposeExits: false })];
     const pool = new MetaSessionPool({
       size: 2,
       createClient: () => queue.shift() ?? new FakeClient(),
     });
     const starting = pool.start();
     await flush();
+    expect(pool.stats().sessions.map((session) => session.state)).toEqual(['warming', 'idle']);
+    resolveFirst();
+    await starting;
+    expect(pool.stats().sessions.map((session) => session.state)).toEqual(['idle', 'idle']);
+    pool.close();
+  });
+
+  it('boots one at a time when maxConcurrentBoots is 1', async () => {
+    let resolveFirst: () => void = () => undefined;
+    const first = new FakeClient({ disposeExits: false });
+    first.initialize = () =>
+      new Promise<void>((resolve) => {
+        resolveFirst = resolve;
+      });
+    const queue = [first, new FakeClient({ disposeExits: false })];
+    const pool = new MetaSessionPool({
+      size: 2,
+      maxConcurrentBoots: 1,
+      createClient: () => queue.shift() ?? new FakeClient(),
+    });
+    const starting = pool.start();
+    await flush();
     expect(pool.stats().sessions.map((session) => session.state)).toEqual(['warming']);
     resolveFirst();
-    await flush();
-    expect(pool.stats().sessions.map((session) => session.state)).toEqual(['idle', 'idle']);
     await starting;
     expect(pool.idleCount).toBe(2);
     pool.close();
   });
 
+  it('backs off exponentially after repeated boot failures, reports each one and recovers', async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const failures: unknown[] = [];
+      const pool = new MetaSessionPool({
+        size: 1,
+        replenishDelayMs: 100,
+        maxReplenishDelayMs: 300,
+        now: () => Date.now(),
+        onBootFailure: (failure) => {
+          failures.push(failure);
+          throw new Error('reporting broke');
+        },
+        createClient: () => {
+          attempts += 1;
+          return new FakeClient({ initFails: attempts <= 4 });
+        },
+      });
+      await expect(pool.start()).rejects.toThrow('boot failed');
+      expect(pool.stats().bootFailure).toMatchObject({ sessionId: 's1', message: 'boot failed', consecutive: 1, retryInMs: 100 });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(attempts).toBe(2);
+      expect(pool.stats().bootFailure).toMatchObject({ consecutive: 2, retryInMs: 200 });
+      await vi.advanceTimersByTimeAsync(199);
+      expect(attempts).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(attempts).toBe(3);
+      // Capped at maxReplenishDelayMs.
+      expect(pool.stats().bootFailure).toMatchObject({ consecutive: 3, retryInMs: 300 });
+      await vi.advanceTimersByTimeAsync(300);
+      expect(pool.stats().bootFailure).toMatchObject({ consecutive: 4, retryInMs: 300 });
+      await vi.advanceTimersByTimeAsync(300);
+      expect(attempts).toBe(5);
+      expect(pool.idleCount).toBe(1);
+      expect(pool.stats().bootFailure).toBeUndefined();
+      expect(failures).toHaveLength(4);
+      pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the backoff when a session exits or another boot finishes during it', async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const created: FakeClient[] = [];
+      const pool = new MetaSessionPool({
+        size: 2,
+        replenishDelayMs: 1000,
+        now: () => Date.now(),
+        createClient: () => {
+          attempts += 1;
+          const client = new FakeClient({ initFails: attempts === 2 });
+          created.push(client);
+          return client;
+        },
+      });
+      await expect(pool.start()).rejects.toThrow('boot failed');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pool.idleCount).toBe(1);
+      created[0].exit();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(attempts).toBe(2);
+      await vi.advanceTimersByTimeAsync(990);
+      expect(attempts).toBe(4);
+      expect(pool.idleCount).toBe(2);
+      pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports a non-Error boot failure as text', async () => {
+    const pool = new MetaSessionPool({
+      size: 1,
+      replenishDelayMs: 60_000,
+      createClient: () => { throw 'spawn refused'; },
+    });
+    await expect(pool.start()).rejects.toBe('spawn refused');
+    expect(pool.stats().bootFailure).toMatchObject({ message: 'spawn refused', consecutive: 1 });
+    pool.close();
+  });
+  it('counts a session that exits while starting as a boot failure', async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const pool = new MetaSessionPool({
+        size: 1,
+        replenishDelayMs: 50,
+        createClient: () => {
+          attempts += 1;
+          const client = new FakeClient();
+          if (attempts === 1) client.initialize = async () => { client.exit(); };
+          return client;
+        },
+      });
+      await pool.start();
+      expect(pool.stats().bootFailure).toMatchObject({ message: 'The CLI exited while starting.', consecutive: 1 });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(pool.idleCount).toBe(1);
+      pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('retires a warming session immediately when the pool is shrunk below it', async () => {
     let resolveInit: () => void = () => undefined;
     const client = new FakeClient({ disposeExits: false });
