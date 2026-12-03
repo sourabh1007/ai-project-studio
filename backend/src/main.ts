@@ -634,6 +634,7 @@ import { createWorkingChangesService } from './working-changes/working-changes-s
 import { createSessionGraphsService } from './session-graphs/session-graphs-service.js';
 import { createProjectLister } from './session-graphs/project-lister.js';
 import { createUsageFinder } from './session-graphs/usage-finder.js';
+import { createAutoEffortFallback } from './meta/acp/auto-effort-fallback.js';
 import { spawnProjectScanWorker, type ProjectScanWorkInput } from './session-graphs/project-scan-worker-adapter.js';
 import type { ScannedProject } from './session-graphs/project-graph.js';
 import { SESSION_GRAPHS_NAMESPACE, sessionGraphsConfigSchema, sessionGraphsDefaults, type SessionGraphsConfig } from './session-graphs/config.js';
@@ -3192,6 +3193,7 @@ async function main(): Promise<void> {
     });
     const supportsWarm = (request: Parameters<typeof routeSupportsWarm>[0]): boolean =>
       routeSupportsWarm(request);
+    const autoEffort = createAutoEffortFallback();
     const pool = new MetaSessionPool({
       physicalOwnership: metaPhysicalOwnership,
       processAdmission,
@@ -3201,7 +3203,7 @@ async function main(): Promise<void> {
         const command = provider.buildWarmCommand!({
           sessionId, featureId: 'internal:warm-pool', prompt: '', model: 'auto', kind: 'meta',
           cwd: warmCwd, noTools: true, otelFilePath: pathJoin(sessionConfig.usageDir, `${sessionId}.jsonl`),
-        }, warmPoolCfg.extraArgs ?? [], disabledNames);
+        }, [...(warmPoolCfg.extraArgs ?? []), ...autoEffort.args('auto')], disabledNames);
         return new AcpClient(new AcpProcessAdapter({
           executable: command.command, cwd: warmCwd, env: command.env,
           killTreeBeforeParent: true,
@@ -3213,7 +3215,12 @@ async function main(): Promise<void> {
           turnTimeoutMs: warmPoolCfg.turnTimeoutMs,
         });
       },
-      onBootFailure: (failure) => logger.warn('Warm metasession failed to start; retrying with backoff', { ...failure }),
+      onBootFailure: (failure) => {
+        logger.warn('Warm metasession failed to start; retrying with backoff', { ...failure });
+        if (autoEffort.observe(failure.message)) {
+          logger.warn('The CLI rejected a reasoning effort applied to the auto model; warm sessions now start with --reasoning-effort none', {});
+        }
+      },
     });
     allWarmPools.add(pool);
     const warming = pool.start().catch((error: unknown) => {
