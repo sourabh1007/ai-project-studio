@@ -413,6 +413,11 @@ it('fullscreens a tab without remounting its console, toggles both panels and re
     expect(view.container.querySelector('.history-pane')).toBeNull();
     expect(screen.queryByText('Dashboard other')).not.toBeInTheDocument();
     expect(screen.getByText('Terminal session')).toBe(terminal);
+    // Side by side keeps the split pane in full screen; toggling again shows one tab.
+    fireEvent.click(screen.getByRole('button', { name: 'Show side by side' }));
+    expect(await screen.findByText('Dashboard other')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show one tab' }));
+    await waitFor(() => expect(screen.queryByText('Dashboard other')).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Show explorer' }));
     expect(view.container.querySelector('.workspace-explorer')).not.toHaveAttribute('aria-hidden');
     fireEvent.click(screen.getByRole('button', { name: 'Hide explorer' }));

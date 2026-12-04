@@ -26,6 +26,9 @@ describe('copilot-cmd-builder', () => {
     expect(buildCopilotWarmArgs(spec, { ...copilotDefaults, allowAllTools: false }, ['--effort', 'high'], [], 'native'))
       .toEqual(['--acp', '--model', spec.model, '--effort', 'high']);
     expect(() => buildCopilotWarmArgs(spec, copilotDefaults, ['--available-tools=write'], [], 'native')).toThrow();
+    // An empty model leaves the choice to the CLI (its default or a managed policy).
+    expect(buildCopilotWarmArgs({ ...spec, model: '', noTools: true }, copilotDefaults, [], [], 'native'))
+      .toEqual(['--acp', '--available-tools']);
   });
   it('builds core args with tools + silent by default', () => {
     const args = buildCopilotArgs(spec, copilotDefaults);

@@ -79,7 +79,8 @@ export function buildCopilotWarmArgs(
   disabledMcpServers: readonly string[],
   mcpPolicy: HeadlessMcpPolicy,
 ): string[] {
-  const args = ['--acp', '--model', spec.model];
+  // An empty model leaves the choice to the CLI (its default or a managed policy).
+  const args = ['--acp', ...(spec.model ? ['--model', spec.model] : [])];
   if (spec.noTools) args.push('--available-tools');
   else if (config.allowAllTools) args.push('--allow-all-tools');
   if (mcpPolicy === 'isolated') {

@@ -232,6 +232,7 @@ describe('createApiRoutes', () => {
       'get /sessions/:sessionId/changes/diff',
       'get /sessions/:sessionId/changes/preview',
       'get /sessions/:sessionId/changes/preview/diff',
+      'get /sessions/:sessionId/changes/preview/content',
       'post /sessions/:sessionId/changes/hunk',
       'post /sessions/:sessionId/changes/file',
       'post /sessions/:sessionId/changes/files',

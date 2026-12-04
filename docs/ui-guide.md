@@ -524,6 +524,17 @@ console. Word documents (`.docx`) show their extracted text as a diff against
 the PR's base (labelled "document" in the file tree); Markdown and other text
 documents show a normal line diff.
 
+The PR preview header is one compact row; its hint is in the tooltip. Markdown,
+HTML, SVG and image files add a **Preview** mode that renders the file as it is
+now: Markdown as formatted text, HTML in a sandboxed frame that runs no scripts,
+SVG and images inline (`lib/file-preview.ts`, backend
+`GET /sessions/:id/changes/preview/content`). **A−**, **A+** and the percentage
+(reset) change the preview's text size, which is remembered. The commit box is
+hidden by default; the **Commit** button in the header shows it (with the
+number of accepted files). The full-screen button opens the console and the PR
+preview side by side in full screen; in full screen, **Show side by side /
+Show one tab** switches between the split and a single tab.
+
 A **Tests** switch in Code preview, Change graph and Code graph (one shared,
 remembered setting, `tests-toggle.tsx`) hides test files and test projects; the
 totals are recounted without them and the switch shows how many are hidden.

@@ -462,7 +462,22 @@ describe('AcpClient', () => {
     const acpError = error as AcpRequestError;
     expect(acpError.message).toContain('ACP error -32000: nope');
     expect(acpError.allowFallbackToCold).toBe(true);
+    // The agent refused this session but is still healthy: keep the process.
+    expect(fake.killed).toBe(0);
+    expect(client.reusable).toBe(true);
+    expect(client.exitReason).toBeUndefined();
+  });
+
+  it('kills the process when the agent fails its handshake', async () => {
+    const fake = new FakeProcess();
+    const client = new AcpClient(fake, config);
+    const init = client.initialize();
+    await flush();
+    fake.respondError('initialize', -32603, 'broken');
+    await expect(init).rejects.toThrow('ACP error -32603: broken');
     expect(fake.killed).toBe(1);
+    fake.exit(3);
+    expect(client.exitReason).toContain('ACP process exited (exit code 3)');
   });
 
   it('rejects a prompt error as ambiguous dispatched work and disposes the client', async () => {

@@ -1633,6 +1633,16 @@ export interface PullRequestPreview {
   compare: { provider: 'azure-devops' | 'github'; url: string } | null;
 }
 
+/** A changed file's current content, for a rendered preview. */
+export interface PreviewFileContent {
+  path: string;
+  exists: boolean;
+  tooLarge: boolean;
+  /** UTF-8 text, or base64 for images. */
+  content: string;
+  encoding: 'utf8' | 'base64';
+}
+
 export interface PreviewFileDiff {
   path: string;
   hunks: WorkingHunk[];
@@ -2329,6 +2339,8 @@ export interface MetaPoolStat {
   sessions: MetaSessionInfo[];
   /** The latest failed boot since the last successful one, if any. */
   bootFailure?: { sessionId: string; message: string; at: number; consecutive: number; retryInMs: number };
+  /** The most recent running session the pool had to replace, and why. */
+  lastRetirement?: { sessionId: string; reason: string; at: number };
 }
 
 /** Aggregate warm metasession pool status for the Settings page. */

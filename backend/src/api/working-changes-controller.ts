@@ -41,6 +41,11 @@ export function createWorkingChangesRoutes(deps: WorkingChangesControllerDeps): 
       handler: async (req) => ({ status: 200, body: await service.previewDiff(req.params.sessionId, text(req.query.path)) }),
     },
     {
+      method: 'get',
+      path: '/sessions/:sessionId/changes/preview/content',
+      handler: async (req) => ({ status: 200, body: await service.previewContent(req.params.sessionId, text(req.query.path)) }),
+    },
+    {
       method: 'post',
       path: '/sessions/:sessionId/changes/hunk',
       handler: async (req) => {

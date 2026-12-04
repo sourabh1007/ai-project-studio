@@ -185,6 +185,8 @@ export function WorkspaceView({
   const [fullscreenLeftOpen, setFullscreenLeftOpen] = useState(false);
   const [fullscreenRightOpen, setFullscreenRightOpen] = useState(false);
   const [fullscreenError, setFullscreenError] = useState<string | null>(null);
+  // Full screen normally shows one tab; a split full screen keeps the console and its session view side by side.
+  const [fullscreenSplit, setFullscreenSplit] = useState(false);
   const [sessionDetailsId, setSessionDetailsId] = useState<string | null>(null);
   const [terminalDiagnosticsId, setTerminalDiagnosticsId] = useState<string | null>(null);
   const detailsTab = tabs.find((tab) => tab.id === sessionDetailsId);
@@ -194,6 +196,7 @@ export function WorkspaceView({
     const changed = () => {
       const active = document.fullscreenElement === workspaceRef.current;
       setFullscreen(active);
+      if (!active) setFullscreenSplit(false);
       if (!active && fullscreenLayout.current) {
         const layout = fullscreenLayout.current;
         fullscreenLayout.current = null;
@@ -207,6 +210,11 @@ export function WorkspaceView({
     document.addEventListener('fullscreenchange', changed);
     return () => document.removeEventListener('fullscreenchange', changed);
   }, [setTabState]);
+  /** Enters full screen with the console and its session view side by side (or leaves full screen). */
+  const toggleSplitFullscreen = () => {
+    if (document.fullscreenElement !== workspaceRef.current) setFullscreenSplit(true);
+    void toggleFullscreen();
+  };
   const toggleFullscreen = async (tabId?: string) => {
     setFullscreenError(null);
     setTabMenu(null);
@@ -592,7 +600,7 @@ export function WorkspaceView({
         ...(mode ? { mode } : {}),
       };
       const active = prev.tabs.find((candidate) => candidate.id === prev.activeId);
-      if (mode && !fullscreen) {
+      if (mode && (!fullscreen || fullscreenSplit)) {
         // Session views always sit beside their session's console, reopening the console if needed.
         const console = prev.tabs.find((candidate) => candidate.kind === 'session' && candidate.session.id === session.id)
           ?? { kind: 'session' as const, id: session.id, label: name ?? 'Session', session };
@@ -868,7 +876,7 @@ export function WorkspaceView({
   const active = tabs.find((t) => t.id === activeId) ?? null;
   const activeSession = active?.kind === 'session' || active?.kind === 'changes' ? active.session : null;
   const activeSessionId = activeSession?.id ?? null;
-  const splitId = fullscreen ? null : tabState.splitId ?? null;
+  const splitId = fullscreen && !fullscreenSplit ? null : tabState.splitId ?? null;
   const splitTab = splitId ? tabs.find((t) => t.id === splitId) ?? null : null;
   // Recently viewed consoles stay mounted (parked and hidden) so switching tabs
   // never tears down their connection and replays them from scratch.
@@ -971,7 +979,8 @@ export function WorkspaceView({
           <Suspense fallback={<ViewSkeleton label="changes" />}>
             {tab.mode === 'preview'
               ? <PullRequestPreviewView key={tab.session.id} session={tab.session} path={tab.path}
-                liveSignal={liveSignal} onSelectPath={(path) => selectChangesPath(tab.id, path)} />
+                liveSignal={liveSignal} onSelectPath={(path) => selectChangesPath(tab.id, path)}
+                fullscreen={{ active: fullscreen, toggle: toggleSplitFullscreen }} />
               : tab.mode === 'change-graph'
                 ? <SessionChangeGraphView key={tab.session.id} session={tab.session} focusPath={tab.path} liveSignal={liveSignal}
                   onFocus={(path) => selectChangesPath(tab.id, path)} />
@@ -1200,6 +1209,12 @@ export function WorkspaceView({
             <button type="button" className="tree-action" aria-label={fullscreenRightOpen ? 'Hide session panel' : 'Show session panel'}
               title={fullscreenRightOpen ? 'Hide session panel' : 'Show session panel'} aria-pressed={fullscreenRightOpen}
               disabled={!activeSessionId} onClick={() => setFullscreenRightOpen((value) => !value)}><CollapseRightPanelIcon size={15} /></button>
+            {tabState.splitId && (
+              <button type="button" className="tree-action" aria-pressed={fullscreenSplit}
+                aria-label={fullscreenSplit ? 'Show one tab' : 'Show side by side'}
+                title={fullscreenSplit ? 'Show only the active tab' : 'Show the console and its session view side by side'}
+                onClick={() => setFullscreenSplit((value) => !value)}><SplitViewIcon size={15} /></button>
+            )}
             <button type="button" className="tree-action" aria-label="Exit fullscreen" title="Exit fullscreen (Esc)"
               onClick={() => void toggleFullscreen()}><RestoreIcon size={15} /></button>
           </div>}</div>

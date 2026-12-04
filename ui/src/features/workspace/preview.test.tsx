@@ -183,6 +183,61 @@ describe('PR preview', () => {
     render(wrap(api, <PullRequestPreviewView session={{ id: 's1', featureId: 'f1' } as Session} path="docs/spec.docx" onSelectPath={vi.fn()} />));
     expect(await screen.findByText(/The document's text is unchanged/)).toBeInTheDocument();
   });
+  it('renders Markdown, HTML and images as a preview, with adjustable text size', async () => {
+    const md = file('docs/design.md', { kind: 'added' });
+    const api = client({
+      getPullRequestPreview: vi.fn().mockResolvedValue(preview({ files: [md, file('site/index.html'), file('img/logo.png', { binary: true }), file('docs/old.md', { kind: 'deleted' }), file('src/app.ts')] })),
+      getPreviewFileContent: vi.fn(async (_s: string, path: string) => (path.endsWith('.md')
+        ? (path.includes('old') ? { path, exists: false, tooLarge: false, content: '', encoding: 'utf8' } : { path, exists: true, tooLarge: false, content: '# Design\n\n**Bold** idea', encoding: 'utf8' })
+        : path.endsWith('.html') ? { path, exists: true, tooLarge: false, content: '<h1>Site</h1><script>alert(1)</script>', encoding: 'utf8' }
+          : { path, exists: true, tooLarge: true, content: '', encoding: 'base64' })),
+    });
+    const toggle = vi.fn();
+    const session = { id: 's1', featureId: 'f1' } as Session;
+    const view = render(wrap(api, <PullRequestPreviewView session={session} path="docs/design.md" onSelectPath={vi.fn()} fullscreen={{ active: false, toggle }} />));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Preview' }));
+    expect(await screen.findByRole('heading', { name: 'Design' })).toBeInTheDocument();
+    const doc = view.container.querySelector('.rendered-doc') as HTMLElement;
+    expect(doc.style.fontSize).toBe('100%');
+    fireEvent.click(screen.getByRole('button', { name: 'Larger text' }));
+    expect(doc.style.fontSize).toBe('110%');
+    fireEvent.click(screen.getByRole('button', { name: 'Smaller text' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Smaller text' }));
+    expect(screen.getByRole('button', { name: 'Reset text size' })).toHaveTextContent('90%');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset text size' }));
+    expect(doc.style.fontSize).toBe('100%');
+    fireEvent.click(screen.getByRole('button', { name: 'Open console and preview full screen' }));
+    expect(toggle).toHaveBeenCalled();
+
+    view.rerender(wrap(api, <PullRequestPreviewView session={session} path="site/index.html" onSelectPath={vi.fn()} />));
+    const frame = await screen.findByTitle('Preview of index.html') as HTMLIFrameElement;
+    expect(frame.getAttribute('sandbox')).toBe('');
+    expect(frame.getAttribute('srcdoc')).toContain('<h1>Site</h1>');
+    view.rerender(wrap(api, <PullRequestPreviewView session={session} path="img/logo.png" onSelectPath={vi.fn()} />));
+    expect(await screen.findByText('This file is too large to preview here.')).toBeInTheDocument();
+    view.rerender(wrap(api, <PullRequestPreviewView session={session} path="docs/old.md" onSelectPath={vi.fn()} />));
+    expect(await screen.findByText(/This file was deleted/)).toBeInTheDocument();
+    // A file that cannot be rendered falls back to the diff.
+    view.rerender(wrap(api, <PullRequestPreviewView session={session} path="src/app.ts" onSelectPath={vi.fn()} />));
+    expect(screen.queryByRole('radio', { name: 'Preview' })).toBeNull();
+  });
+
+  it('shows an image preview and reports a failed preview load', async () => {
+    const api = client({
+      getPullRequestPreview: vi.fn().mockResolvedValue(preview({ files: [file('img/logo.png', { binary: true })] })),
+      getPreviewFileContent: vi.fn().mockResolvedValue({ path: 'img/logo.png', exists: true, tooLarge: false, content: 'AAA=', encoding: 'base64' }),
+    });
+    localStorage.setItem('cw-preview-file-mode', JSON.stringify('rendered'));
+    render(wrap(api, <PullRequestPreviewView session={{ id: 's1' } as Session} path="img/logo.png" onSelectPath={vi.fn()} fullscreen={{ active: true, toggle: vi.fn() }} />));
+    expect(await screen.findByRole('img', { name: 'Preview of logo.png' })).toHaveAttribute('src', 'data:image/png;base64,AAA=');
+    expect(screen.getByRole('button', { name: 'Exit full screen' })).toHaveAttribute('aria-pressed', 'true');
+    const failing = client({
+      getPullRequestPreview: vi.fn().mockResolvedValue(preview({ files: [file('README.md')] })),
+      getPreviewFileContent: vi.fn().mockRejectedValue(new Error('read failed')),
+    });
+    render(wrap(failing, <PullRequestPreviewView session={{ id: 's2' } as Session} path="README.md" onSelectPath={vi.fn()} />));
+    expect(await screen.findByText('read failed')).toBeInTheDocument();
+  });
   it('says when only test files changed', async () => {
     localStorage.setItem('cw-include-tests', JSON.stringify(false));
     const api = client({ getPullRequestPreview: vi.fn().mockResolvedValue(preview({ files: [file('test/AppTests.cs', { test: true })] })) });
@@ -233,6 +288,9 @@ describe('PR preview', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Review edits' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Accept change at @@ -1 +1 @@' }));
     await waitFor(() => expect(api.applyWorkingHunk).toHaveBeenCalledWith('s1', { path: 'src/app.ts', hunkId: 'h1', token: 'tok', action: 'stage' }));
+    // The commit box is hidden by default to leave room for the diff.
+    expect(screen.queryByRole('textbox', { name: 'Commit message' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show commit box' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Commit message' }), { target: { value: 'Reviewed fix' } });
     fireEvent.click(screen.getByRole('button', { name: /Commit 1 accepted file/ }));
     await waitFor(() => expect(api.commitWorkingChanges).toHaveBeenCalledWith('s1', 'Reviewed fix'));

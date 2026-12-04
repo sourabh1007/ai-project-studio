@@ -3201,7 +3201,7 @@ async function main(): Promise<void> {
       createClient: () => {
         const sessionId = randomUUID();
         const command = provider.buildWarmCommand!({
-          sessionId, featureId: 'internal:warm-pool', prompt: '', model: 'auto', kind: 'meta',
+          sessionId, featureId: 'internal:warm-pool', prompt: '', model: autoEffort.model('auto'), kind: 'meta',
           cwd: warmCwd, noTools: true, otelFilePath: pathJoin(sessionConfig.usageDir, `${sessionId}.jsonl`),
         }, [...(warmPoolCfg.extraArgs ?? []), ...autoEffort.args('auto')], disabledNames);
         return new AcpClient(new AcpProcessAdapter({
@@ -3218,7 +3218,16 @@ async function main(): Promise<void> {
       onBootFailure: (failure) => {
         logger.warn('Warm metasession failed to start; retrying with backoff', { ...failure });
         if (autoEffort.observe(failure.message)) {
-          logger.warn('The CLI rejected a reasoning effort applied to the auto model; warm sessions now start with --reasoning-effort none', {});
+          logger.warn('The CLI rejected a reasoning effort applied to the auto model; changing how warm sessions start', { step: autoEffort.step });
+        }
+      },
+      onRetire: (retirement) => logger.warn('Warm metasession replaced', { ...retirement }),
+      onTurnFailure: (message) => {
+        if (autoEffort.observe(message)) {
+          logger.warn('The CLI rejected a reasoning effort applied to the auto model; restarting warm sessions', { step: autoEffort.step });
+          pool.recycle(autoEffort.step === 1
+            ? 'Restarting with --reasoning-effort none: the CLI rejected a reasoning effort applied to the auto model.'
+            : 'Restarting without the auto model: a managed model policy still rejects it, so the CLI chooses the model.');
         }
       },
     });

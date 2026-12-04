@@ -114,6 +114,7 @@ import type {
   SessionPrompt,
   SessionFile,
   WorkingActionResult,
+  PreviewFileContent,
   PreviewFileDiff,
   PullRequestPreview,
   SessionChangeExplanation,
@@ -1313,6 +1314,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request<PullRequestPreview>(`/sessions/${encodeURIComponent(sessionId)}/changes/preview`),
     getPreviewFileDiff: (sessionId: string, path: string) =>
       request<PreviewFileDiff>(`/sessions/${encodeURIComponent(sessionId)}/changes/preview/diff?path=${encodeURIComponent(path)}`),
+    getPreviewFileContent: (sessionId: string, path: string) =>
+      request<PreviewFileContent>(`/sessions/${encodeURIComponent(sessionId)}/changes/preview/content?path=${encodeURIComponent(path)}`),
     getSessionChangeGraph: (sessionId: string) =>
       request<SessionChangeGraph>(`/sessions/${encodeURIComponent(sessionId)}/graphs/change`),
     explainSessionChange: (sessionId: string, path: string) =>

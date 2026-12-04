@@ -211,7 +211,20 @@ describe('working changes (real git)', { timeout: 60_000 }, () => {
     expect((await service(r.root, { documents: undefined }).diff('s1', 'spec.docx')).document).toBeNull();
   });
 
+  it('reads a file current content for a rendered preview, as text or base64 for images', async () => {
+    const r = repo((_git, root) => writeFileSync(join(root, 'README.md'), '# Title\n'));
+    writeFileSync(r.file('logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const s = service(r.root);
+    expect(await s.previewContent('s1', 'README.md')).toEqual({ path: 'README.md', exists: true, tooLarge: false, content: '# Title\n', encoding: 'utf8' });
+    expect(await s.previewContent('s1', 'logo.png')).toEqual({ path: 'logo.png', exists: true, tooLarge: false, content: 'iVBORw==', encoding: 'base64' });
+    expect(await s.previewContent('s1', 'gone.md')).toEqual({ path: 'gone.md', exists: false, tooLarge: false, content: '', encoding: 'utf8' });
+    const capped = service(r.root, { config: { ...workingChangesDefaults, statusCacheMs: 0, maxDocumentBytes: 2 } });
+    expect(await capped.previewContent('s1', 'README.md')).toMatchObject({ exists: true, tooLarge: true, content: '' });
+    await expect(s.previewContent('s1', '../outside.md')).rejects.toThrow();
+  });
+
   it('shows Word documents in the PR preview as extracted text', async () => {
+
     const r = repo((_git, root) => writeFileSync(join(root, 'spec.docx'), Buffer.from([0, 0x50, 0x4b, 0x01])));
     writeFileSync(r.file('spec.docx'), Buffer.from([0, 0x50, 0x4b, 0x02]));
     writeFileSync(r.file('fresh.docx'), Buffer.from([0, 0x51]));

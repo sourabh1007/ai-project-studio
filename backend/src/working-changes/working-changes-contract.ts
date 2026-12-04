@@ -179,6 +179,17 @@ export interface PullRequestPreview {
   compare: CompareLink | null;
 }
 
+/** A file's current content for a rendered preview. */
+export interface PreviewFileContent {
+  path: string;
+  /** False when the file does not exist in the working tree (deleted). */
+  exists: boolean;
+  tooLarge: boolean;
+  /** UTF-8 text, or base64 when `encoding` is `base64` (images). Empty when missing or too large. */
+  content: string;
+  encoding: 'utf8' | 'base64';
+}
+
 export interface PreviewFileDiff {
   path: string;
   hunks: HunkView[];
@@ -216,6 +227,8 @@ export interface WorkingChangesService {
   /** The pull request this checkout would open now, including uncommitted edits. */
   preview(sessionId: string): Promise<PullRequestPreview>;
   previewDiff(sessionId: string, path: string): Promise<PreviewFileDiff>;
+  /** The file's current content in the checkout, for rendering a preview (Markdown, HTML, images). */
+  previewContent(sessionId: string, path: string): Promise<PreviewFileContent>;
   /** The pull request preview split into per-file patches, for change analysis. */
   previewEntries(sessionId: string): Promise<PreviewEntries>;
 }

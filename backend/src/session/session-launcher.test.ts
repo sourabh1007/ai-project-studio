@@ -366,7 +366,7 @@ describe('cold physical operation ownership', () => {
       const client: PooledClient = {
         get alive() { return state.alive; }, get reusable() { return state.reusable; },
         initialize: async () => {},
-        runTurn: async () => { throw new AcpRequestError('session initialization failed', { method: 'session/new', allowFallbackToCold: true }); },
+        runTurn: async () => { throw new AcpRequestError('prompt failed after dispatch', { method: 'session/prompt', allowFallbackToCold: true }); },
         onExit: (handler) => { onExit = handler; },
         dispose: () => { state.kills += 1; state.reusable = false; },
       };

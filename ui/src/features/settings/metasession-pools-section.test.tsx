@@ -239,6 +239,7 @@ it('shows why a metasession could not start and when it retries', async () => {
         size: 2, suggestedSize: 2, live: 1, idle: 1, busy: 0, ready: true, served: 0,
         sessions: [{ id: 's1', state: 'idle', served: 0, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [] }],
         bootFailure: { sessionId: 's7', message: 'ACP initialize timed out', at: 0, consecutive: 3, retryInMs: 4000 },
+        lastRetirement: { sessionId: 's4', reason: '2 turns failed in a row: refused', at: 0 },
       },
     }),
     getMetaSettings: vi.fn().mockResolvedValue({ model: 'fixture' }),
@@ -247,6 +248,25 @@ it('shows why a metasession could not start and when it retries', async () => {
   render(<ApiProvider value={api as ApiClient}><MetasessionPoolsSection /></ApiProvider>);
   expect(await screen.findByRole('alert')).toHaveTextContent(
     's7 could not start (3 times in a row): ACP initialize timed out. Retrying in 4s; other sessions keep starting.');
+  expect(screen.getByText(/s4 was replaced/)).toHaveTextContent('2 turns failed in a row: refused');
+});
+
+it('says when every metasession is being replaced', async () => {
+  const api: Partial<ApiClient> = {
+    getConfig: vi.fn().mockResolvedValue({ current: { meta: { warmPool: { enabled: true, size: 1 } } } }),
+    getMetaPools: vi.fn().mockResolvedValue({
+      enabled: true,
+      pool: {
+        size: 1, suggestedSize: 1, live: 1, idle: 1, busy: 0, ready: true, served: 0,
+        sessions: [{ id: 's1', state: 'idle', served: 0, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [] }],
+        lastRetirement: { sessionId: '*', reason: 'Restarting with --reasoning-effort none', at: 0 },
+      },
+    }),
+    getMetaSettings: vi.fn().mockResolvedValue({ model: 'fixture' }),
+    getMetaModels: vi.fn().mockResolvedValue([{ id: 'fixture', name: 'Fixture' }]),
+  };
+  render(<ApiProvider value={api as ApiClient}><MetasessionPoolsSection /></ApiProvider>);
+  expect(await screen.findByText(/All sessions are being replaced/)).toHaveTextContent('Restarting with --reasoning-effort none');
 });
 
 it('surfaces a failed live pool request and recovers without misreporting that a saved pool needs saving', async () => {

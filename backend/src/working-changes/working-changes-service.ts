@@ -11,6 +11,7 @@ import type {
   HunkView,
   PreviewCommit,
   PreviewEntries,
+  PreviewFileContent,
   PreviewEntry,
   PreviewFile,
   PreviewFileDiff,
@@ -34,6 +35,8 @@ const GIT_CONFIG = [
 ];
 const DIFF_ARGS = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '-U3'];
 const DOCUMENT_EXTENSIONS = /\.docx$/i;
+/** Files previewed from their bytes (images) rather than their text. */
+const BINARY_PREVIEW_EXTENSIONS = /\.(png|jpe?g|gif|webp|bmp|ico)$/i;
 const MISSING = 'missing';
 const MAX_SESSION_CANDIDATES = 200;
 const COMPARE_CACHE_MS = 60_000;
@@ -673,6 +676,17 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
     return { path, hunks: (parsed.file?.hunks ?? []).map(toView), binary, tooLarge: parsed.tooLarge, document };
   }
 
+  async function previewContent(sessionId: string, rawPath: string): Promise<PreviewFileContent> {
+    const path = validatePath(rawPath);
+    const { root } = await resolveCheckout(sessionId);
+    await assertInsideRoot(root, path);
+    const data = await deps.files.read(posix.join(root, path));
+    const encoding = BINARY_PREVIEW_EXTENSIONS.test(path) ? 'base64' : 'utf8';
+    if (!data) return { path, exists: false, tooLarge: false, content: '', encoding };
+    if (data.length > config.maxDocumentBytes) return { path, exists: true, tooLarge: true, content: '', encoding };
+    return { path, exists: true, tooLarge: false, content: data.toString(encoding), encoding };
+  }
+
   async function previewEntries(sessionId: string): Promise<PreviewEntries> {
     const checkout = await resolveCheckout(sessionId);
     const { root } = checkout;
@@ -701,7 +715,7 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
     return { root, branch: status.branch.branch, base, entries: entries.slice(0, config.maxFiles) };
   }
 
-  return { list, diff, hunk, file, files, undo, commit, preview, previewDiff, previewEntries };
+  return { list, diff, hunk, file, files, undo, commit, preview, previewDiff, previewContent, previewEntries };
 }
 
 /** What the preview diffs against: the merge base, else HEAD, else the empty tree. */

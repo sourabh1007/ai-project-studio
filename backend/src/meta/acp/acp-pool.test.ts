@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { MetaPoolCloseError, MetaSessionPool, type PooledClient } from './acp-pool.js';
-import { AcpClient, type AcpProcess, type AcpTurnRequest, type AcpTurnResult } from './acp-client.js';
+import { AcpClient, AcpRequestError, type AcpProcess, type AcpTurnRequest, type AcpTurnResult } from './acp-client.js';
 import { createMetaOperationPhysicalOwnership } from '../meta-operation-physical-ownership.js';
 import { createAcpMetaRunner } from './acp-meta-runner.js';
 import type { MetaOperationPhysicalOwner } from '../meta-operation-contract.js';
@@ -69,7 +69,132 @@ class FakeClient implements PooledClient {
 }
 
 const flush = () => new Promise((r) => setImmediate(r));
+const refused = () => new AcpRequestError('refused', { method: 'session/new', allowFallbackToCold: true });
 
+describe('warm session retirement', () => {
+  it('replaces a worker that keeps failing, or whose process broke, and says why', async () => {
+    const retired: unknown[] = [];
+    const turnFailures: string[] = [];
+    const created: FakeClient[] = [];
+    let breakNext = false;
+    const pool = new MetaSessionPool({
+      size: 1,
+      onRetire: (retirement) => { retired.push(retirement); throw new Error('reporting broke'); },
+      onTurnFailure: (message) => { turnFailures.push(message); throw new Error('reporting broke'); },
+      createClient: () => {
+        const client: FakeClient = new FakeClient({ run: async () => {
+          if (breakNext) { breakNext = false; client.reusable = false; throw Object.assign(refused(), { message: 'process broke' }); }
+          throw refused();
+        } });
+        created.push(client);
+        return client;
+      },
+    });
+    try {
+      await pool.start();
+      await expect(pool.run({ prompt: 'a' })).rejects.toThrow('refused');
+      expect(created).toHaveLength(1);
+      expect(pool.stats().lastRetirement).toBeUndefined();
+      await expect(pool.run({ prompt: 'b' })).rejects.toThrow('refused');
+      await flush();
+      expect(created).toHaveLength(2);
+      expect(pool.stats().lastRetirement).toMatchObject({ sessionId: 's1', reason: '2 turns failed in a row: refused' });
+      breakNext = true;
+      await expect(pool.run({ prompt: 'c' })).rejects.toThrow('process broke');
+      await flush();
+      expect(created).toHaveLength(3);
+      expect(pool.stats().lastRetirement).toMatchObject({ sessionId: 's2', reason: 'process broke' });
+      expect(turnFailures).toEqual(['refused', 'refused', 'process broke']);
+      expect(retired).toHaveLength(2);
+    } finally { pool.close(); }
+  });
+
+  it('retires a worker whose turn threw a non-Error value, reporting it as text', async () => {
+    const created: FakeClient[] = [];
+    const pool = new MetaSessionPool({ size: 1, createClient: () => {
+      const client = new FakeClient({ run: async () => { throw 'crashed'; } });
+      created.push(client);
+      return client;
+    } });
+    try {
+      await pool.start();
+      await expect(pool.run({ prompt: 'a' })).rejects.toBe('crashed');
+      await flush();
+      expect(pool.stats().lastRetirement).toMatchObject({ sessionId: 's1', reason: 'crashed' });
+      expect(created).toHaveLength(2);
+    } finally { pool.close(); }
+  });
+  it('resets the failure count after a successful turn', async () => {
+    let fail = true;
+    const created: FakeClient[] = [];
+    const pool = new MetaSessionPool({ size: 1, createClient: () => {
+      const client = new FakeClient({ run: async () => {
+        if (fail) throw refused();
+        return { text: 'ok', sessionId: 's', stopReason: 'end_turn', usage: null };
+      } });
+      created.push(client);
+      return client;
+    } });
+    try {
+      await pool.start();
+      await expect(pool.run({ prompt: 'a' })).rejects.toThrow('refused');
+      fail = false;
+      await pool.run({ prompt: 'b' });
+      fail = true;
+      await expect(pool.run({ prompt: 'c' })).rejects.toThrow('refused');
+      await flush();
+      expect(created).toHaveLength(1);
+    } finally { pool.close(); }
+  });
+
+  it('reports an idle worker whose process exits, with its exit reason', async () => {
+    const created: FakeClient[] = [];
+    const retired: unknown[] = [];
+    const pool = new MetaSessionPool({ size: 2, onRetire: (r) => { retired.push(r); throw new Error('reporting broke'); }, createClient: () => {
+      const client = new FakeClient();
+      created.push(client);
+      return client;
+    } });
+    try {
+      await pool.start();
+      Object.defineProperty(created[0], 'exitReason', { value: 'ACP process exited (exit code 1): auth expired' });
+      created[0].exit();
+      expect(pool.stats().lastRetirement).toMatchObject({ sessionId: 's1', reason: 'ACP process exited (exit code 1): auth expired' });
+      created[1].exit();
+      expect(pool.stats().lastRetirement).toMatchObject({ sessionId: 's2', reason: 'The CLI process exited unexpectedly.' });
+    } finally { pool.close(); }
+  });
+
+  it('recycles every worker: idle ones now, busy ones after their turn', async () => {
+    let finish: () => void = () => undefined;
+    const created: FakeClient[] = [];
+    const pool = new MetaSessionPool({ size: 2, createClient: () => {
+      const client = new FakeClient({ run: () => new Promise((resolve) => {
+        finish = () => resolve({ text: 'ok', sessionId: 's', stopReason: 'end_turn', usage: null });
+      }) });
+      created.push(client);
+      return client;
+    } });
+    try {
+      await pool.start();
+      const running = pool.run({ prompt: 'long' });
+      await flush();
+      pool.recycle('CLI flags changed');
+      await flush();
+      expect(pool.stats().lastRetirement).toMatchObject({ sessionId: '*', reason: 'CLI flags changed' });
+      expect(created[1].alive).toBe(false);
+      expect(created[0].alive).toBe(true);
+      finish();
+      await running;
+      await flush();
+      expect(created[0].alive).toBe(false);
+      expect(created.length).toBeGreaterThanOrEqual(4);
+      expect(pool.stats()).toMatchObject({ live: 2, idle: 2 });
+      pool.close();
+      pool.recycle('after close');
+    } finally { pool.close(); }
+  });
+});
 describe('fair retryable native pool shutdown', () => {
   it('keeps ten initialized workers idle, replaces a failed worker and dispatches the retry elsewhere', async () => {
     const created: FakeClient[] = [];
@@ -87,6 +212,7 @@ describe('fair retryable native pool shutdown', () => {
       expect(pool.stats()).toMatchObject({ size: 10, live: 10, idle: 10 });
       await expect(pool.run({ prompt: 'review' })).rejects.toThrow('unhealthy worker');
       await flush();
+      // A turn that failed after reaching the model always retires its worker.
       expect(created[0].alive).toBe(false);
       expect(created).toHaveLength(11);
       expect(pool.stats()).toMatchObject({ size: 10, live: 10, idle: 10 });

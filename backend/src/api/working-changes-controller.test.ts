@@ -14,6 +14,7 @@ function setup() {
     commit: vi.fn(async () => ({ commit: 'abc', files: 1 })),
     preview: vi.fn(async () => ({ files: [], commits: [] })),
     previewDiff: vi.fn(async () => ({ path: 'a', hunks: [] })),
+    previewContent: vi.fn(async () => ({ path: 'a.md', exists: true, tooLarge: false, content: '# a', encoding: 'utf8' })),
   };
   const service = mocks;
   const routes = createWorkingChangesRoutes({ workingChanges: mocks as unknown as WorkingChangesService });
@@ -45,6 +46,8 @@ describe('working-changes routes', () => {
     await call('get', '/sessions/:sessionId/changes/preview/diff', { query: { path: 'a.ts' } });
     expect(service.preview).toHaveBeenCalledWith('s1');
     expect(service.previewDiff).toHaveBeenCalledWith('s1', 'a.ts');
+    await call('get', '/sessions/:sessionId/changes/preview/content', { query: { path: 'a.md' } });
+    expect(service.previewContent).toHaveBeenCalledWith('s1', 'a.md');
   });
 
   it('forwards hunk, file, bulk, undo and commit actions', async () => {

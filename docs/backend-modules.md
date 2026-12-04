@@ -247,10 +247,16 @@ failing boot cannot hold the rest of the pool back. A failed boot (initialize
 error, timeout, or the CLI exiting while starting) is logged with its cause,
 shown in Settings → Metasession pools, and retried with exponential backoff
 (capped at one minute) that every refill path respects, instead of restarting
-the same slot every second. If the CLI rejects the `auto` model because a
-reasoning effort was applied from outside the IDE (for example by a remote
-Agency configuration), later warm boots add `--reasoning-effort none`
-(`meta/acp/auto-effort-fallback.ts`), which overrides it.
+the same slot every second. A failed turn no longer discards a healthy session:
+the agent refusing a session or model leaves the process reusable, and the pool
+replaces a session only when its process broke or after two failed turns in a
+row. Every replacement (including an unexpected exit, with the CLI's exit code
+and last diagnostics) is logged and shown in Settings → Metasession pools.
+If the CLI rejects the `auto` model because a reasoning effort was applied from
+outside the IDE (for example a managed GitHub model policy), the pool restarts
+its sessions with `--reasoning-effort none`, and, if `auto` is still refused,
+without a model so the CLI's own policy model applies
+(`meta/acp/auto-effort-fallback.ts`).
 Quarantined live clients remain eligible for later termination retries; a
 successful kill request alone never releases their reservations.
 Live resizing also continues its retirement sweep after a failed termination

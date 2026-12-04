@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ViewType } from 'react-diff-view';
 import { useApi } from '../../app/api-context.js';
 import { Button } from '../../components/ui.js';
-import { RefreshIcon, SplitViewIcon, UnifiedViewIcon } from '../../components/icons.js';
+import { CommitIcon, ExpandIcon, RefreshIcon, RestoreIcon, SplitViewIcon, UnifiedViewIcon } from '../../components/icons.js';
 import { Spinner } from '../../components/loading.js';
 import { usePersistentState } from '../../hooks/use-persistent-state.js';
 import { useIncludeTests } from './tests-toggle.js';
 import { CHANGE_KIND, documentHunks, splitPath } from '../../lib/working-changes.js';
-import type { PreviewFile, PreviewFileDiff, Session } from '../../lib/types.js';
+import type { PreviewFile, PreviewFileContent, PreviewFileDiff, Session } from '../../lib/types.js';
+import { PREVIEW_SCALE, previewDataUrl, previewKind, scaledHtml, stepPreviewScale, type PreviewKind } from '../../lib/file-preview.js';
+import { renderMarkdownComment } from '../../lib/markdown.js';
 import { FileDiffPanel, HunkGroup } from './changes-view.js';
 import { CommitBox, UndoBar } from './changes-panel.js';
 import { errorText, usePullRequestPreview, useWorkingChanges } from './use-working-changes.js';
@@ -69,34 +71,117 @@ function PreviewDiffPanel({ sessionId, file, revision }: { sessionId: string; fi
 }
 
 /**
+ * The file rendered as it will look: Markdown as formatted text, HTML in a
+ * sandboxed frame (no scripts), SVG and images inline. The text size can be
+ * made smaller or larger and is remembered.
+ */
+function RenderedPreview({ sessionId, path, kind, revision }: { sessionId: string; path: string; kind: PreviewKind; revision: number }) {
+  const api = useApi();
+  const [scale, setScale] = usePersistentState<number>('cw-preview-text-scale', PREVIEW_SCALE.default);
+  const [state, setState] = useState<{ content: PreviewFileContent | null; error: string | null } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.getPreviewFileContent(sessionId, path).then(
+      (content) => { if (!cancelled) setState({ content, error: null }); },
+      (cause) => { if (!cancelled) setState((previous) => ({ content: previous?.content ?? null, error: errorText(cause) })); },
+    );
+    return () => { cancelled = true; };
+  }, [api, sessionId, path, revision]);
+
+  const markdown = useMemo(() => (kind === 'markdown' && state?.content?.exists ? renderMarkdownComment(state.content.content) : ''),
+    [kind, state?.content]);
+  if (!state) return <div className="changes-diff-empty"><Spinner size={16} label="Loading preview" /></div>;
+  const { content } = state;
+  return (
+    <div className="changes-diff-panel rendered-preview">
+      <div className="changes-diff-toolbar">
+        <span className="changes-diff-title"><strong>{splitPath(path).name}</strong><span className="changes-dir">Preview</span></span>
+        <span className="rendered-preview-zoom" role="group" aria-label="Text size">
+          <button type="button" aria-label="Smaller text" title="Smaller text" disabled={scale <= PREVIEW_SCALE.min}
+            onClick={() => setScale(stepPreviewScale(scale, -1))}>A−</button>
+          <button type="button" aria-label="Reset text size" title="Reset text size" onClick={() => setScale(PREVIEW_SCALE.default)}>{scale}%</button>
+          <button type="button" aria-label="Larger text" title="Larger text" disabled={scale >= PREVIEW_SCALE.max}
+            onClick={() => setScale(stepPreviewScale(scale, 1))}>A+</button>
+        </span>
+      </div>
+      {state.error && <p role="alert" className="changes-error">{content ? `Showing the last preview: ${state.error}` : state.error}</p>}
+      <div className="changes-diff-scroll rendered-preview-scroll">
+        {content && !content.exists && <p className="changes-empty">This file was deleted, so there is nothing to preview.</p>}
+        {content?.tooLarge && <p className="changes-empty">This file is too large to preview here.</p>}
+        {content?.exists && !content.tooLarge && (
+          kind === 'markdown'
+            ? <div className="rendered-doc" style={{ fontSize: `${scale}%` }} dangerouslySetInnerHTML={{ __html: markdown }} />
+            : kind === 'html'
+              ? <iframe className="rendered-frame" title={`Preview of ${splitPath(path).name}`} sandbox="" srcDoc={scaledHtml(content.content, scale)} />
+              : <img className="rendered-image" alt={`Preview of ${splitPath(path).name}`} src={previewDataUrl(path, content.content)}
+                style={{ width: `${scale}%` }} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+type FileMode = 'pr' | 'review' | 'rendered';
+
+/**
  * One file in the PR preview. Files with uncommitted edits switch between the
  * pull request diff (target branch → working tree, read-only) and a review of
  * the edits themselves, with accept, revert and unstage per hunk or file.
+ * Markdown, HTML, SVG and image files can also be shown rendered.
  */
-function PreviewFilePane({ sessionId, file, revision, onChanged }: {
+function PreviewFilePane({ sessionId, file, revision, onChanged, fullscreen, commit }: {
   sessionId: string;
   file: PreviewFile;
   revision: number;
   onChanged: () => void;
+  fullscreen?: { active: boolean; toggle: () => void };
+  /** Shows or hides the commit box below the diff (hidden by default to save room). */
+  commit?: { open: boolean; toggle: () => void; staged: number };
 }) {
-  const [mode, setMode] = usePersistentState<'pr' | 'review'>('cw-preview-file-mode', 'pr');
-  const reviewing = file.uncommitted && mode === 'review';
+  const [stored, setMode] = usePersistentState<FileMode>('cw-preview-file-mode', 'pr');
+  const kind = previewKind(file.path);
+  const mode: FileMode = stored === 'review' && !file.uncommitted ? 'pr' : stored === 'rendered' && !kind ? 'pr' : stored;
+  const showBar = file.uncommitted || kind !== null || fullscreen !== undefined || commit !== undefined;
+  const hint = mode === 'review' ? 'Uncommitted edits: accept, revert or unstage each change before committing.'
+    : mode === 'rendered' ? 'How the file looks now, rendered.'
+      : 'Everything the pull request would contain for this file.';
   return (
     <div className="preview-file-pane">
-      {file.uncommitted && (
-        <div className="preview-mode-bar">
-          <span className="changes-view-toggle preview-mode-toggle" role="radiogroup" aria-label="Show">
-            <button type="button" role="radio" aria-checked={!reviewing} onClick={() => setMode('pr')}>PR diff</button>
-            <button type="button" role="radio" aria-checked={reviewing} onClick={() => setMode('review')}>Review edits</button>
-          </span>
-          <span className="preview-mode-hint">
-            {reviewing ? 'Uncommitted edits: accept, revert or unstage each change before committing.' : 'Everything the pull request would contain for this file.'}
+      {showBar && (
+        <div className="preview-mode-bar" title={hint}>
+          {(file.uncommitted || kind) && (
+            <span className="changes-view-toggle preview-mode-toggle" role="radiogroup" aria-label="Show">
+              <button type="button" role="radio" aria-checked={mode === 'pr'} onClick={() => setMode('pr')}>PR diff</button>
+              {file.uncommitted && <button type="button" role="radio" aria-checked={mode === 'review'} onClick={() => setMode('review')}>Review edits</button>}
+              {kind && <button type="button" role="radio" aria-checked={mode === 'rendered'} onClick={() => setMode('rendered')}>Preview</button>}
+            </span>
+          )}
+          <span className="sr-only">{hint}</span>
+          <span className="preview-mode-actions">
+            {commit && (
+              <button type="button" className="changes-icon-btn preview-commit-toggle" aria-pressed={commit.open}
+                aria-label={commit.open ? 'Hide commit box' : 'Show commit box'} title={commit.open ? 'Hide commit box' : 'Commit accepted changes'}
+                onClick={commit.toggle}>
+                <CommitIcon size={14} />{commit.staged > 0 && <span className="preview-commit-count">{commit.staged}</span>}
+              </button>
+            )}
+            {fullscreen && (
+              <button type="button" className="changes-icon-btn preview-fullscreen-btn" aria-pressed={fullscreen.active}
+                aria-label={fullscreen.active ? 'Exit full screen' : 'Open console and preview full screen'}
+                title={fullscreen.active ? 'Exit full screen' : 'Open the console and this preview side by side, full screen'}
+                onClick={fullscreen.toggle}>
+                {fullscreen.active ? <RestoreIcon size={14} /> : <ExpandIcon size={14} />}
+              </button>
+            )}
           </span>
         </div>
       )}
-      {reviewing
+      {mode === 'review'
         ? <FileDiffPanel key={`review:${file.path}`} sessionId={sessionId} path={file.path} revision={String(revision)} onChanged={onChanged} />
-        : <PreviewDiffPanel key={file.path} sessionId={sessionId} file={file} revision={revision} />}
+        : mode === 'rendered' && kind
+          ? <RenderedPreview key={`rendered:${file.path}`} sessionId={sessionId} path={file.path} kind={kind} revision={revision} />
+          : <PreviewDiffPanel key={file.path} sessionId={sessionId} file={file} revision={revision} />}
     </div>
   );
 }
@@ -106,13 +191,16 @@ function PreviewFilePane({ sessionId, file, revision, onChanged }: {
  * panel's Code preview, refreshed as the session works. Uncommitted edits can be
  * reviewed (accept, revert, unstage), undone and committed here.
  */
-export function PullRequestPreviewView({ session, path, onSelectPath, liveSignal = 0 }: {
+export function PullRequestPreviewView({ session, path, onSelectPath, liveSignal = 0, fullscreen }: {
   session: Session;
   path: string | null;
   onSelectPath: (path: string | null) => void;
   /** Bumped whenever the session reports a file edit; refreshes at once. */
   liveSignal?: number;
+  /** Shows the console and this preview side by side in full screen (or leaves it). */
+  fullscreen?: { active: boolean; toggle: () => void };
 }) {
+  const [commitOpen, setCommitOpen] = usePersistentState('cw-preview-commit-open', false);
   const preview = usePullRequestPreview(session.id, { active: true, signal: liveSignal });
   const working = useWorkingChanges(session.id, { active: true, scanUntracked: false, signal: liveSignal });
   const [includeTests] = useIncludeTests();
@@ -120,6 +208,8 @@ export function PullRequestPreviewView({ session, path, onSelectPath, liveSignal
   const firstShown = includeTests ? files[0] : files.find((file) => !file.test);
   const selected = files.find((file) => file.path === path) ?? firstShown ?? null;
   const staged = working.data?.files.filter((file) => file.staged).length ?? 0;
+  const canCommit = Boolean(working.data && (staged > 0 || working.data.files.length > 0));
+  const commit = canCommit ? { open: commitOpen, toggle: () => setCommitOpen(!commitOpen), staged } : undefined;
   const refreshAll = () => {
     preview.refresh();
     working.refresh();
@@ -144,10 +234,11 @@ export function PullRequestPreviewView({ session, path, onSelectPath, liveSignal
       {working.data && <UndoBar sessionId={session.id} undo={working.data.undo} onDone={refreshAll} />}
       <div className="preview-view-diff">
         {selected
-          ? <PreviewFilePane key={selected.path} sessionId={session.id} file={selected} revision={preview.version} onChanged={refreshAll} />
+          ? <PreviewFilePane key={selected.path} sessionId={session.id} file={selected} revision={preview.version} onChanged={refreshAll}
+            fullscreen={fullscreen} commit={commit} />
           : <div className="changes-diff-empty"><p className="changes-empty">No differences from {preview.data.base ?? 'the last commit'} yet. Changes the session makes appear here.</p></div>}
       </div>
-      {working.data && (staged > 0 || working.data.files.length > 0) && (
+      {canCommit && commitOpen && (
         <div className="preview-view-commit">
           <CommitBox sessionId={session.id} staged={staged} onCommitted={refreshAll} />
         </div>

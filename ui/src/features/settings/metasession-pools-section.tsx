@@ -571,6 +571,13 @@ function PoolStatus({
         </p>
       )}
 
+      {pool.lastRetirement && (
+        <p className="metapool-pending metapool-retirement" role="status">
+          {pool.lastRetirement.sessionId === '*' ? 'All sessions are being replaced' : `${pool.lastRetirement.sessionId} was replaced`}{' '}
+          ({new Date(pool.lastRetirement.at).toLocaleTimeString()}): <strong>{pool.lastRetirement.reason}</strong>
+        </p>
+      )}
+
       {!hasPending && pool.waitingForCapacity && (
         <p className="metapool-pending" role="status" aria-live="polite">
           Waiting for shared process capacity — <strong>{readyCount}</strong> of{' '}

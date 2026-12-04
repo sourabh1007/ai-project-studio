@@ -134,6 +134,12 @@ const DEFAULT_CANCEL_GRACE_MS = 1_000;
 
 /** Bounds on retained non-protocol stdout: enough to diagnose, never a leak. */
 const MAX_UNPARSED_LINES = 5;
+/**
+ * Requests whose error reply leaves the process healthy (the agent answered
+ * normally, it just refused this session or model). The client stays reusable,
+ * so a configuration problem fails the turn instead of destroying the worker.
+ */
+const RECOVERABLE_METHODS = new Set(['session/new', 'session/set_model']);
 const MAX_UNPARSED_LINE_CHARACTERS = 200;
 const MAX_UNPARSED_CHARACTERS = 1_000;
 
@@ -200,6 +206,11 @@ export class AcpClient {
   /** True while the client may safely be leased for another warm turn. */
   get reusable(): boolean {
     return this.reusableState && this.disposal === null && this.dead === null;
+  }
+
+  /** Why the process ended (exit code and the CLI's last diagnostics), once it has. */
+  get exitReason(): string | undefined {
+    return this.dead?.message;
   }
 
   /** Registers a callback fired when the process exits (for pool replenish). */
@@ -515,7 +526,7 @@ export class AcpClient {
         } else {
           this.dispose();
         }
-      } else {
+      } else if (!RECOVERABLE_METHODS.has(pending.method)) {
         this.dispose();
       }
       pending.reject(

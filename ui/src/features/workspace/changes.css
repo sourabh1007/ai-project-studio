@@ -935,3 +935,129 @@
 .changes-diff.diff-split td.diff-gutter:nth-child(3) {
   border-left: 1px solid var(--border-strong);
 }
+
+/* PR preview: compact one-line header; hint moves to the tooltip. */
+.preview-view {
+  overflow: hidden;
+}
+.preview-mode-bar {
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  min-height: 0;
+}
+.preview-mode-toggle button {
+  padding: 1px 8px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.preview-mode-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.preview-commit-toggle {
+  position: relative;
+}
+.preview-commit-toggle[aria-pressed='true'],
+.preview-fullscreen-btn[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--surface-strong);
+}
+.preview-commit-count {
+  margin-left: 2px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+.preview-view-diff .changes-diff-toolbar {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+/* Commit box: one row, always fully visible above the status bar. */
+.preview-view-commit {
+  padding: var(--space-1) var(--space-2);
+}
+.preview-view-commit .changes-commit {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.preview-view-commit .changes-commit-message {
+  min-height: 30px;
+  max-height: 72px;
+  resize: vertical;
+}
+.preview-view-commit .changes-commit > button,
+.preview-view-commit .changes-commit .button {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Rendered preview (Markdown, HTML, SVG, images) with adjustable text size. */
+.rendered-preview-zoom {
+  display: inline-flex;
+  margin-left: auto;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 4px);
+}
+.rendered-preview-zoom button {
+  min-width: 34px;
+  padding: 1px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+.rendered-preview-zoom button + button {
+  border-left: 1px solid var(--border);
+}
+.rendered-preview-zoom button:hover:not(:disabled),
+.rendered-preview-zoom button:focus-visible {
+  background: var(--surface-strong);
+}
+.rendered-preview-zoom button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.rendered-preview-scroll {
+  padding: var(--space-3) var(--space-4);
+}
+.rendered-doc {
+  max-width: 980px;
+  margin: 0 auto;
+  color: var(--text);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.rendered-doc pre {
+  padding: var(--space-2);
+  overflow: auto;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--surface-muted, var(--surface));
+}
+.rendered-doc table {
+  border-collapse: collapse;
+}
+.rendered-doc th,
+.rendered-doc td {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+}
+.rendered-frame {
+  width: 100%;
+  height: 100%;
+  min-height: 60vh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 4px);
+  background: #fff;
+}
+.rendered-image {
+  display: block;
+  max-width: none;
+  margin: 0 auto;
+}

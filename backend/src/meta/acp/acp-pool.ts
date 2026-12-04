@@ -27,6 +27,8 @@ export interface PooledClient {
   readonly alive: boolean;
   /** True while the client may safely be leased for another warm turn. */
   readonly reusable: boolean;
+  /** Why the process ended, once it has (exit code and last diagnostics). */
+  readonly exitReason?: string;
 }
 
 export interface MetaSessionPoolConfig {
@@ -51,6 +53,23 @@ export interface MetaSessionPoolConfig {
   maxReplenishDelayMs?: number;
   /** Reports each failed boot, so the cause reaches the log instead of looping silently. */
   onBootFailure?: (failure: MetaSessionBootFailure) => void;
+  /** Reports each running session the pool had to replace, with the reason. */
+  onRetire?: (retirement: MetaSessionRetirement) => void;
+  /** Reports each failed turn's error, e.g. so a known CLI configuration problem can be worked around. */
+  onTurnFailure?: (message: string) => void;
+  /**
+   * Failed turns in a row after which a still-healthy session is replaced
+   * anyway. A session whose process broke is always replaced at once.
+   */
+  maxConsecutiveTurnFailures?: number;
+}
+
+/** A running session the pool replaced, and why. */
+export interface MetaSessionRetirement {
+  sessionId: string;
+  reason: string;
+  /** Epoch ms of the replacement. */
+  at: number;
 }
 
 /** Why a warm session failed to start, and when the pool will try again. */
@@ -179,6 +198,8 @@ export interface MetaSessionPoolStats {
   sessions: MetaSessionInfo[];
   /** The latest boot failure since the last successful boot, if any. */
   bootFailure?: MetaSessionBootFailure;
+  /** The most recent running session the pool had to replace, if any. */
+  lastRetirement?: MetaSessionRetirement;
 }
 
 interface Waiter {
@@ -209,6 +230,8 @@ interface SessionRecord {
   outputTokens: number;
   history: MetaSessionTurn[];
   live: MetaSessionLiveTurn | null;
+  /** Failed turns in a row on this session. */
+  failures: number;
 }
 
 /** Longest per-session usage history retained (older turns are dropped). */
@@ -222,6 +245,14 @@ const MAX_TURN_RESPONSE_CHARS = 12000;
 const DEFAULT_REPLENISH_DELAY_MS = 1_000;
 const DEFAULT_MAX_REPLENISH_DELAY_MS = 60_000;
 const DEFAULT_MAX_CONCURRENT_BOOTS = 3;
+const DEFAULT_MAX_CONSECUTIVE_TURN_FAILURES = 2;
+/** ACP requests that set a turn up; a refusal of one means no prompt reached the model. */
+const PRE_PROMPT_METHODS = new Set(['session/new', 'session/set_model']);
+/** The ACP method a failed request was for, when the error carries one. */
+function methodOf(error: unknown): string {
+  const method = (error as { method?: unknown } | null)?.method;
+  return typeof method === 'string' ? method : '';
+}
 const DEFAULT_TERMINATION_GRACE_MS = 1_000;
 
 /** Truncates `text` to `max` characters, marking any elision with an ellipsis. */
@@ -260,6 +291,7 @@ export class MetaSessionPool {
   /** Boots started but not yet finished (includes ones before a client exists). */
   private bootsInFlight = 0;
   private bootFailure: MetaSessionBootFailure | null = null;
+  private lastRetirement: MetaSessionRetirement | null = null;
   /** No new boot starts before this epoch ms (backoff after failures). */
   private nextBootAt = 0;
   private replenishTimer: ReturnType<typeof setTimeout> | null = null;
@@ -498,6 +530,7 @@ export class MetaSessionPool {
     };
     let responded = false;
     let dispatched = false;
+    let failure: unknown;
     try {
       request.onStart?.();
       if (request.signal?.aborted) throw new MetaAbortError({ kind: 'aborted', termination: 'not-started' });
@@ -516,8 +549,12 @@ export class MetaSessionPool {
         ...observed,
         deadlineAt: turnDeadlineAt,
       });
-      const result = await this.awaitTurn(turn, client, request, turnDeadlineAt);
+      const result = await this.awaitTurn(turn, client, request, turnDeadlineAt).catch((error: unknown) => {
+        failure = error;
+        throw error;
+      });
       responded = true;
+      record.failures = 0;
       this.servedCount += 1;
       const at = this.now();
       const inputTokens = result.usage?.inputTokens ?? 0;
@@ -543,13 +580,48 @@ export class MetaSessionPool {
       return result;
     } finally {
       record.live = null;
-      if (dispatched && !responded && record.active) {
-        this.deactivate(client, true);
-        this.ensureTargetSize();
+      // The agent refused to set up the turn (session or model) before any prompt
+      // reached the model: nothing ran, so the healthy session may serve again.
+      const refusedBeforePrompt = !responded && PRE_PROMPT_METHODS.has(methodOf(failure));
+      if (dispatched && !responded) {
+        const message = failure instanceof Error ? failure.message : String(failure);
+        try { this.config.onTurnFailure?.(message); } catch { /* reporting must not affect the turn */ }
+        record.failures += 1;
+        // Work that reached the model is always retired (its process is the only
+        // proof it stopped); a refusal before the prompt is retired only when the
+        // process broke or the session keeps being refused.
+        const limit = this.config.maxConsecutiveTurnFailures ?? DEFAULT_MAX_CONSECUTIVE_TURN_FAILURES;
+        if (record.active && (!refusedBeforePrompt || !client.alive || !client.reusable || record.failures >= limit)) {
+          this.retire(client, record, refusedBeforePrompt && client.alive && client.reusable
+            ? `${record.failures} turns failed in a row: ${message}`
+            : message);
+        }
       }
       this.release(lease);
-      physical?.released(responded);
+      physical?.released(responded || refusedBeforePrompt);
     }
+  }
+
+  /** Replaces a running session and remembers why, so churn is never silent. */
+  private retire(client: PooledClient, record: SessionRecord, reason: string): void {
+    this.lastRetirement = { sessionId: record.id, reason, at: this.now() };
+    try { this.config.onRetire?.({ ...this.lastRetirement }); } catch { /* reporting must not stop recovery */ }
+    this.deactivate(client, true);
+    this.ensureTargetSize();
+  }
+
+  /**
+   * Replaces every session with a fresh one: idle sessions at once, busy ones
+   * when their turn ends. Used when a setting baked into the session process
+   * (such as a CLI flag) has to change.
+   */
+  recycle(reason: string): void {
+    if (this.closed) return;
+    this.lastRetirement = { sessionId: '*', reason, at: this.now() };
+    for (const [client, record] of [...this.records]) {
+      if (record.active) this.deactivate(client, record.state !== 'busy');
+    }
+    this.ensureTargetSize();
   }
 
   /**
@@ -691,6 +763,7 @@ export class MetaSessionPool {
       served: this.servedCount,
       sessions,
       ...(this.bootFailure ? { bootFailure: { ...this.bootFailure } } : {}),
+      ...(this.lastRetirement ? { lastRetirement: { ...this.lastRetirement } } : {}),
       ...(this.config.processAdmission ? {
         waitingForCapacity: this.capacityCount() < this.targetSize && !this.config.processAdmission.canAcquireWarm(),
       } : {}),
@@ -730,6 +803,7 @@ export class MetaSessionPool {
         outputTokens: 0,
         history: [],
         live: null,
+        failures: 0,
       });
       client.onExit(() => this.handleExit(client!));
       processPermit?.onRetire(() => this.deactivate(client!, false));
@@ -889,6 +963,10 @@ export class MetaSessionPool {
       return;
     }
     const wasActive = record.active;
+    if (wasActive && !this.booting.has(client)) {
+      this.lastRetirement = { sessionId: record.id, reason: client.exitReason ?? 'The CLI process exited unexpectedly.', at: this.now() };
+      try { this.config.onRetire?.({ ...this.lastRetirement }); } catch { /* reporting must not stop recovery */ }
+    }
     this.records.delete(client);
     record.processPermit?.release();
     const index = this.idle.indexOf(client);
