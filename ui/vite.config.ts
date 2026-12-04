@@ -46,6 +46,9 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    // Shared CI runners (notably Intel macOS) run the heavy jsdom suites several
+    // times slower than a workstation; keep the 5s default locally.
+    testTimeout: process.env.CI ? 20_000 : 5_000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

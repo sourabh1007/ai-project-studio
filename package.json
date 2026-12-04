@@ -1,6 +1,6 @@
 {
   "name": "ai-project-studio",
-  "version": "0.20.10",
+  "version": "0.20.11",
   "private": true,
   "description": "Project-centric management and observability layer over GitHub Copilot, Agency, and Claude Code.",
   "engines": {
