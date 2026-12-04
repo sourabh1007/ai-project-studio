@@ -297,6 +297,16 @@ describe('createAcpMetaRunner', () => {
     expect(activity[0].endsWith('…')).toBe(true);
   });
 
+  it('reports the model a turn actually ran on when the requested one was not offered', async () => {
+    const result = (used: string | null) => ({ text: 'done', sessionId: 'p', stopReason: 'end_turn', usage: null,
+      modelFallback: { requested: 'claude-sonnet-4.5', used } });
+    const known = createAcpMetaRunner(deps(fakePool(() => result('gpt-5.4')).pool));
+    await expect(known.runDetailed({ featureId: 'f', prompt: 'p', model: 'claude-sonnet-4.5' }))
+      .resolves.toMatchObject({ requestedModel: 'claude-sonnet-4.5', resolvedModel: 'gpt-5.4' });
+    const unknown = createAcpMetaRunner(deps(fakePool(() => result(null)).pool));
+    await expect(unknown.runDetailed({ featureId: 'f', prompt: 'p', model: 'claude-sonnet-4.5' }))
+      .resolves.toMatchObject({ resolvedModel: 'session default' });
+  });
   it('preserves warm token usage when the provider reports it', async () => {
     const { pool } = fakePool(() => ({
       text: 'done',

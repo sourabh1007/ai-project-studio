@@ -256,7 +256,10 @@ If the CLI rejects the `auto` model because a reasoning effort was applied from
 outside the IDE (for example a managed GitHub model policy), the pool restarts
 its sessions with `--reasoning-effort none`, and, if `auto` is still refused,
 without a model so the CLI's own policy model applies
-(`meta/acp/auto-effort-fallback.ts`).
+(`meta/acp/auto-effort-fallback.ts`). A turn that asks for a model the session
+does not offer (retired, or excluded by a managed policy) runs on the session's
+own model instead of failing; the activity says so and the turn records the
+model actually used.
 Quarantined live clients remain eligible for later termination retries; a
 successful kill request alone never releases their reservations.
 Live resizing also continues its retirement sweep after a failed termination

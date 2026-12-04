@@ -150,7 +150,8 @@ export function createAcpMetaRunner(
         transport: 'warm-acp',
         providerId: deps.providerId,
         requestedModel: request.model ?? deps.defaultModel(),
-        resolvedModel: null,
+        // The requested model was not offered, so the turn ran on the session's own model.
+        resolvedModel: result.modelFallback ? result.modelFallback.used ?? 'session default' : null,
         providerSessionId: result.sessionId,
         usage,
       };

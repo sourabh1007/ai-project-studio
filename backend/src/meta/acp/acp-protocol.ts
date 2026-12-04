@@ -300,3 +300,12 @@ export function sessionIdOf(
   const id = result?.sessionId;
   return typeof id === 'string' && id.length > 0 ? id : null;
 }
+
+/** The model a new session runs on (`models.currentModelId` of `session/new`), when reported. */
+export function currentModelOf(
+  result: Record<string, unknown> | null,
+): string | null {
+  const models = result?.models;
+  const id = typeof models === 'object' && models !== null ? (models as Record<string, unknown>).currentModelId : undefined;
+  return typeof id === 'string' && id.length > 0 ? id : null;
+}

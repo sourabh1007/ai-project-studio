@@ -11,6 +11,7 @@ import {
   noticeFromUpdate,
   stopReasonOf,
   sessionIdOf,
+  currentModelOf,
   sessionIdFromUpdate,
   stateFromUpdate,
 } from './acp-protocol.js';
@@ -246,6 +247,10 @@ describe('acp-protocol', () => {
     expect(sessionIdOf({ sessionId: '' })).toBeNull();
     expect(sessionIdOf({ sessionId: 9 })).toBeNull();
     expect(sessionIdOf(null)).toBeNull();
+    expect(currentModelOf({ models: { currentModelId: 'gpt-5.4' } })).toBe('gpt-5.4');
+    expect(currentModelOf({ models: { currentModelId: '' } })).toBeNull();
+    expect(currentModelOf({ models: null })).toBeNull();
+    expect(currentModelOf(null)).toBeNull();
 
     expect(sessionIdFromUpdate({ sessionId: 'sess-1' })).toBe('sess-1');
     expect(sessionIdFromUpdate({ sessionId: '' })).toBeNull();

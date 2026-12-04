@@ -133,6 +133,30 @@ describe('AcpClient', () => {
     fake.exit();
   });
 
+  it('runs on the session model when the requested model is not offered or is rejected as invalid', async () => {
+    const fake = new FakeProcess();
+    const client = new AcpClient(fake, config);
+    const notices: string[] = [];
+    const offList = client.runTurn({ prompt: 'review', model: 'claude-sonnet-4.5', onNotice: (line) => notices.push(line) });
+    fake.respond('session/new', { sessionId: 's1', models: { currentModelId: 'gpt-5.4', availableModels: [{ modelId: 'gpt-5.4' }] } });
+    await flush();
+    expect(fake.written.some((request) => request.method === 'session/set_model')).toBe(false);
+    fake.respond('session/prompt', { stopReason: 'end_turn' });
+    expect(await offList).toMatchObject({ modelFallback: { requested: 'claude-sonnet-4.5', used: 'gpt-5.4' } });
+    expect(notices).toEqual(['⚠️ Model claude-sonnet-4.5 is not available in this CLI session; using gpt-5.4 instead.']);
+
+    const rejected = client.runTurn({ prompt: 'review', model: 'claude-sonnet-4.5', onNotice: (line) => notices.push(line) });
+    fake.respond('session/new', { sessionId: 's2' });
+    await flush();
+    fake.respondError('session/set_model', -32602, "Invalid modelId 'claude-sonnet-4.5': not one of this session's models.");
+    await flush();
+    fake.respond('session/prompt', { stopReason: 'end_turn' });
+    expect(await rejected).toMatchObject({ modelFallback: { requested: 'claude-sonnet-4.5', used: null } });
+    expect(notices.at(-1)).toBe('⚠️ Model claude-sonnet-4.5 is not available in this CLI session; using its default model instead.');
+    expect(client.reusable).toBe(true);
+    fake.exit();
+  });
+
   it('keeps auto routing without an unsupported model-switch request', async () => {
     const fake = new FakeProcess();
     const client = new AcpClient(fake, config);

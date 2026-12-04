@@ -7,6 +7,7 @@ import {
   parseMessage,
   selectPermissionOption,
   sessionIdFromUpdate,
+  currentModelOf,
   sessionIdOf,
   stateFromUpdate,
   stopReasonOf,
@@ -14,6 +15,7 @@ import {
   thoughtFromUpdate,
   type AcpAgentRequest,
 } from './acp-protocol.js';
+import { parseAvailableModels } from '../model-catalog/model-catalog-parser.js';
 
 /**
  * The minimal process surface the ACP client drives: a live `copilot --acp`
@@ -86,7 +88,15 @@ export interface AcpTurnResult {
   sessionId: string;
   stopReason: string | null;
   usage: AcpUsage | null;
+  /**
+   * Set when the requested model was not available in this session, so the
+   * turn ran on the session's own model instead (null when that model is unknown).
+   */
+  modelFallback?: { requested: string; used: string | null };
 }
+
+/** The CLI rejected a model id for this session (it is not in the session's model list). */
+const INVALID_MODEL = /invalid model ?id|not one of this session's models/i;
 
 export class AcpRequestError extends Error {
   readonly method: string;
@@ -275,10 +285,23 @@ export class AcpClient {
         allowFallbackToCold: true,
       });
     }
+    let modelFallback: AcpTurnResult['modelFallback'];
     if (request.model && request.model !== 'auto') {
-      await this.request('session/set_model', { sessionId, modelId: request.model },
-        remainingTimeout(request.deadlineAt, this.config.turnTimeoutMs),
-        { allowFallbackToCold: true, onTimeout: () => this.dispose() });
+      // A model this session does not offer (retired, or excluded by a managed
+      // policy) would fail every turn; run on the session's own model instead.
+      const offered = parseAvailableModels(created).map((option) => option.id);
+      const usable = offered.length === 0 || offered.includes(request.model);
+      try {
+        if (!usable) throw new Error('not one of this session\'s models');
+        await this.request('session/set_model', { sessionId, modelId: request.model },
+          remainingTimeout(request.deadlineAt, this.config.turnTimeoutMs),
+          { allowFallbackToCold: true, onTimeout: () => this.dispose() });
+      } catch (error) {
+        // Both sources are Errors: the unlisted-model check above and a rejected request.
+        if (!INVALID_MODEL.test((error as Error).message)) throw error;
+        modelFallback = { requested: request.model, used: currentModelOf(created) };
+        request.onNotice?.(`⚠️ Model ${request.model} is not available in this CLI session; using ${modelFallback.used ?? 'its default model'} instead.`);
+      }
     }
     const turn: ActiveTurn = {
       generation: ++this.turnGeneration,
@@ -319,6 +342,7 @@ export class AcpClient {
         sessionId,
         stopReason: stopReasonOf(result),
         usage: usageOf(result),
+        ...(modelFallback ? { modelFallback } : {}),
       };
     } finally {
       if (this.active?.generation === turn.generation) {
