@@ -179,6 +179,20 @@ export interface PullRequestPreview {
   compare: CompareLink | null;
 }
 
+/** A file the session created or edited. */
+export interface SessionFile {
+  /** Absolute path, `/`-separated. */
+  path: string;
+  name: string;
+  /** Inside the session's folder (otherwise e.g. the CLI's own session-state folder). */
+  insideFolder: boolean;
+}
+
+export interface SessionFileList {
+  cwd: string;
+  files: SessionFile[];
+}
+
 /** A file's current content for a rendered preview. */
 export interface PreviewFileContent {
   path: string;
@@ -229,6 +243,14 @@ export interface WorkingChangesService {
   previewDiff(sessionId: string, path: string): Promise<PreviewFileDiff>;
   /** The file's current content in the checkout, for rendering a preview (Markdown, HTML, images). */
   previewContent(sessionId: string, path: string): Promise<PreviewFileContent>;
+  /** Files the session created or edited, wherever they are (inside the checkout or not). */
+  sessionFiles(sessionId: string): Promise<SessionFileList>;
+  /**
+   * A file's current content, by absolute path or relative to the session's
+   * folder. Only files inside the session's folder, or files the session itself
+   * created or edited, can be read.
+   */
+  sessionFileContent(sessionId: string, path: string): Promise<PreviewFileContent>;
   /** The pull request preview split into per-file patches, for change analysis. */
   previewEntries(sessionId: string): Promise<PreviewEntries>;
 }

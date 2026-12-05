@@ -20,7 +20,9 @@ import { SessionHistoryPane } from './session-history-pane.js';
 import { tabScrollDelta } from '../../lib/tab-scroll.js';
 import { PreviewPane } from './preview-panel.js';
 import { ChangeGraphPane, CodeGraphPane } from './session-graphs-panel.js';
+import { SessionFileView } from './session-file-view.js';
 import { desktopBridge } from '../../lib/desktop-bridge.js';
+import { isStringList, publishScreen, subscribeWorkspaceActions, takeWorkspaceActions, withCodeGraphSession } from '../../lib/ide-commands.js';
 import { isPoppableTab, type PoppableTab } from './tab-popout.js';
 import { ErrorBoundary } from '../../components/error-boundary.js';
 import { ViewSkeleton } from '../../components/view-skeleton.js';
@@ -48,6 +50,9 @@ import {
   setWorkspaceSplit,
   changesTabId,
   changesTabLabel,
+  fileTabId,
+  fileTabLabel,
+  type FileTabMode,
   sessionViewLabel,
   type SessionViewMode,
   openWorkspaceTabBeside,
@@ -611,6 +616,47 @@ export function WorkspaceView({
     });
   }
 
+  /** Opens a file the session made beside its console, or in its own window. */
+  function openSessionFile(session: Session, path: string, mode?: FileTabMode, popOut?: boolean) {
+    const tab: WorkspaceTab = {
+      kind: 'file', id: fileTabId(session.id, path), label: fileTabLabel(path), session, path, ...(mode ? { mode } : {}),
+    };
+    if (popOut && desktopBridge()?.windows?.popOut) {
+      void desktopBridge()?.windows?.popOut?.({ tab, label: tab.label });
+      return;
+    }
+    setTabState((prev) => {
+      if (fullscreen && !fullscreenSplit) return openWorkspaceTab(prev, tab);
+      const console = prev.tabs.find((candidate) => candidate.kind === 'session' && candidate.session.id === session.id)
+        ?? { kind: 'session' as const, id: session.id, label: session.name?.trim() || names[session.id]?.trim() || 'Session', session };
+      return openWorkspaceTabBeside(prev, tab, console);
+    });
+  }
+
+  const [codeGraphSessions, setCodeGraphSessions] = usePersistentState<string[]>('cw-code-graph-sessions', [], {
+    validate: isStringList,
+  });
+  const openChangesRef = useRef(openChanges);
+  openChangesRef.current = openChanges;
+  const openFileRef = useRef(openSessionFile);
+  openFileRef.current = openSessionFile;
+  // Console commands (open a file, a session view) queue work here; it is taken
+  // on mount too, so a command sent before the workspace was shown still lands.
+  useEffect(() => {
+    const drain = () => {
+      for (const action of takeWorkspaceActions()) {
+        if (action.type === 'open-file') {
+          openFileRef.current(action.session, action.path, action.mode, action.popOut);
+          continue;
+        }
+        if (action.view === 'code-graph') setCodeGraphSessions((prev) => withCodeGraphSession(prev, action.session.id));
+        openChangesRef.current(action.session, action.path ?? null, action.view === 'changes' ? undefined : action.view);
+      }
+    };
+    drain();
+    return subscribeWorkspaceActions(drain);
+  }, [setCodeGraphSessions]);
+
   const selectChangesPath = useCallback((tabId: string, path: string | null) => {
     setTabState((prev) => {
       const tab = prev.tabs.find((item) => item.id === tabId);
@@ -876,8 +922,19 @@ export function WorkspaceView({
   const active = tabs.find((t) => t.id === activeId) ?? null;
   const activeSession = active?.kind === 'session' || active?.kind === 'changes' ? active.session : null;
   const activeSessionId = activeSession?.id ?? null;
+  // A PR console (its feature runs in the PR worktree) always has the Code graph
+  // of the PR's changes; other consoles get one only when the console asks for it.
+  const activeIsPrConsole = Boolean(activeSession
+    && knownFeatures.current.find((feature) => feature.id === activeSession.featureId)?.checkoutPath);
+  const showCodeGraph = Boolean(activeSession && (activeIsPrConsole || codeGraphSessions.includes(activeSession.id)));
   const splitId = fullscreen && !fullscreenSplit ? null : tabState.splitId ?? null;
   const splitTab = splitId ? tabs.find((t) => t.id === splitId) ?? null : null;
+  useEffect(() => {
+    publishScreen({
+      activeTab: activeId ?? null, splitTab: splitId,
+      tabs: tabs.map((tab) => ({ id: tab.id, kind: tab.kind, label: tab.label })),
+    });
+  }, [tabs, activeId, splitId]);
   // Recently viewed consoles stay mounted (parked and hidden) so switching tabs
   // never tears down their connection and replays them from scratch.
   if (active?.kind === 'session' && recentConsoles.current[0] !== active.id) {
@@ -990,6 +1047,17 @@ export function WorkspaceView({
                   : <ChangesView key={tab.session.id} session={tab.session} path={tab.path}
                     liveSignal={liveSignal} onSelectPath={(path) => selectChangesPath(tab.id, path)} />}
           </Suspense>
+        </ErrorBoundary>
+      );
+    }
+    if (tab.kind === 'file') {
+      return (
+        <ErrorBoundary label={tab.label}>
+          <SessionFileView key={tab.id} session={tab.session} path={tab.path} mode={tab.mode}
+            liveSignal={live.fileChangesBySession[tab.session.id] ?? 0}
+            onModeChange={(mode) => setTabState((prev) => ({ ...prev,
+              tabs: prev.tabs.map((item) => (item.id === tab.id ? { ...tab, mode } : item)) }))}
+            onPopOut={canPopOut ? () => popOutTab(tab, tab.label) : undefined} />
         </ErrorBoundary>
       );
     }
@@ -1416,14 +1484,15 @@ export function WorkspaceView({
         previewPanel={activeSession ? (visible) => (
           <PreviewPane key={activeSession.id} sessionId={activeSession.id} active={visible}
             liveSignal={live.fileChangesBySession[activeSession.id] ?? 0}
-            onOpen={(path) => openChanges(activeSession, path, 'preview')} />
+            onOpen={(path) => openChanges(activeSession, path, 'preview')}
+            onOpenFile={(path) => openSessionFile(activeSession, path)} />
         ) : undefined}
         changeGraphPanel={activeSession ? (visible) => (
           <ChangeGraphPane key={activeSession.id} sessionId={activeSession.id} active={visible}
             liveSignal={live.fileChangesBySession[activeSession.id] ?? 0}
             onOpen={(path) => openChanges(activeSession, path, 'change-graph')} />
         ) : undefined}
-        codeGraphPanel={activeSession ? (visible) => (
+        codeGraphPanel={activeSession && showCodeGraph ? (visible) => (
           <CodeGraphPane key={activeSession.id} sessionId={activeSession.id} active={visible}
             liveSignal={live.fileChangesBySession[activeSession.id] ?? 0}
             onOpen={(id) => openChanges(activeSession, id, 'code-graph')} />

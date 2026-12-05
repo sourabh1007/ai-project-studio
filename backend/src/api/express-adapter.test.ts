@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { Request, Response, Router } from 'express';
-import { toExpressHandler, mountRoutes } from './express-adapter.js';
+import { toExpressHandler, mountRoutes, SLOW_REQUEST_MS } from './express-adapter.js';
 import { NotFoundError } from '../kernel/error-types.js';
 import type { HttpHandler, Route } from './http-contract.js';
 
@@ -121,13 +121,45 @@ describe('toExpressHandler', () => {
       expect(res.payload).toEqual({
         error: { kind: 'internal', message: 'Internal server error' },
       });
-      expect(error).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledTimes(2);
       expect(error.mock.calls[0][0]).toBe('Unhandled error while serving request');
       expect(error.mock.calls[0][1]).toMatchObject({
         method: 'get',
         path: '/skills',
         message: 'SQLITE_BUSY: database is locked',
       });
+      expect(error.mock.calls[1]).toEqual(['Request failed', expect.objectContaining({
+        status: 500, route: '/skills', error: { kind: 'internal', message: 'SQLITE_BUSY: database is locked' } })]);
+    });
+
+    it('logs request activity with a request id, status, duration and error detail', async () => {
+      const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+      const fault = { logger, method: 'get', path: '/things/:id' };
+      const req = (method: string, headers: Record<string, string> = {}) => Object.assign(fakeReq(), {
+        method, headers, originalUrl: '/api/things/1' }) as unknown as Request;
+      const res = () => Object.assign(fakeRes(), { setHeader: vi.fn() });
+      const ok = res();
+      await toExpressHandler(() => ({ status: 200, body: 1 }), fault)(req('GET', { 'x-request-id': 'ui-7' }), ok as unknown as Response);
+      expect(ok.setHeader).toHaveBeenCalledWith('x-request-id', 'ui-7');
+      expect(logger.debug).toHaveBeenCalledWith('Request completed', expect.objectContaining({
+        requestId: 'ui-7', method: 'GET', status: 200, url: '/api/things/1' }));
+      await toExpressHandler(() => ({ status: 201, body: 1 }), fault)(req('POST'), res() as unknown as Response);
+      expect(logger.info).toHaveBeenCalledWith('Request completed', expect.objectContaining({ method: 'POST', status: 201 }));
+      await toExpressHandler(() => {
+        throw Object.assign(new NotFoundError('missing'), { cause: new Error('row gone', { cause: 'disk' }) });
+      }, fault)(req('GET'), res() as unknown as Response);
+      expect(logger.warn).toHaveBeenCalledWith('Request rejected', expect.objectContaining({
+        status: 404, error: { kind: 'not_found', message: 'missing', causes: ['Error: row gone', 'disk'] } }));
+      const slow = vi.spyOn(Date, 'now').mockReturnValueOnce(0).mockReturnValue(SLOW_REQUEST_MS);
+      await toExpressHandler(() => ({ status: 200, body: 1 }), fault)(req('GET'), res() as unknown as Response);
+      slow.mockRestore();
+      expect(logger.info).toHaveBeenLastCalledWith('Request completed', expect.objectContaining({ durationMs: SLOW_REQUEST_MS }));
+      const gone = res();
+      const pending = toExpressHandler(async () => { await Promise.resolve(); return { status: 200, body: 1 }; }, fault)(
+        req('GET'), gone as unknown as Response);
+      gone.emit('close');
+      await pending;
+      expect(logger.info).toHaveBeenLastCalledWith('Request abandoned by the caller', expect.objectContaining({ status: null }));
     });
 
     it('does not report an expected app error as a fault', async () => {
@@ -160,6 +192,15 @@ describe('toExpressHandler', () => {
     });
 
     it('still serves when no fault logger is wired', async () => {
+      const logger = { error: vi.fn() };
+      await toExpressHandler(() => {
+        throw new Error('wrapped', { cause: new Error('root') });
+      }, { logger, method: 'get', path: '/x' })(fakeReq(), fakeRes() as unknown as Response);
+      expect(logger.error.mock.calls[0][1]).toMatchObject({ causes: ['Error: root'] });
+      await toExpressHandler(() => {
+        throw 'plain';
+      }, { logger, method: 'get', path: '/x' })(fakeReq(), fakeRes() as unknown as Response);
+      expect(logger.error.mock.calls.at(-1)?.[1]).toMatchObject({ error: { kind: 'internal', message: 'plain' } });
       const res = fakeRes();
       await toExpressHandler(() => {
         throw new Error('boom');
@@ -211,7 +252,7 @@ describe('mountRoutes', () => {
     }], { error });
     await mounted[0](fakeReq(), fakeRes() as unknown as Response);
 
-    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(2);
     expect(error.mock.calls[0][1]).toMatchObject({
       method: 'get',
       path: '/features/:id/sessions',

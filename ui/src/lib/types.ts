@@ -1643,6 +1643,18 @@ export interface PreviewFileContent {
   encoding: 'utf8' | 'base64';
 }
 
+/** A file a session created or edited, inside or outside its folder. */
+export interface SessionTouchedFile {
+  path: string;
+  name: string;
+  insideFolder: boolean;
+}
+
+export interface SessionFileList {
+  cwd: string;
+  files: SessionTouchedFile[];
+}
+
 export interface PreviewFileDiff {
   path: string;
   hunks: WorkingHunk[];

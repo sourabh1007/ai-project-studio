@@ -15096,7 +15096,7 @@ body.is-resizing .history-pane {
   min-height: 0;
   min-width: 0;
   width: 100%;
-  max-width: 1200px;
+  max-width: 1400px;
   margin-inline: auto;
   overflow: auto;
   padding: 0 var(--space-1) 60px 0;
@@ -15356,7 +15356,7 @@ body.is-resizing .history-pane {
 .rb-header-main { flex: 1 1 320px; min-width: 0; }
 .rb-page > .rb-header,
 .rb-page > .rb-review-status,
-.rb-page > .rb-analyzing { width: 100%; max-width: 1200px; margin-inline: auto; box-sizing: border-box; }
+.rb-page > .rb-analyzing { width: 100%; max-width: 1400px; margin-inline: auto; box-sizing: border-box; }
 .rb-review-status {
   flex: 0 0 auto;
   min-height: 0;

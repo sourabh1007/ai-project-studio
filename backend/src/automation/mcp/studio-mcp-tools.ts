@@ -344,3 +344,71 @@ export function registerStudioMcpTools(
     async () => asToolResult(await handlers.listAutomations({})),
   );
 }
+
+/** The parts of an IDE capability the MCP server needs to expose it as a tool. */
+export interface IdeToolCapability {
+  id: string;
+  title: string;
+  description: string;
+  enabled: boolean;
+  requiresApproval: boolean;
+  params: Record<string, { type: 'string' | 'number' | 'boolean'; description: string; required?: boolean; enum?: readonly string[] }>;
+}
+
+function paramSchema(param: IdeToolCapability['params'][string]): z.ZodTypeAny {
+  const base = param.enum && param.enum.length > 0
+    ? z.enum(param.enum as [string, ...string[]])
+    : param.type === 'number' ? z.number() : param.type === 'boolean' ? z.boolean() : z.string();
+  const described = base.describe(param.description);
+  return param.required ? described : described.optional();
+}
+
+/** Reads the IDE's console-control capabilities; none when the IDE does not offer them. */
+export async function fetchIdeCapabilities(api: StudioApiClient): Promise<IdeToolCapability[]> {
+  try {
+    const list = await api.request({ method: 'GET', path: '/ide/capabilities' }) as { capabilities?: IdeToolCapability[] } | null;
+    return Array.isArray(list?.capabilities) ? list.capabilities : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Exposes every IDE capability as a typed `ide_<id>` tool so the console can
+ * drive the IDE (open files and previews, switch pages, start reviews...). The
+ * IDE enforces the user's on/off switches and approvals on every call, so a
+ * switched-off capability answers with how to switch it back on.
+ */
+export function registerIdeControlTools(
+  server: ToolRegistrar,
+  api: StudioApiClient,
+  capabilities: readonly IdeToolCapability[],
+  origin = envOrigin(process.env),
+): void {
+  for (const capability of capabilities) {
+    const notes = [
+      capability.requiresApproval ? 'The user must approve this in the IDE before it runs.' : '',
+      capability.enabled ? '' : 'Currently switched off by the user in Settings › Console control.',
+    ].filter(Boolean).join(' ');
+    server.registerTool(
+      `ide_${capability.id}`,
+      {
+        description: `AI Project Studio IDE: ${capability.description}${notes ? ` ${notes}` : ''}`,
+        inputSchema: Object.fromEntries(Object.entries(capability.params).map(([name, param]) => [name, paramSchema(param)])),
+      },
+      async (args) => asToolResult(await api.request({
+        method: 'POST',
+        path: '/ide/commands',
+        body: { command: capability.id, args, ...(origin ? { origin } : {}) },
+      })),
+    );
+  }
+  server.registerTool(
+    'ide_capabilities',
+    {
+      description: 'List what this console can control in the AI Project Studio IDE, with each capability\'s on/off switch and whether it needs the user\'s approval.',
+      inputSchema: {},
+    },
+    async () => asToolResult(await api.request({ method: 'GET', path: '/ide/capabilities' })),
+  );
+}

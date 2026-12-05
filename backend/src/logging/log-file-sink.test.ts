@@ -146,6 +146,18 @@ describe('formatLogLine', () => {
     });
   });
 
+  it('writes errors with their message, stack, own fields and cause instead of {}', () => {
+    const root = Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    const failure = new Error('Usage tailer failed', { cause: root });
+    const bare = Object.assign(new Error('no stack'), { stack: undefined });
+    const line = formatLogLine({ level: 'error', message: 'failed', data: failure }, at);
+    const parsed = JSON.parse(line);
+    expect(parsed.data).toMatchObject({ name: 'Error', message: 'Usage tailer failed', stack: expect.stringContaining('Usage tailer failed'),
+      cause: { name: 'Error', message: 'disk full', code: 'ENOSPC' } });
+    expect(JSON.parse(formatLogLine({ level: 'error', message: 'bare', data: { error: bare } }, at)).data.error)
+      .toEqual({ name: 'Error', message: 'no stack' });
+  });
+
   it('serializes invalid dates as null', () => {
     const line = formatLogLine(
       { level: 'info', message: 'invalid-date', data: { when: new Date(Number.NaN) } },

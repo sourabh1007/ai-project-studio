@@ -223,6 +223,37 @@ describe('working changes (real git)', { timeout: 60_000 }, () => {
     await expect(s.previewContent('s1', '../outside.md')).rejects.toThrow();
   });
 
+  it('lists the files a session touched and reads them when inside its folder or touched by it', async () => {
+    const r = repo();
+    const outside = mkdtempSync(join(tmpdir(), 'wc-outside-'));
+    roots.push(outside);
+    const deck = join(outside, 'deck.html');
+    writeFileSync(deck, '<h1>Deck</h1>');
+    writeFileSync(join(outside, 'secret.txt'), 'no');
+    writeFileSync(join(outside, 'chart.png'), Buffer.from([1, 2, 3]));
+    writeFileSync(join(outside, 'big.md'), 'x'.repeat(50));
+    const touched = [deck, deck.toUpperCase(), r.file('app.txt'), join(outside, 'chart.png'), join(outside, 'big.md'), join(outside, 'gone.md')];
+    const s = service(r.root, {}, touched);
+    const list = await s.sessionFiles('s1');
+    expect(list.cwd).toBe(r.root);
+    expect(list.files.map((file) => [file.name, file.insideFolder])).toEqual(expect.arrayContaining([['app.txt', true], ['chart.png', false], ['deck.html', false]]));
+    expect(new Set(list.files.map((file) => file.path.toLowerCase())).size).toBe(list.files.length);
+    expect(await s.sessionFileContent('s1', deck)).toMatchObject({ exists: true, content: '<h1>Deck</h1>', encoding: 'utf8' });
+    expect(await s.sessionFileContent('s1', 'app.txt')).toMatchObject({ exists: true, encoding: 'utf8' });
+    expect(await s.sessionFileContent('s1', join(outside, 'chart.png'))).toMatchObject({ content: 'AQID', encoding: 'base64' });
+    expect(await s.sessionFileContent('s1', join(outside, 'gone.md'))).toMatchObject({ exists: false, content: '' });
+    const capped = service(r.root, { config: { ...workingChangesDefaults, statusCacheMs: 0, maxDocumentBytes: 10 } }, touched);
+    expect(await capped.sessionFileContent('s1', join(outside, 'big.md'))).toMatchObject({ exists: true, tooLarge: true });
+    await expect(s.sessionFileContent('s1', join(outside, 'secret.txt'))).rejects.toThrow(/files the session created or edited/);
+    await expect(s.sessionFileContent('s1', '../escape.txt')).rejects.toBeInstanceOf(ValidationError);
+    await expect(s.sessionFileContent('s1', '')).rejects.toThrow('A file path is required.');
+    await expect(s.sessionFiles('gone')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(s.sessionFileContent('gone', 'a.md')).rejects.toBeInstanceOf(NotFoundError);
+    const twins = await service(r.root, {}, [join(outside, 'b', 'deck.html'), join(outside, 'a', 'deck.html')]).sessionFiles('s1');
+    expect(twins.files.map((file) => file.path)).toEqual([join(outside, 'a', 'deck.html'), join(outside, 'b', 'deck.html')].map((path) => path.replace(/\\/g, '/')));
+    const removedFolder = join(outside, 'removed');
+    expect(await service(removedFolder, {}, []).sessionFileContent('s1', 'notes.md')).toMatchObject({ exists: false });
+  });
   it('shows Word documents in the PR preview as extracted text', async () => {
 
     const r = repo((_git, root) => writeFileSync(join(root, 'spec.docx'), Buffer.from([0, 0x50, 0x4b, 0x01])));

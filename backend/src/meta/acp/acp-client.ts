@@ -16,6 +16,7 @@ import {
   type AcpAgentRequest,
 } from './acp-protocol.js';
 import { parseAvailableModels } from '../model-catalog/model-catalog-parser.js';
+import type { MetaModelOption } from '../model-catalog/model-catalog-contract.js';
 
 /**
  * The minimal process surface the ACP client drives: a live `copilot --acp`
@@ -45,6 +46,11 @@ export interface AcpClientConfig {
   turnTimeoutMs: number;
   /** Grace period (ms) to wait for cancellation before killing the process. */
   cancelGraceMs?: number;
+  /**
+   * Receives the models each new session really offers (`session/new`), so the
+   * selectable catalog follows the live CLI instead of a static guess.
+   */
+  onModels?: (models: MetaModelOption[]) => void;
 }
 
 /** Token accounting reported by a completed turn, when present. */
@@ -259,24 +265,30 @@ export class AcpClient {
    * catalog (`models.availableModels`), which the model-catalog probe reads.
    */
   async newSession(cwd?: string): Promise<Record<string, unknown> | null> {
-    return this.request(
+    return this.reportModels(await this.request(
       'session/new',
       { cwd, mcpServers: [] },
       this.config.turnTimeoutMs,
       { allowFallbackToCold: true, onTimeout: () => this.dispose() },
-    );
+    ));
+  }
+
+  private reportModels(result: Record<string, unknown> | null): Record<string, unknown> | null {
+    const models = parseAvailableModels(result);
+    if (models.length > 0) this.config.onModels?.(models);
+    return result;
   }
 
   /** Runs a single prompt as a fresh session and returns its response text. */
   async runTurn(request: AcpTurnRequest): Promise<AcpTurnResult> {
     const prepared = this.prepared;
     this.prepared = null;
-    const created = prepared && prepared.cwd === request.cwd ? prepared.result : await this.request(
+    const created = prepared && prepared.cwd === request.cwd ? prepared.result : this.reportModels(await this.request(
       'session/new',
       { cwd: request.cwd, mcpServers: [] },
       remainingTimeout(request.deadlineAt, this.config.turnTimeoutMs),
       { allowFallbackToCold: true, onTimeout: () => this.dispose() },
-    );
+    ));
     const sessionId = sessionIdOf(created);
     if (!sessionId) {
       this.dispose();

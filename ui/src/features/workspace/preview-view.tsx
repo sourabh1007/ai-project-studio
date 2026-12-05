@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ViewType } from 'react-diff-view';
 import { useApi } from '../../app/api-context.js';
 import { Button } from '../../components/ui.js';
@@ -8,7 +8,7 @@ import { usePersistentState } from '../../hooks/use-persistent-state.js';
 import { useIncludeTests } from './tests-toggle.js';
 import { CHANGE_KIND, documentHunks, splitPath } from '../../lib/working-changes.js';
 import type { PreviewFile, PreviewFileContent, PreviewFileDiff, Session } from '../../lib/types.js';
-import { PREVIEW_SCALE, previewDataUrl, previewKind, scaledHtml, stepPreviewScale, type PreviewKind } from '../../lib/file-preview.js';
+import { PREVIEW_SCALE, previewDataUrl, previewKind, sameContent, scaledHtml, stepPreviewScale, type PreviewKind } from '../../lib/file-preview.js';
 import { renderMarkdownComment } from '../../lib/markdown.js';
 import { FileDiffPanel, HunkGroup } from './changes-view.js';
 import { CommitBox, UndoBar } from './changes-panel.js';
@@ -75,19 +75,29 @@ function PreviewDiffPanel({ sessionId, file, revision }: { sessionId: string; fi
  * sandboxed frame (no scripts), SVG and images inline. The text size can be
  * made smaller or larger and is remembered.
  */
-function RenderedPreview({ sessionId, path, kind, revision }: { sessionId: string; path: string; kind: PreviewKind; revision: number }) {
+export function RenderedPreview({ sessionId, path, kind, revision, load, actions, allowScripts = false }: {
+  sessionId: string; path: string; kind: PreviewKind; revision: number;
+  /** Reads the file; defaults to the pull request preview's copy. */
+  load?: (sessionId: string, path: string) => Promise<PreviewFileContent>;
+  actions?: ReactNode;
+  /** Lets HTML run its scripts (slides, charts) in an isolated, origin-less frame. */
+  allowScripts?: boolean;
+}) {
   const api = useApi();
   const [scale, setScale] = usePersistentState<number>('cw-preview-text-scale', PREVIEW_SCALE.default);
   const [state, setState] = useState<{ content: PreviewFileContent | null; error: string | null } | null>(null);
+  const read = load ?? api.getPreviewFileContent;
 
   useEffect(() => {
     let cancelled = false;
-    api.getPreviewFileContent(sessionId, path).then(
-      (content) => { if (!cancelled) setState({ content, error: null }); },
+    read(sessionId, path).then(
+      // An unchanged file keeps its state object, so a live refresh never reloads the frame.
+      (content) => { if (!cancelled) setState((previous) => (previous?.content && !previous.error && sameContent(previous.content, content)
+        ? previous : { content, error: null })); },
       (cause) => { if (!cancelled) setState((previous) => ({ content: previous?.content ?? null, error: errorText(cause) })); },
     );
     return () => { cancelled = true; };
-  }, [api, sessionId, path, revision]);
+  }, [read, sessionId, path, revision]);
 
   const markdown = useMemo(() => (kind === 'markdown' && state?.content?.exists ? renderMarkdownComment(state.content.content) : ''),
     [kind, state?.content]);
@@ -104,6 +114,7 @@ function RenderedPreview({ sessionId, path, kind, revision }: { sessionId: strin
           <button type="button" aria-label="Larger text" title="Larger text" disabled={scale >= PREVIEW_SCALE.max}
             onClick={() => setScale(stepPreviewScale(scale, 1))}>A+</button>
         </span>
+        {actions}
       </div>
       {state.error && <p role="alert" className="changes-error">{content ? `Showing the last preview: ${state.error}` : state.error}</p>}
       <div className="changes-diff-scroll rendered-preview-scroll">
@@ -113,7 +124,7 @@ function RenderedPreview({ sessionId, path, kind, revision }: { sessionId: strin
           kind === 'markdown'
             ? <div className="rendered-doc" style={{ fontSize: `${scale}%` }} dangerouslySetInnerHTML={{ __html: markdown }} />
             : kind === 'html'
-              ? <iframe className="rendered-frame" title={`Preview of ${splitPath(path).name}`} sandbox="" srcDoc={scaledHtml(content.content, scale)} />
+              ? <iframe className="rendered-frame" title={`Preview of ${splitPath(path).name}`} sandbox={allowScripts ? 'allow-scripts' : ''} srcDoc={scaledHtml(content.content, scale)} />
               : <img className="rendered-image" alt={`Preview of ${splitPath(path).name}`} src={previewDataUrl(path, content.content)}
                 style={{ width: `${scale}%` }} />
         )}

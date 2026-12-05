@@ -32,13 +32,28 @@ export type WorkspaceTab =
    * request preview, Change graph or Code graph. `path` is the file (or, for
    * the Code graph, project) in focus.
    */
-  | { kind: 'changes'; id: string; label: string; session: Session; path: string | null; mode?: SessionViewMode };
+  | { kind: 'changes'; id: string; label: string; session: Session; path: string | null; mode?: SessionViewMode }
+  /** A file the session made or edits (a deck, a report...), shown live beside the console. */
+  | { kind: 'file'; id: string; label: string; session: Session; path: string; mode?: FileTabMode };
+
+export type FileTabMode = 'preview' | 'source';
+
+/** One file tab per session and path; the session id keeps the same path in two sessions apart. */
+export function fileTabId(sessionId: string, path: string): string {
+  return `file:${sessionId}:${path.replace(/\\/g, '/')}`;
+}
+
+/** The file name shown on a file tab. */
+export function fileTabLabel(path: string): string {
+  const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  return normalized.slice(normalized.lastIndexOf('/') + 1) || normalized;
+}
 
 /** Session views opened beside the console from the right panel. */
 export type SessionViewMode = 'preview' | 'change-graph' | 'code-graph';
 
 const SESSION_VIEW_LABELS: Record<SessionViewMode, string> = {
-  preview: 'PR preview',
+  preview: 'Preview',
   'change-graph': 'Change graph',
   'code-graph': 'Code graph',
 };
@@ -225,6 +240,8 @@ function isWorkspaceTab(value: unknown): value is WorkspaceTab {
       return isRepository(value.repo);
     case 'changes':
       return isSession(value.session) && isNullableString(value.path) && (value.mode === undefined || (isString(value.mode) && Object.hasOwn(SESSION_VIEW_LABELS, value.mode)));
+    case 'file':
+      return isSession(value.session) && isString(value.path) && (value.mode === undefined || value.mode === 'preview' || value.mode === 'source');
     default:
       return false;
   }
@@ -357,7 +374,7 @@ export function openWorkspaceTabBeside(
  */
 export function activateWorkspaceTab(state: WorkspaceTabsState, id: string): WorkspaceTabsState {
   const tab = state.tabs.find((candidate) => candidate.id === id);
-  const console = tab?.kind === 'changes' && tab.mode !== undefined
+  const console = (tab?.kind === 'changes' && tab.mode !== undefined) || tab?.kind === 'file'
     ? state.tabs.find((candidate) => candidate.kind === 'session' && candidate.session.id === tab.session.id)
     : undefined;
   if (console) return buildState(state.tabs, console.id, id);
@@ -615,6 +632,9 @@ function reconcileTab(
   const session = sessions.get(tab.session.id);
   if (!session) {
     return null;
+  }
+  if (tab.kind === 'file') {
+    return { ...tab, session };
   }
   if (tab.kind === 'changes') {
     return { ...tab, session, label: changesTabLabel(session.name?.trim() || null, tab.label, tab.mode) };

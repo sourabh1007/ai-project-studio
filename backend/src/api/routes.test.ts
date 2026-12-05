@@ -153,6 +153,15 @@ describe('createApiRoutes', () => {
     expect(without.some((route) => route.path === '/sessions/:sessionId/graphs/code')).toBe(false);
     expect(createApiRoutes(deps()).some((route) => route.path === '/sessions/:sessionId/changes')).toBe(true);
   });
+  it('registers console control routes only when the service is injected', () => {
+    const clientLogs = createApiRoutes(deps()).find((route) => route.path === '/client-logs')!;
+    expect(clientLogs.handler({ params: {}, query: {}, headers: {}, body: { entries: [] } })).toEqual({ status: 200, body: { logged: 0 } });
+    expect(createApiRoutes(deps()).some((route) => route.path === '/ide/commands')).toBe(false);
+    expect(createApiRoutes({ ...deps(), ideControl: {} as never }).some((route) => route.path === '/ide/commands')).toBe(true);
+    expect(createApiRoutes(deps()).some((route) => route.path === '/terminal/startup-answers')).toBe(false);
+    expect(createApiRoutes({ ...deps(), startupAnswers: { read: () => [], save: (answers) => answers } })
+      .some((route) => route.path === '/terminal/startup-answers')).toBe(true);
+  });
   it('registers source-aware skill usage routes when their store is injected', () => {
     const routes = createApiRoutes({
       ...deps(), skillUsage: { usage: {} as never, config: { maxEvents: 5000 } },
@@ -233,6 +242,8 @@ describe('createApiRoutes', () => {
       'get /sessions/:sessionId/changes/preview',
       'get /sessions/:sessionId/changes/preview/diff',
       'get /sessions/:sessionId/changes/preview/content',
+      'get /sessions/:sessionId/changes/session-files',
+      'get /sessions/:sessionId/changes/session-files/content',
       'post /sessions/:sessionId/changes/hunk',
       'post /sessions/:sessionId/changes/file',
       'post /sessions/:sessionId/changes/files',
@@ -335,6 +346,7 @@ describe('createApiRoutes', () => {
       'post /subagents/:id/complete',
       'post /subagents/:id/fail',
       'delete /automations/:id',
+      'post /client-logs',
       'get /config',
       'put /config/:namespace',
       'delete /config/:namespace',

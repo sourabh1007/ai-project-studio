@@ -2,6 +2,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   createStudioApiClient,
+  fetchIdeCapabilities,
+  registerIdeControlTools,
   registerStudioMcpTools,
 } from './studio-mcp-tools.js';
 import { watchForParentExit } from './studio-mcp-lifecycle.js';
@@ -36,13 +38,12 @@ const server = new McpServer({
   version: '0.1.0',
 });
 
-registerStudioMcpTools(
-  server,
-  createStudioApiClient({
-    baseUrl: apiBase,
-    controlToken,
-    fetch,
-  }),
-);
+const api = createStudioApiClient({
+  baseUrl: apiBase,
+  controlToken,
+  fetch,
+});
+registerStudioMcpTools(server, api);
+registerIdeControlTools(server, api, await fetchIdeCapabilities(api));
 
 await server.connect(new StdioServerTransport());

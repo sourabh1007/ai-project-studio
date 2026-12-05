@@ -23,6 +23,7 @@ turn. See [provider safety](../adding-a-provider.md#headless-tool-isolation).
 | [Bug Bash](bug-bash.md) | Attach the Bug Bash agent: generate edge-case test scenarios, run them across a parallel tester team, and report what breaks. |
 | [Monitors & Automations](automations.md) | Background monitors that run checks on an interval, evaluate conditions, and fire actions or tracked subagents. |
 | [MCP servers](mcp-servers.md) | Source-scoped configuration, read-only provenance, and supported tool inspection. |
+| [Console control](console-control.md) | Let AI consoles drive the IDE (open files and previews, switch pages, start reviews) with per-capability switches, approvals, Ctrl+Click links and saved answers to CLI setup questions. |
 | [Usage & cost](usage-and-cost.md) | Live credit/token/cost meters, feature dashboards, and IDE AI attribution. |
 
 ## The app at a glance

@@ -296,6 +296,18 @@ function appendJsonValue(
     appendSentinelString(state, 'custom-tojson-omitted');
     return;
   }
+  if (value instanceof Error) {
+    // An Error's message, stack and cause are not enumerable, so it would
+    // otherwise be written as `{}` and the failure it describes lost.
+    appendJsonValue(state, {
+      ...(value as unknown as Record<string, unknown>),
+      name: value.name,
+      message: value.message,
+      ...(value.stack === undefined ? {} : { stack: value.stack }),
+      ...(value.cause === undefined ? {} : { cause: value.cause }),
+    }, depth, ctx);
+    return;
+  }
   if (value instanceof Date) {
     appendJsonPart(
       state,

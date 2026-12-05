@@ -1194,6 +1194,14 @@ describe('createApiClient', () => {
     await client.getPullRequestPreview('s1');
     await client.getPreviewFileDiff('s1', 'a b.ts');
     await client.getPreviewFileContent('s1', 'docs/a b.md');
+    await client.getSessionFileList('s1');
+    await client.getSessionFileContent('s1', 'C:/x/deck.html');
+    await client.getIdeCapabilities();
+    await client.getStartupAnswers();
+    await client.saveStartupAnswers([]);
+    await client.updateIdeCapabilities({ commands: { navigate: false } });
+    await client.acknowledgeIdeCommand('c 1');
+    await client.completeIdeCommand('c1', { status: 'done', message: 'ok' });
     await client.getSessionChangeGraph('s1');
     await client.explainSessionChange('s1', 'a.cs');
     await client.getSessionCodeGraph('s1');
@@ -1210,6 +1218,14 @@ describe('createApiClient', () => {
       'GET /api/sessions/s1/changes/preview',
       'GET /api/sessions/s1/changes/preview/diff?path=a%20b.ts',
       'GET /api/sessions/s1/changes/preview/content?path=docs%2Fa%20b.md',
+      'GET /api/sessions/s1/changes/session-files',
+      'GET /api/sessions/s1/changes/session-files/content?path=C%3A%2Fx%2Fdeck.html',
+      'GET /api/ide/capabilities',
+      'GET /api/terminal/startup-answers',
+      'PUT /api/terminal/startup-answers',
+      'PUT /api/ide/capabilities',
+      'POST /api/ide/commands/c%201/ack',
+      'POST /api/ide/commands/c1/result',
       'GET /api/sessions/s1/graphs/change',
       'POST /api/sessions/s1/graphs/change/explain',
       'GET /api/sessions/s1/graphs/code',

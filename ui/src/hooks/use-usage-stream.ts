@@ -9,6 +9,7 @@ import {
 } from '../lib/stream.js';
 import { resolveApiBase } from '../lib/api-base.js';
 import { failActivity } from '../lib/activity.js';
+import { IDE_COMMAND_EVENT, parseIdeCommand } from '../lib/ide-commands.js';
 
 const STREAM_EVENT_NAMES = [
   'session.started',
@@ -74,7 +75,14 @@ export function useUsageStream(): LiveState {
       source.addEventListener(name, handler as EventListener);
       return { name, handler };
     });
+    // Console commands are executed by the IDE command host, not the live-state reducer.
+    const onIdeCommand = (raw: MessageEvent<string>) => {
+      const command = parseIdeCommand(raw.data);
+      if (command) window.dispatchEvent(new CustomEvent(IDE_COMMAND_EVENT, { detail: command }));
+    };
+    source.addEventListener('ide.command', onIdeCommand as EventListener);
     return () => {
+      source.removeEventListener('ide.command', onIdeCommand as EventListener);
       source.removeEventListener('error', interrupted);
       source.removeEventListener('open', reconnected);
       for (const { name, handler } of handlers) {

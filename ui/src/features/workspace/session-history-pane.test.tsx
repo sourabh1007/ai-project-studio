@@ -32,26 +32,26 @@ afterEach(() => {
 });
 
 describe('prompt history search', () => {
-  it('orders Code preview, Change graph, Code graph and Prompt history tabs', () => {
+  it('orders Preview, Change graph, Code graph and Prompt history tabs', () => {
     localStorage.clear();
     render(<SessionHistoryPane sessionId="s1" previewPanel={() => <p>preview</p>}
       changeGraphPanel={(visible) => <p>change graph {String(visible)}</p>} codeGraphPanel={() => <p>code graph</p>} />);
     const tablist = screen.getByRole('tablist', { name: 'Session panel' });
-    expect(within(tablist).getAllByRole('tab').map((tab) => tab.textContent?.trim())).toEqual(['Code preview', 'Change graph', 'Code graph', 'Prompt history']);
+    expect(within(tablist).getAllByRole('tab').map((tab) => tab.textContent?.trim())).toEqual(['Preview', 'Change graph', 'Code graph', 'Prompt history']);
     fireEvent.click(within(tablist).getByRole('tab', { name: /Change graph/ }));
     expect(screen.getByText('change graph true')).toBeInTheDocument();
     fireEvent.click(within(tablist).getByRole('tab', { name: /Code graph/ }));
     expect(screen.getByText('code graph')).toBeInTheDocument();
   });
 
-  it('shows Code preview, Changes and Prompt history as header tabs, each with its own panel', async () => {
+  it('shows Preview, Changes and Prompt history as header tabs, each with its own panel', async () => {
     localStorage.clear();
     const preview = vi.fn((visible: boolean) => <p>preview {String(visible)}</p>);
     const view = render(<SessionHistoryPane sessionId="s1" previewPanel={preview} changesPanel={() => <p>changes view</p>} />);
     expect(screen.queryByText('Prompt history', { selector: '.history-pane-title' })).toBeNull();
     const tablist = screen.getByRole('tablist', { name: 'Session panel' });
     const tabs = within(tablist).getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual(['Code preview', 'Changes', 'Prompt history']);
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual(['Preview', 'Changes', 'Prompt history']);
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[2].id);
     fireEvent.click(tabs[0]);
     expect(screen.getByText('preview true')).toBeInTheDocument();
@@ -73,8 +73,8 @@ describe('prompt history search', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Collapse session panel' }));
     const rail = screen.getByRole('group', { name: 'Session panel' });
     expect(within(rail).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
-      .toEqual(['Expand session panel', 'Open Code preview', 'Open Changes', 'Open Prompt history']);
-    expect(within(rail).getByRole('button', { name: 'Open Code preview' })).toHaveAttribute('aria-pressed', 'true');
+      .toEqual(['Expand session panel', 'Open Preview', 'Open Changes', 'Open Prompt history']);
+    expect(within(rail).getByRole('button', { name: 'Open Preview' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(within(rail).getByRole('button', { name: 'Open Changes' }));
     expect(screen.getByRole('tab', { name: /Changes/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('changes view')).toBeInTheDocument();
@@ -85,10 +85,10 @@ describe('prompt history search', () => {
     view.rerender(<SessionHistoryPane sessionId="s1" changesPanel={() => <p>changes view</p>} />);
     fireEvent.click(screen.getByRole('tab', { name: /Prompt history/ }));
     expect(screen.queryByText(/preview/)).toBeNull();
-    expect(screen.queryByRole('tab', { name: /Code preview/ })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /^Preview/ })).toBeNull();
     view.rerender(<SessionHistoryPane sessionId="s1" previewPanel={preview} />);
     expect(within(screen.getByRole('tablist', { name: 'Session panel' })).queryByRole('tab', { name: /Changes/ })).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: /Code preview/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Preview/ }));
     await screen.findByText('preview true');
   });
   it('hides the fullscreen history panel completely and cancels polling without overwriting its saved normal state', async () => {

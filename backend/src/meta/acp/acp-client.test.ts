@@ -135,7 +135,8 @@ describe('AcpClient', () => {
 
   it('runs on the session model when the requested model is not offered or is rejected as invalid', async () => {
     const fake = new FakeProcess();
-    const client = new AcpClient(fake, config);
+    const seen: string[][] = [];
+    const client = new AcpClient(fake, { ...config, onModels: (models) => seen.push(models.map((model) => model.id)) });
     const notices: string[] = [];
     const offList = client.runTurn({ prompt: 'review', model: 'claude-sonnet-4.5', onNotice: (line) => notices.push(line) });
     fake.respond('session/new', { sessionId: 's1', models: { currentModelId: 'gpt-5.4', availableModels: [{ modelId: 'gpt-5.4' }] } });
@@ -154,6 +155,7 @@ describe('AcpClient', () => {
     expect(await rejected).toMatchObject({ modelFallback: { requested: 'claude-sonnet-4.5', used: null } });
     expect(notices.at(-1)).toBe('⚠️ Model claude-sonnet-4.5 is not available in this CLI session; using its default model instead.');
     expect(client.reusable).toBe(true);
+    expect(seen).toEqual([['gpt-5.4']]);
     fake.exit();
   });
 

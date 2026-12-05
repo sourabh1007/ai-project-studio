@@ -16,6 +16,12 @@ export interface ModelCatalogService {
   read(): Promise<MetaModelOption[] | null>;
   /** Forces a fetch, updating the cache; shared when already in flight. */
   refresh(): Promise<MetaModelOption[] | null>;
+  /**
+   * Records the models a live CLI session just advertised. They replace the
+   * cached catalog at once, so a stale or guessed list never outlives a session
+   * that reports the real one.
+   */
+  observe(models: MetaModelOption[]): void;
 }
 
 export interface ModelCatalogServiceDeps {
@@ -64,6 +70,11 @@ export function createModelCatalogService(
 
   return {
     refresh,
+    observe(models) {
+      if (models.length === 0) return;
+      cached = models;
+      cachedAt = deps.now();
+    },
     read() {
       if (cached === null) {
         return refresh();

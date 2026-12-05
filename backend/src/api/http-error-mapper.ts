@@ -48,16 +48,29 @@ export function toErrorResult(error: unknown): HttpResult {
  */
 export function describeUnexpectedError(
   error: unknown,
-): { name: string; message: string; stack?: string } | null {
+): { name: string; message: string; stack?: string; causes?: string[] } | null {
   if (isAppError(error)) return null;
   if (error instanceof Error) {
+    const causes = causeChain(error);
     return {
       name: error.name,
       message: error.message,
       ...(error.stack === undefined ? {} : { stack: error.stack }),
+      ...(causes.length > 0 ? { causes } : {}),
     };
   }
   // A non-Error throw (string, object, undefined) has no message or stack, but
   // is exactly the kind of fault worth seeing, so it is still described.
   return { name: typeof error, message: String(error) };
+}
+
+/** `name: message` of each nested `cause`, bounded so a cyclic chain cannot loop. */
+export function causeChain(error: Error): string[] {
+  const causes: string[] = [];
+  let cause: unknown = error.cause;
+  while (cause !== undefined && causes.length < 5) {
+    causes.push(cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause));
+    cause = cause instanceof Error ? cause.cause : undefined;
+  }
+  return causes;
 }

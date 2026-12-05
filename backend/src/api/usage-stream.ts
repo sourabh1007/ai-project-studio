@@ -8,6 +8,7 @@ import type { AutomationEventMap } from '../automation/automation-service.js';
 import type { SubagentEventMap } from '../automation/subagent-service.js';
 import type { ReviewBoardEventMap } from '../review-board/review-board-contract.js';
 import type { MetaUsageEventMap } from '../meta/meta-usage-capture.js';
+import type { IdeControlEventMap } from '../ide-control/ide-control-contract.js';
 
 /** Combined event map streamed to clients over SSE. */
 export type StreamEventMap = SessionEventMap &
@@ -17,7 +18,7 @@ export type StreamEventMap = SessionEventMap &
   ContextStatusEventMap &
   AutomationEventMap &
   SubagentEventMap &
-  ReviewBoardEventMap & MetaUsageEventMap;
+  ReviewBoardEventMap & MetaUsageEventMap & IdeControlEventMap;
 
 export type StreamEventName = keyof StreamEventMap;
 
@@ -47,6 +48,7 @@ const STREAM_EVENTS: StreamEventName[] = [
   'automation.removed',
   'subagent.updated',
   'review.board.activity',
+  'ide.command',
 ];
 
 /**

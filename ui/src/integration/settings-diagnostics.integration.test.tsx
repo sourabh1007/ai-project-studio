@@ -175,7 +175,7 @@ describe('Settings renderer journeys', () => {
 
     const first = renderSettings(api);
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual([
-      'Tools & CLIs', 'Prompts & Commands', 'Metasession', 'Workspace context', 'Configuration',
+      'Tools & CLIs', 'Prompts & Commands', 'Metasession', 'Console control', 'Workspace context', 'Configuration',
       'Appearance', 'Network', 'System',
     ]);
     expect(screen.getByRole('tab', { name: 'Tools & CLIs' })).toHaveAttribute('aria-selected', 'true');

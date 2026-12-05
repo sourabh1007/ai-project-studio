@@ -61,6 +61,46 @@ describe('PR preview', () => {
     await waitFor(() => expect(screen.queryByText('Live')).toBeNull());
   });
 
+  it('lists the files the session made first and folds branch changes it did not make', async () => {
+    const api = client({
+      getPullRequestPreview: vi.fn().mockResolvedValue(preview({ files: [file('src/old.ts', { touchedBySession: false })] })),
+      getSessionFileList: vi.fn().mockResolvedValue({ cwd: 'Q:/src', files: [
+        { path: 'C:/s/files/deck.html', name: 'deck.html', insideFolder: false },
+        { path: 'Q:/src/notes.txt', name: 'notes.txt', insideFolder: true },
+      ] }),
+    });
+    const onOpenFile = vi.fn();
+    render(wrap(api, <PreviewPane sessionId="s1" active onOpen={vi.fn()} onOpenFile={onOpenFile} />));
+    const section = await screen.findByRole('region', { name: 'Files from this session' });
+    expect(within(section).getByText('preview')).toBeInTheDocument();
+    expect(within(section).getByText('outside folder')).toBeInTheDocument();
+    fireEvent.click(within(section).getByText('deck.html'));
+    expect(onOpenFile).toHaveBeenCalledWith('C:/s/files/deck.html');
+    const unrelated = screen.getByText('Branch changes not made by this session').closest('details')!;
+    expect(unrelated).not.toHaveAttribute('open');
+    expect(within(unrelated).getByText('1')).toBeInTheDocument();
+  });
+
+  it('keeps session files visible while the PR preview loads or fails, and hides an empty or unreadable list', async () => {
+    let fail!: (error: Error) => void;
+    const api = client({
+      getPullRequestPreview: vi.fn().mockReturnValue(new Promise((_resolve, reject) => { fail = reject; })),
+      getSessionFileList: vi.fn().mockResolvedValue({ cwd: 'C:/notes', files: [{ path: 'C:/notes/deck.html', name: 'deck.html', insideFolder: true }] }),
+    });
+    const view = render(wrap(api, <PreviewPane sessionId="s1" active onOpen={vi.fn()} onOpenFile={vi.fn()} />));
+    expect(await screen.findByText('deck.html')).toBeInTheDocument();
+    expect(screen.getByLabelText('Building the PR preview')).toBeInTheDocument();
+    act(() => fail(new Error('not a git repository')));
+    expect(await screen.findByText('not a git repository')).toBeInTheDocument();
+    expect(screen.getByText('deck.html')).toBeInTheDocument();
+    view.unmount();
+    const empty = client({ getSessionFileList: vi.fn().mockRejectedValue(new Error('gone')) });
+    render(wrap(empty, <PreviewPane sessionId="s1" active onOpen={vi.fn()} onOpenFile={vi.fn()} />));
+    await screen.findByText('users/me/fix');
+    await waitFor(() => expect(empty.getSessionFileList).toHaveBeenCalled());
+    expect(screen.queryByRole('region', { name: 'Files from this session' })).toBeNull();
+  });
+
   it('summarises the branch, commits and files and opens the preview tab', async () => {
     const api = client();
     const open = vi.spyOn(window, 'open').mockReturnValue(null);

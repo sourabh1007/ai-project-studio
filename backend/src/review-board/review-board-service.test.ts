@@ -306,11 +306,16 @@ describe('immutable review runs', () => {
     deps.context = { collect: async () => ({ fingerprint: 'f', skills: [], warnings: ['Git object unavailable'], businessRequirements: '', evidence: '' }) };
     await expect(service.configure!('f9', {})).rejects.toThrow('Pinned repository context could not be loaded');
   });
-  it('rejects a selected model that becomes unavailable before dispatch', async () => {
-    const { service, deps } = harness();
+  it('runs on Auto when the selected model becomes unavailable before dispatch', async () => {
+    const models: (string | undefined)[] = [];
+    const { service, deps } = harness({ ai: { runDetailed: async (request) => {
+      models.push(request.model);
+      return { text: cleanReview, sessionId: 'warm' };
+    } } });
     await service.configure!('f9', { model: 'named' });
     deps.models = async () => [];
-    await expect(service.analyzePerspective('f9', 'security')).rejects.toThrow('no longer available');
+    await service.analyzePerspective('f9', 'security');
+    expect(models).toContain('auto');
   });
   function harness(overrides: Partial<ReviewBoardServiceDeps> = {}) {
     let current = structuredClone(review);
@@ -601,7 +606,9 @@ describe('immutable review runs', () => {
   });
   it('validates model eligibility and required lenses', async () => {
     const { service } = harness();
-    await expect(service.configure!('f9', { model: 'disabled' })).rejects.toThrow('unavailable');
+    const board = await service.configure!('f9', { model: 'disabled' });
+    expect(board.run!.model).toBe('auto');
+    expect(board.run!.context.warnings).toContain('The model disabled is not offered by the CLI right now; this review uses Auto.');
     await expect(service.configure!('f9', { perspectiveIds: ['security'] })).rejects.toThrow('Required');
     await expect(service.configure!('f9', { model: '' })).rejects.toThrow('Invalid');
   });

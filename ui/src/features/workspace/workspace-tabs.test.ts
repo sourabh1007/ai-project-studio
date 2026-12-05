@@ -173,7 +173,7 @@ describe('changes tabs', () => {
     const renamed = reconcileWorkspaceTabsState(openWorkspaceTab(emptyWorkspaceTabsState(), preview), {
       sessionsByFeature: new Map([['f1', new Map([['s1', { ...s1, name: 'Parser v2' }]])]]),
     });
-    expect(renamed.tabs[0]).toMatchObject({ mode: 'preview', label: 'PR preview · Parser v2' });
+    expect(renamed.tabs[0]).toMatchObject({ mode: 'preview', label: 'Preview · Parser v2' });
   });
 });
 

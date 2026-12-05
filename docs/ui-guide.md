@@ -485,14 +485,26 @@ a newer live turn with SQLite history that may be one turn behind.
 
 ### Reviewing a session's changes
 
-The right pane's header is a tab bar: **Code preview**, **Change graph**,
+The right pane's header is a tab bar: **Preview**, **Change graph**,
 **Code graph** and **Prompt history**, each with its own panel and a one-line
 description of what it shows under the tabs. Collapsed, the pane's edge shows one vertical tab per
-view; clicking one opens the pane on that view. Code preview reads the checkout
+view; clicking one opens the pane on that view. Preview reads the checkout
 the session's console was actually started in; when the console is not running
 it falls back to the session's bound worktree, then its feature's checkout.
 
-**Code preview** (`preview-panel.tsx`) shows the pull request the session's
+**Code graph** is shown for PR consoles (their feature runs in the PR worktree)
+and, for other consoles, once the console asks for it (`ide_open_session_changes`
+with `view: code-graph`; remembered per session). See
+[features/console-control.md](features/console-control.md).
+
+**Preview** (`preview-panel.tsx`) first lists **Files from this session**: every
+file the session created or edited, inside its folder or not (a deck under the
+CLI's session-state folder), tagged *preview* when it renders and *outside
+folder*. Clicking one opens a live **file tab** beside the console
+(`session-file-view.tsx`, kind `file`): rendered (HTML runs its scripts in an
+isolated frame), or its source, re-read every two seconds and on each reported
+edit, with pop-out to its own window (also from a popped-out console). Below it,
+Preview shows the pull request the session's
 branch would open right now: the branch against its target (the remote's
 default branch, else `main`/`master`) from their merge base, with the commits
 since the target and every changed file, including edits not committed yet
@@ -535,7 +547,9 @@ number of accepted files). The full-screen button opens the console and the PR
 preview side by side in full screen; in full screen, **Show side by side /
 Show one tab** switches between the split and a single tab.
 
-A **Tests** switch in Code preview, Change graph and Code graph (one shared,
+When none of the branch's changes came from this session they are folded into
+**Branch changes not made by this session**.
+ **Tests** switch in Preview, Change graph and Code graph (one shared,
 remembered setting, `tests-toggle.tsx`) hides test files and test projects; the
 totals are recounted without them and the switch shows how many are hidden.
 Files are classified by the same path rules as the PR review's change graph.
@@ -697,7 +711,7 @@ indicators, and separated history rows. It does not change fonts, text sizes,
 line heights, or the user's density and terminal preferences.
 
 Settings tabs list editable settings first (**Tools & CLIs**, **Prompts &
-Commands**, **Metasession**, **Workspace context**, **Configuration**), then
+Commands**, **Metasession**, **Console control**, **Workspace context**, **Configuration**), then
 **Appearance**, then informational pages (**Network**, **System**). Settings
 opens on the first tab; worktree and capacity links still jump to their pages.
 

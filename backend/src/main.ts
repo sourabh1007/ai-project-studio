@@ -58,7 +58,11 @@ import { ConflictError, ProviderError, ValidationError, NotFoundError } from './
 
 import { createConfigSchemaRegistry } from './config/config-schema-registry.js';
 import { buildConfig } from './config/config-validator.js';
-import { envSource, mergeSources } from './config/config-loader.js';
+import { deepMerge, envSource, mergeSources } from './config/config-loader.js';
+import { IDE_CONTROL_NAMESPACE, ideControlConfigSchema, ideControlDefaults, type IdeControlConfig } from './ide-control/config.js';
+import { IDE_CAPABILITIES } from './ide-control/ide-capabilities.js';
+import { startupAnswersSchema, type StartupAnswer } from './terminal/startup-answers.js';
+import { createIdeControlService } from './ide-control/ide-control-service.js';
 import { collectSecretPaths } from './config/config-redactor.js';
 import { createEarlyConfigOverrides, EARLY_CONFIG_NAMESPACES, legacyExecutableSource } from './config/early-config-overrides.js';
 import { createEarlyConfigFileStore } from './config/early-config-file-adapter.js';
@@ -376,6 +380,7 @@ import {
 } from './skills/config.js';
 import { createMetaRunner } from './meta/meta-runner.js';
 import { createRecordingMetaRunner } from './meta/recording-meta-runner.js';
+import { createLoggingMetaRunner } from './meta/logging-meta-runner.js';
 import { ACTIVE_SESSIONS_NAMESPACE, activeSessionsConfigSchema, activeSessionsDefaults, type ActiveSessionsConfig } from './active-sessions/config.js';
 import { createMetaDebugTracker, observeMetaOperations, observeMetaRunner } from './active-sessions/meta-debug-tracker.js';
 import { createActiveSessionsService } from './active-sessions/active-sessions-service.js';
@@ -522,6 +527,7 @@ import { createPlanUsageService } from './plan-usage/plan-usage-service.js';
 import { createPtyPlanUsageProbe } from './plan-usage/pty-plan-usage-probe.js';
 import { buildPlanUsageProbeCommand } from './plan-usage/plan-usage-command.js';
 import { createModelCatalogService } from './meta/model-catalog/model-catalog-service.js';
+import type { MetaModelOption } from './meta/model-catalog/model-catalog-contract.js';
 import { createAcpModelCatalogProbe } from './meta/model-catalog/acp-model-catalog-probe.js';
 import { createAbortTracker } from './kernel/abort-tracker.js';
 import { createIdeUsageRepo } from './persistence/ide-usage-repo.js';
@@ -778,6 +784,11 @@ async function main(): Promise<void> {
     namespace: WORKING_CHANGES_NAMESPACE,
     schema: workingChangesConfigSchema,
     defaults: workingChangesDefaults,
+  });
+  registry.register({
+    namespace: IDE_CONTROL_NAMESPACE,
+    schema: ideControlConfigSchema,
+    defaults: ideControlDefaults,
   });
   registry.register({
     namespace: SESSION_GRAPHS_NAMESPACE,
@@ -1059,6 +1070,11 @@ async function main(): Promise<void> {
   };
   const sse = createBoundedSse({ config: config[SSE_NAMESPACE] as SseConfig, logger });
   const terminalConfig = config[TERMINAL_NAMESPACE] as TerminalConfig;
+  // Read live so answers saved in Settings apply to the very next startup question.
+  const readStartupAnswers = (): StartupAnswer[] => {
+    const saved = startupAnswersSchema.safeParse(configOverrideService.getOverride(TERMINAL_NAMESPACE).startupAnswers);
+    return saved.success ? saved.data : terminalConfig.startupAnswers;
+  };
   const copilotHistoryConfig = config[COPILOT_HISTORY_NAMESPACE] as CopilotHistoryConfig;
   const sessionImportConfig = config[SESSION_IMPORT_NAMESPACE] as SessionImportConfig;
   const skillsConfig = config[SKILLS_NAMESPACE] as SkillsConfig;
@@ -1473,16 +1489,21 @@ async function main(): Promise<void> {
   // event loop until `gh` returns (up to 15s, longer if gh stalls on a locked
   // keychain/credential prompt), freezing every HTTP request and terminal
   // WebSocket — i.e. the entire IDE hangs. `execFile` keeps the loop responsive.
+  let lastGithubToken: string | null | undefined;
   const githubCredentialRefresh = createCredentialRefresh<string | null>({
     read: async () => credentialFromRead(await githubAuth.readToken()),
     maxConcurrentReads: authWarmerConfig.maxConcurrentReads,
     apply: (token) => {
+      // Refreshed every minute; only a change is worth an info line.
+      const changed = token !== lastGithubToken;
+      lastGithubToken = token;
       if (token) {
         for (const [key, value] of Object.entries(buildGithubCredentialEnv(token))) {
           process.env[key] = value;
         }
-        logger.info('GitHub auth propagated to future sessions', {});
+        (changed ? logger.info : logger.debug)('GitHub auth propagated to future sessions', {});
       } else {
+        if (changed) logger.info('GitHub auth cleared from future sessions', {});
         for (const key of Object.keys(buildGithubCredentialEnv('token'))) delete process.env[key];
       }
     },
@@ -1672,7 +1693,10 @@ async function main(): Promise<void> {
   const rememberAzureTarget = (target: AzureTarget): void => {
     azureWarmTargets.set(`${target.host}|${target.org ?? ''}`, target);
   };
+  let lastAzureToken: string | null | undefined;
   const applyAzureCredentialEnv = (token: string | null): void => {
+    const changed = token !== lastAzureToken;
+    lastAzureToken = token;
     // Never let the IDE token (or an inherited one) masquerade as an Azure
     // Pipelines job token; Agency forwards that upstream and gets HTTP 401.
     scrubUnsafeChildCredentials(process.env);
@@ -1682,9 +1706,10 @@ async function main(): Promise<void> {
       )) {
         process.env[key] = value;
       }
-      logger.info('Azure DevOps auth propagated to sessions and MCP servers', {});
+      (changed ? logger.info : logger.debug)('Azure DevOps auth propagated to sessions and MCP servers', {});
       return;
     }
+    if (changed) logger.info('Azure DevOps auth cleared from sessions and MCP servers', {});
     for (const key of AZURE_DEVOPS_CREDENTIAL_ENV_KEYS) {
       delete process.env[key];
     }
@@ -2653,6 +2678,7 @@ async function main(): Promise<void> {
     bus: bus as unknown as Parameters<typeof createTerminalManager>[0]['bus'],
     clock,
     config: terminalConfig,
+    startupAnswers: readStartupAnswers,
     transcriptStore: transcriptRepo,
     // Lazily composes current repository, feature-memory, and skill context.
     bootstrap: {
@@ -2743,6 +2769,10 @@ async function main(): Promise<void> {
     logger,
   });
   bus.on('session.started', (session: Session) => {
+    logger.info('Session started', {
+      sessionId: session.id, featureId: session.featureId, kind: session.kind, provider: session.provider,
+      model: session.requestedModel, scope: session.scope ?? 'feature',
+    });
     sessionRepo.save(session);
     const tailer = makeUsageTailer(session);
     tailers.set(session.id, tailer);
@@ -2753,6 +2783,10 @@ async function main(): Promise<void> {
     }
   });
   bus.on('session.ended', (session: Session) => {
+    (session.status === 'failed' ? logger.warn : logger.info)('Session ended', {
+      sessionId: session.id, featureId: session.featureId, kind: session.kind, provider: session.provider,
+      status: session.status, exitCode: session.exitCode ?? null, resolvedModel: session.resolvedModel,
+    });
     if (!sessionRepo.get(session.id)) {
       logger.warn('Ignoring completion for a removed session', { sessionId: session.id });
       releaseTailer(session.id);
@@ -3085,11 +3119,22 @@ async function main(): Promise<void> {
   // it in its `session/new` result, so it is fetched once over ACP and cached
   // (the fetch costs seconds; the catalog rarely changes).
   const modelCatalogServices = new Map<string, ReturnType<typeof createModelCatalogService>>();
+  // Models live warm sessions advertised; preferred over the static guess below.
+  const observedModels = new Map<string, MetaModelOption[]>();
+  const observeModels = (providerId: string, models: MetaModelOption[]) => {
+    const previous = observedModels.get(providerId);
+    const ids = models.map((model) => model.id).join(',');
+    if (previous?.map((model) => model.id).join(',') !== ids) {
+      logger.info('CLI session model list updated', { providerId, models: ids });
+    }
+    observedModels.set(providerId, models);
+    catalogForProvider(providerId).observe(models);
+  };
   const catalogForProvider = (providerId: string) => {
     const cached = modelCatalogServices.get(providerId);
     if (cached) return cached;
     const provider = providers.get(providerId);
-    const staticCatalog = async () => (await provider.listModels()).map((model) => ({
+    const staticCatalog = async () => observedModels.get(providerId) ?? (await provider.listModels()).map((model) => ({
       id: model.id, name: model.label, description: '', enabled: true,
       usageMultiplier: null, usageLabel: null, priceCategory: null,
     }));
@@ -3130,6 +3175,7 @@ async function main(): Promise<void> {
       ? Promise.resolve([]) : catalogForProvider(resolverConfig.defaultProvider).read(),
     refresh: () => executionPolicy.get().selectionRequired
       ? Promise.resolve([]) : catalogForProvider(resolverConfig.defaultProvider).refresh(),
+    observe: (models) => catalogForProvider(resolverConfig.defaultProvider).observe(models),
   };
   const warmDemand = new PoolDemandTracker({
     now: () => Date.now(),
@@ -3213,6 +3259,7 @@ async function main(): Promise<void> {
           warmCwd,
           initializeTimeoutMs: warmPoolCfg.initializeTimeoutMs,
           turnTimeoutMs: warmPoolCfg.turnTimeoutMs,
+          onModels: (models) => observeModels(providerId, models),
         });
       },
       onBootFailure: (failure) => {
@@ -3223,6 +3270,7 @@ async function main(): Promise<void> {
       },
       onRetire: (retirement) => logger.warn('Warm metasession replaced', { ...retirement }),
       onTurnFailure: (message) => {
+        logger.warn('Warm metasession turn failed', { providerId, error: message });
         if (autoEffort.observe(message)) {
           logger.warn('The CLI rejected a reasoning effort applied to the auto model; restarting warm sessions', { step: autoEffort.step });
           pool.recycle(autoEffort.step === 1
@@ -3300,6 +3348,7 @@ async function main(): Promise<void> {
     if (resetCaches) {
       quotaServices.clear();
       modelCatalogServices.clear();
+      observedModels.clear();
     }
     refreshClaudeReadiness();
     startWarmPool();
@@ -3321,7 +3370,7 @@ async function main(): Promise<void> {
   });
   const metaAi = createExclusiveMetaRunner(createOwnedMetaRunner(
     createRecordingMetaRunner({
-      base: observeMetaRunner({
+      base: observeMetaRunner(createLoggingMetaRunner({ logger: { info: (m, d) => logger.info(m, d), warn: (m, d) => logger.warn(m, d), error: (m, d) => logger.error(m, d) }, now: () => Date.now(), base: {
         run: async (request) => {
           if (request.requireWarm) {
             await warmStartup;
@@ -3336,7 +3385,7 @@ async function main(): Promise<void> {
           }
           return rawMetaAi.runDetailed(request);
         },
-      }, metaDebugTracker),
+      } }), metaDebugTracker),
       operations: metaOperationRepo,
       ownership: metaOperationOwnership,
       onOperationChanged: metaUsageCapture.prioritize,
@@ -4599,6 +4648,39 @@ async function main(): Promise<void> {
     });
   }
   const studioControlToken = randomUUID();
+  const ideControlSettings = (): IdeControlConfig => ideControlConfigSchema.parse(deepMerge(
+    ideControlDefaults as unknown as ConfigObject, configOverrideService.getOverride(IDE_CONTROL_NAMESPACE)));
+  const ideControl = createIdeControlService({
+    capabilities: IDE_CAPABILITIES,
+    // Read live so the Settings switches apply without a restart.
+    settings: ideControlSettings,
+    saveSettings: (patch) => { configOverrideService.update(IDE_CONTROL_NAMESPACE, patch as ConfigObject); },
+    publish: (event) => bus.emit('ide.command', event),
+    context: async (sessionId) => {
+      const session = sessionRepo.get(sessionId);
+      if (!session) return null;
+      let feature: { id: string; name: string } | null = null;
+      try { feature = featureService.get(session.featureId); } catch { feature = null; }
+      const pull = feature ? prReviewRepo.get(feature.id)?.pull : undefined;
+      return {
+        sessionId,
+        label: session.name,
+        status: session.status,
+        cwd: terminalManager?.cwdOf?.(sessionId) ?? session.worktreePath ?? resolveSessionCwd(session.featureId) ?? null,
+        feature: feature ? { id: feature.id, name: feature.name, branch: pull?.sourceBranch ?? null,
+          pullRequestUrl: pull?.url ?? null } : null,
+        files: sessionFilesRepo.list(sessionId).map((file) => file.path),
+      };
+    },
+    newId: () => randomUUID(),
+    now: () => clock.now(),
+    setTimer: (callback, ms) => {
+      const timer = setTimeout(callback, ms);
+      timer.unref?.();
+      return { cancel: () => clearTimeout(timer) };
+    },
+    logger: { info: (message, data) => logger.info(message, data), warn: (message, data) => logger.warn(message, data) },
+  });
 
   // HTTP API.
   const app = express();
@@ -5057,13 +5139,27 @@ async function main(): Promise<void> {
       automationScheduler,
       subagents: subagentService,
       controlToken: studioControlToken,
+      ideControl,
+      startupAnswers: {
+        read: readStartupAnswers,
+        save: (answers) => {
+          configOverrideService.update(TERMINAL_NAMESPACE, { startupAnswers: answers } as unknown as ConfigObject);
+          logger.info('Saved answers to CLI startup questions', { answers: answers.map((answer) => `${answer.id}:${answer.enabled ? 'on' : 'off'}`) });
+          return readStartupAnswers();
+        },
+      },
       mcpUsage: mcpUsageRepo,
       clock,
       logger,
     }), applicationWork), () => databaseUnitOfWork.poisoned),
     // `logger` is reassigned once the file sink is configured, so the mount
     // captures a stable indirection rather than the value at mount time.
-    { error: (message, data) => logger.error(message, data) },
+    {
+      error: (message, data) => logger.error(message, data),
+      warn: (message, data) => logger.warn(message, data),
+      info: (message, data) => logger.info(message, data),
+      debug: (message, data) => logger.debug(message, data),
+    },
   );
   app.use(apiConfig.basePath, router);
 

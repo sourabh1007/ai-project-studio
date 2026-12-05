@@ -327,6 +327,10 @@ export function createReviewBoardService(
   }
 
   /** Run one AI prompt with its full text available without file-reading tools. */
+  async function modelAvailable(model: string): Promise<boolean> {
+    return model === 'auto' || !deps.models || (await deps.models()).some((item) => item.id === model && item.enabled);
+  }
+
   async function runPromptAttempt(
     review: PrReview,
     prompt: string,
@@ -338,9 +342,7 @@ export function createReviewBoardService(
     if (run && deps.settings && deps.settings().providerId !== run.providerId) {
       throw new ValidationError('The active provider changed. Prepare a new review.');
     }
-    if (run && run.model !== 'auto' && deps.models && !(await deps.models()).some((item) => item.id === run.model && item.enabled)) {
-      throw new ValidationError('The selected review model is no longer available. Prepare a new review.');
-    }
+    const model = run && !(await modelAvailable(run.model)) ? 'auto' : run?.model;
     const deadlineAt = run ? Date.parse(run.startedAt) + deps.config.reviewTimeoutMs : undefined;
     const remaining = deadlineAt === undefined ? deps.config.stepTimeoutMs : deadlineAt - deps.clock.now().getTime();
     if (remaining <= 0) {
@@ -349,7 +351,7 @@ export function createReviewBoardService(
     const result = await deps.ai.runDetailed({
         ...(run ? { correlation: { runId: run.id, agentId: 'review-board', contextFingerprint: run.context.fingerprint,
           ...(hooks?.perspectiveId ? { perspectiveId: hooks.perspectiveId } : {}) } } : {}),
-        ...(run ? { providerId: run.providerId, model: run.model } : {}),
+        ...(run ? { providerId: run.providerId, model } : {}),
         featureId: review.featureId,
         prompt,
         cwd: review.worktreePath,
@@ -560,10 +562,9 @@ export function createReviewBoardService(
         const options = parseReviewOptions({ ...review.reviewBoardImport?.options, ...parseReviewOptions(rawOptions) });
         if (activeRuns.has(featureId)) throw new ValidationError('Cancel the active review before changing options.');
         const settings = deps.settings?.() ?? { providerId: 'default', model: 'auto' };
-        const model = options.model ?? settings.model;
-        if (model !== 'auto' && deps.models && !(await deps.models()).some((item) => item.id === model && item.enabled)) {
-          throw new ValidationError('The selected review model is unavailable.');
-        }
+        const requestedModel = options.model ?? settings.model;
+        // A model the CLI no longer offers (retired, or excluded by policy) would fail every turn.
+        const model = await modelAvailable(requestedModel) ? requestedModel : 'auto';
         const discovered = discoverProjectModel(toDiscoveryInput(review)).perspectives;
         const perspectiveIds = [...new Set(options.perspectiveIds ?? discovered.map((item) => item.id))];
         if (discovered.some((item) => item.source === 'core' && !perspectiveIds.includes(item.id))) {
@@ -579,6 +580,9 @@ export function createReviewBoardService(
           warnings: ['Repository skill collection is unavailable.'],
         };
         signal?.throwIfAborted();
+        if (model !== requestedModel) {
+          context.warnings = [...context.warnings, `The model ${requestedModel} is not offered by the CLI right now; this review uses Auto.`];
+        }
         const current = readyReview(featureId);
         if (current.headSha !== expectedHead || current.changeGraph.generatedAt !== expectedGraph) {
           throw new ValidationError('Review evidence changed while preparing context.');

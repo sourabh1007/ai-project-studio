@@ -2,6 +2,7 @@ import type { AppResourceSnapshot, ResourceCleanup } from '../features/resources
 import type { ActiveSessionsSnapshot, ActiveSessionDebug } from '../features/active-sessions/active-session-types.js';
 import type { PromptUsageSnapshot } from '../features/usage/prompt-usage.js';
 import { TEXT_PASTE_TIMEOUT_MS, type TextAttachmentsSnapshot } from './terminal-paste.js';
+import type { IdeCapabilityList, IdeCommandOutcome, StartupAnswer } from './ide-commands.js';
 import type {
   PlannerWorkProvenance,
   PlannerTrackingStatus,
@@ -115,6 +116,7 @@ import type {
   SessionFile,
   WorkingActionResult,
   PreviewFileContent,
+  SessionFileList,
   PreviewFileDiff,
   PullRequestPreview,
   SessionChangeExplanation,
@@ -1316,6 +1318,20 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request<PreviewFileDiff>(`/sessions/${encodeURIComponent(sessionId)}/changes/preview/diff?path=${encodeURIComponent(path)}`),
     getPreviewFileContent: (sessionId: string, path: string) =>
       request<PreviewFileContent>(`/sessions/${encodeURIComponent(sessionId)}/changes/preview/content?path=${encodeURIComponent(path)}`),
+    getSessionFileList: (sessionId: string) =>
+      request<SessionFileList>(`/sessions/${encodeURIComponent(sessionId)}/changes/session-files`),
+    getSessionFileContent: (sessionId: string, path: string) =>
+      request<PreviewFileContent>(`/sessions/${encodeURIComponent(sessionId)}/changes/session-files/content?path=${encodeURIComponent(path)}`),
+    getIdeCapabilities: () => request<IdeCapabilityList>('/ide/capabilities'),
+    getStartupAnswers: () => request<{ answers: StartupAnswer[] }>('/terminal/startup-answers'),
+    saveStartupAnswers: (answers: StartupAnswer[]) =>
+      request<{ answers: StartupAnswer[] }>('/terminal/startup-answers', putBody({ answers })),
+    updateIdeCapabilities: (input: { enabled?: boolean; commands?: Record<string, boolean>; approvals?: Record<string, boolean> }) =>
+      request<IdeCapabilityList>('/ide/capabilities', putBody(input)),
+    acknowledgeIdeCommand: (id: string) =>
+      request<{ ok: boolean }>(`/ide/commands/${encodeURIComponent(id)}/ack`, jsonBody({})),
+    completeIdeCommand: (id: string, outcome: IdeCommandOutcome) =>
+      request<{ ok: boolean }>(`/ide/commands/${encodeURIComponent(id)}/result`, jsonBody(outcome)),
     getSessionChangeGraph: (sessionId: string) =>
       request<SessionChangeGraph>(`/sessions/${encodeURIComponent(sessionId)}/graphs/change`),
     explainSessionChange: (sessionId: string, path: string) =>

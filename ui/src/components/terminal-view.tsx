@@ -20,6 +20,11 @@ import {
   type ServerMessage,
 } from '../lib/terminal-protocol.js';
 import { createTerminalDelivery } from '../lib/terminal-delivery.js';
+import { consoleLinkAt } from '../lib/console-links.js';
+import { queueWorkspaceAction } from '../lib/ide-commands.js';
+import { failActivity } from '../lib/activity.js';
+import { fileTabId, fileTabLabel } from '../features/workspace/workspace-tabs.js';
+import { desktopBridge as appDesktopBridge } from '../lib/desktop-bridge.js';
 import { createTerminalHealth, type TerminalHealth } from '../lib/terminal-health.js';
 import {
   createTerminalInputDiagnostics,
@@ -119,6 +124,23 @@ function openExternal(url: string): void {
     return;
   }
   window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+/**
+ * Opens a file the console printed: beside the console in the IDE, or — in a
+ * popped-out console window, which has no workspace — in a window of its own.
+ * Reading it first checks the session may open it and resolves its full path.
+ */
+async function openConsoleFile(api: ReturnType<typeof createApiClient>, sessionId: string, path: string): Promise<void> {
+  const [content, session] = await Promise.all([api.getSessionFileContent(sessionId, path), api.getSession(sessionId)]);
+  const popout = new URLSearchParams(window.location.search).get('popout') === 'tab';
+  const popOut = appDesktopBridge()?.windows?.popOut;
+  if (popout && popOut) {
+    const label = fileTabLabel(content.path);
+    void popOut({ tab: { kind: 'file', id: fileTabId(sessionId, content.path), label, session, path: content.path }, label });
+    return;
+  }
+  queueWorkspaceAction({ type: 'open-file', session, path: content.path });
 }
 
 /**
@@ -1187,6 +1209,41 @@ export function TerminalView({
       }, 0);
     };
     host.addEventListener('mousedown', onHostMouseDown);
+    // Ctrl/Cmd+Click opens what is under the pointer: web links in the browser,
+    // file paths in the IDE beside this console. Handled in the capture phase
+    // because a CLI with mouse tracking on would otherwise receive the click.
+    const onLinkClick = (event: MouseEvent) => {
+      if (event.button !== 0 || !(event.ctrlKey || event.metaKey)) return;
+      const screen = host.querySelector('.xterm-screen');
+      if (!screen) return;
+      const rect = screen.getBoundingClientRect();
+      const col = Math.floor((event.clientX - rect.left) / (rect.width / term.cols));
+      const row = Math.floor((event.clientY - rect.top) / (rect.height / term.rows));
+      if (col < 0 || row < 0 || col >= term.cols || row >= term.rows) return;
+      const buffer = term.buffer.active;
+      const clicked = buffer.viewportY + row;
+      let first = clicked;
+      while (first > 0 && buffer.getLine(first)?.isWrapped) first -= 1;
+      let text = '';
+      for (let index = first; ; index += 1) {
+        const line = buffer.getLine(index);
+        if (!line) break;
+        text += line.translateToString(false);
+        if (!buffer.getLine(index + 1)?.isWrapped) break;
+      }
+      const link = consoleLinkAt(text, (clicked - first) * term.cols + col);
+      if (!link) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (link.kind === 'url') {
+        openExternal(link.target);
+        return;
+      }
+      void openConsoleFile(pasteApi, sessionId, link.target).catch((error: unknown) => {
+        failActivity(`Could not open ${link.target}: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    };
+    host.addEventListener('mousedown', onLinkClick, { capture: true });
     // Copy-on-select fires exactly once, at the END of a drag that actually
     // selected text — using the cached selection so it survives the TUI's
     // mid-drag re-render. A click with no drag selects nothing and copies
@@ -1424,6 +1481,7 @@ export function TerminalView({
       for (const type of interactionTypes) host.removeEventListener(type, reassertSize, { capture: true });
       window.removeEventListener('mouseup', onDocumentMouseUp);
       host.removeEventListener('mousedown', onHostMouseDown);
+      host.removeEventListener('mousedown', onLinkClick, { capture: true });
       host.removeEventListener('contextmenu', onContextMenu);
       host.removeEventListener('paste', onPaste, { capture: true });
       for (const type of inputEventTypes) host.removeEventListener(type, onInputEvent, { capture: true });

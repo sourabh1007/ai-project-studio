@@ -1061,3 +1061,44 @@
   max-width: none;
   margin: 0 auto;
 }
+/* A session's file (deck, report) beside the console. */
+.session-file-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.session-file-view > * { flex: 1; min-height: 0; }
+.session-file-actions { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; }
+.session-file-source {
+  margin: 0;
+  padding: var(--space-3);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.session-files { margin-bottom: var(--space-2); }
+.session-files-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.session-files-title span, .preview-unrelated summary span {
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-strong);
+  font-size: 11px;
+}
+.session-files-tag { font-size: 10.5px; color: var(--text-faint); }
+.preview-unrelated { margin-top: var(--space-2); }
+.preview-unrelated summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 4px 0;
+}

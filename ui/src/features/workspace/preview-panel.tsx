@@ -1,11 +1,13 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useApi } from '../../app/api-context.js';
+import { previewKind } from '../../lib/file-preview.js';
 import { Button } from '../../components/ui.js';
 import { BranchIcon, ChevronIcon, CommitIcon, ExternalLinkIcon, FileIcon, FolderIcon, PullRequestIcon, RefreshIcon } from '../../components/icons.js';
 import { Spinner } from '../../components/loading.js';
 import { CHANGE_KIND, countLabel, previewWithoutTests } from '../../lib/working-changes.js';
 import { TestsToggle, useIncludeTests } from './tests-toggle.js';
 import { buildFileTree, fileBadge, type FileTreeNode } from '../../lib/file-tree.js';
-import type { PreviewCommit, PreviewFile, PullRequestPreview } from '../../lib/types.js';
+import type { PreviewCommit, PreviewFile, PullRequestPreview, SessionTouchedFile } from '../../lib/types.js';
 import { useFreshRows } from '../../hooks/use-fresh-rows.js';
 import { openExternal } from './changes-panel.js';
 import { usePullRequestPreview } from './use-working-changes.js';
@@ -120,24 +122,72 @@ export function PreviewCommits({ commits, total }: { commits: PreviewCommit[]; t
 }
 
 /**
- * Right-pane preview of the pull request this session would open: its branch
- * against the target branch, including edits not committed yet, refreshed live.
+ * Files the session created or edited — inside its folder or anywhere else (a
+ * deck under the CLI's session-state folder) — newest names first. Opening one
+ * shows it live beside the console.
  */
-export function PreviewPane({ sessionId, active, onOpen, liveSignal = 0 }: {
+function SessionFilesSection({ sessionId, active, liveSignal, onOpenFile }: {
+  sessionId: string; active: boolean; liveSignal: number; onOpenFile: (path: string) => void;
+}) {
+  const api = useApi();
+  const [files, setFiles] = useState<SessionTouchedFile[] | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    Promise.resolve().then(() => api.getSessionFileList(sessionId)).then(
+      (list) => { if (!cancelled) setFiles(list.files); },
+      () => { if (!cancelled) setFiles((previous) => previous ?? []); },
+    );
+    return () => { cancelled = true; };
+  }, [api, sessionId, active, liveSignal]);
+  if (!files || files.length === 0) return null;
+  return (
+    <section className="session-files" aria-label="Files from this session">
+      <h3 className="session-files-title">Files from this session <span>{files.length}</span></h3>
+      <ul className="changes-list">
+        {files.map((file) => (
+          <li key={file.path} className="changes-row">
+            <button type="button" className="changes-row-main preview-tree-row" title={`Open ${file.path} beside the console`}
+              onClick={() => onOpenFile(file.path)}>
+              <span className="preview-file-badge" aria-hidden="true">{fileBadge(file.name) ?? <FileIcon size={13} />}</span>
+              <span className="changes-name">{file.name}</span>
+              {previewKind(file.path) && <span className="changes-stat session-files-tag">preview</span>}
+              {!file.insideFolder && <span className="changes-stat session-files-tag" title={file.path}>outside folder</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * Right-pane preview of what this session produced: the files it made, then
+ * the pull request its branch would open (target branch → working tree,
+ * including edits not committed yet), refreshed live. Branch changes the
+ * session did not make are collapsed so they never read as its work.
+ */
+export function PreviewPane({ sessionId, active, onOpen, onOpenFile, liveSignal = 0 }: {
   sessionId: string;
   active: boolean;
   onOpen: (path: string | null) => void;
+  /** Opens a session file beside the console. */
+  onOpenFile?: (path: string) => void;
   /** Bumped whenever the session reports a file edit; refreshes at once. */
   liveSignal?: number;
 }) {
   const preview = usePullRequestPreview(sessionId, { active, signal: liveSignal });
   const [includeTests, setIncludeTests] = useIncludeTests();
+  const sessionFiles = onOpenFile
+    ? <SessionFilesSection sessionId={sessionId} active={active} liveSignal={liveSignal} onOpenFile={onOpenFile} />
+    : null;
   if (preview.loading) {
-    return <div className="changes-pane changes-pane-loading"><Spinner size={16} label="Building the PR preview" /></div>;
+    return <div className="changes-pane">{sessionFiles}<div className="changes-pane-loading"><Spinner size={16} label="Building the PR preview" /></div></div>;
   }
   if (!preview.data) {
     return (
       <div className="changes-pane">
+        {sessionFiles}
         <p role="alert" className="changes-error">{preview.error}</p>
         <Button variant="ghost" onClick={preview.refresh}><RefreshIcon size={13} /> Retry</Button>
       </div>
@@ -146,6 +196,18 @@ export function PreviewPane({ sessionId, active, onOpen, liveSignal = 0 }: {
   const all = preview.data;
   const data = includeTests ? all : previewWithoutTests(all);
   const hiddenTests = all.files.length - data.files.length;
+  const fromSession = all.files.some((file) => file.touchedBySession);
+  const branchChanges = (
+    <>
+      <PreviewCommits commits={data.commits} total={data.commitCount} />
+      {data.files.length === 0 && hiddenTests > 0
+        ? <p className="changes-empty">Only test files changed. Turn on Tests to see them.</p>
+        : data.files.length === 0
+        ? <p className="changes-empty">No differences from {data.base ?? 'the last commit'} yet. Changes the session makes appear here.</p>
+        : <PreviewFileList files={data.files} scope={sessionId} onSelect={(file) => onOpen(file.path)} />}
+      {data.truncated && <p className="changes-empty">Showing the first {data.files.length} files.</p>}
+    </>
+  );
   return (
     <div className="changes-pane">
       <div className="changes-toolbar">
@@ -155,14 +217,14 @@ export function PreviewPane({ sessionId, active, onOpen, liveSignal = 0 }: {
         <button type="button" className="changes-icon-btn" aria-label="Refresh PR preview" title="Refresh" onClick={preview.refresh}><RefreshIcon size={13} /></button>
       </div>
       {preview.error && <p role="alert" className="changes-error">Showing the last result: {preview.error}</p>}
-      <PreviewCommits commits={data.commits} total={data.commitCount} />
       <div className="changes-scroll">
-        {data.files.length === 0 && hiddenTests > 0
-          ? <p className="changes-empty">Only test files changed. Turn on Tests to see them.</p>
-          : data.files.length === 0
-          ? <p className="changes-empty">No differences from {data.base ?? 'the last commit'} yet. Changes the session makes appear here.</p>
-          : <PreviewFileList files={data.files} scope={sessionId} onSelect={(file) => onOpen(file.path)} />}
-        {data.truncated && <p className="changes-empty">Showing the first {data.files.length} files.</p>}
+        {sessionFiles}
+        {fromSession || all.files.length === 0 ? branchChanges : (
+          <details className="preview-unrelated">
+            <summary>Branch changes not made by this session <span>{all.files.length}</span></summary>
+            {branchChanges}
+          </details>
+        )}
       </div>
     </div>
   );

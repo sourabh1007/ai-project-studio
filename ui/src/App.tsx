@@ -1,6 +1,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { preloadableView, warmViewsWhenIdle } from './app/lazy-view.js';
 import { MonitoringProvider } from './features/monitoring/monitoring-host.js';
+import { IdeCommandHost, type IdeCommandHostControls } from './features/ide-control/ide-command-host.js';
+import { publishScreen } from './lib/ide-commands.js';
 import { PageCacheProvider, PageVisibility } from './app/page-cache.js';
 import { useApi } from './app/api-context.js';
 import { failActivity } from './lib/activity.js';
@@ -141,11 +143,12 @@ export function App() {
       window.removeEventListener(PROVIDER_PREFERENCES_CHANGED, changed);
     };
   }, [api]);
-  const { mode, theme, cycle, toggle } = useTheme();
+  const { mode, theme, cycle, toggle, setMode } = useTheme();
   useApplyUiPreferences(theme);
   const [view, setView] = usePersistentState<View>('cw-active-view', 'workspace', {
     validate: isOneOf(VIEW_ORDER),
   });
+  useEffect(() => { publishScreen({ view }); }, [view]);
   const [workspaceVisited, setWorkspaceVisited] = useState(view === 'workspace');
   useEffect(() => {
     if (view === 'workspace') setWorkspaceVisited(true);
@@ -212,6 +215,9 @@ export function App() {
     setWorkspaceLaunch((prev) => ({ intent, nonce: (prev?.nonce ?? 0) + 1 }));
     setView('workspace');
   }
+  const ideControls: IdeCommandHostControls = {
+    setView, setSidebarOpen, setTheme: setMode, launchInWorkspace,
+  };
   async function openActiveSession(entry: ActiveSessionEntry) {
     try {
       if (entry.kind !== 'session' || !entry.sessionId) {
@@ -480,6 +486,7 @@ export function App() {
       setView('settings');
     }}><div className="ide-shell">
       {clipboardError && <div className="clipboard-alert" role="alert">{clipboardError}</div>}
+      <IdeCommandHost controls={ideControls} />
       <CommandPalette
         open={paletteOpen}
         commands={commands}

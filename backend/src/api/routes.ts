@@ -2,6 +2,10 @@ import type { ConfigObject } from '../config/config-contract.js';
 import type { ConfigSchemaRegistry } from '../config/config-schema-registry.js';
 import type { ConfigOverrideService } from '../config/config-override-service.js';
 import type { Logger } from '../kernel/logger.js';
+import type { IdeControlService } from '../ide-control/ide-control-service.js';
+import { createIdeControlRoutes } from './ide-control-controller.js';
+import { createStartupAnswersRoutes, type StartupAnswersControllerDeps } from './startup-answers-controller.js';
+import { createClientLogRoutes } from './client-log-controller.js';
 import type { FeatureAnalyticsService } from '../aggregation/feature-analytics.js';
 import type { FeatureService } from '../feature/feature-service.js';
 import type { FeatureWorkSummaryService } from '../feature/feature-work-summary-contract.js';
@@ -334,6 +338,10 @@ export interface ApiRoutesDeps {
   subagents: SubagentService;
   /** Per-launch token accepted by Studio MCP control routes. */
   controlToken?: string;
+  /** Lets console sessions drive the IDE through switchable capabilities. */
+  ideControl?: IdeControlService;
+  /** Remembered answers to CLI startup questions. */
+  startupAnswers?: StartupAnswersControllerDeps;
   /** Records proxy-measured per-MCP-server I/O reported by the launch proxy. */
   mcpUsage: McpUsageRepo;
   /** Clock used to stamp proxy-reported MCP usage. */
@@ -440,6 +448,9 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
       subagents: deps.subagents,
       controlToken: deps.controlToken,
     }),
+    ...(deps.ideControl ? createIdeControlRoutes({ ideControl: deps.ideControl, controlToken: deps.controlToken }) : []),
+    ...(deps.startupAnswers ? createStartupAnswersRoutes(deps.startupAnswers) : []),
+    ...createClientLogRoutes({ logger: deps.logger, now: () => Date.now() }),
     ...createConfigRoutes({
       registry: deps.configRegistry,
       current: deps.currentConfig,

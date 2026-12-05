@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { startupAnswersSchema, SUGGESTED_STARTUP_ANSWERS } from './startup-answers.js';
 
 const STARTUP_QUESTION_PATTERN = '[Dd]o you trust|[Tt]rust (?:this|the|folder)|[Ss]ign[ -]?in|[Ll]og[ -]?in|[Cc]hoose.*theme|[Ss]elect.*theme|[Pp]ress.*[Ee]nter.*continue|\\[[yY]/[nN]\\]|[Aa]llow.*\\?';
 
@@ -83,6 +84,8 @@ export const terminalConfigSchema = z.object({
    * request, letting the upstream recover first.
    */
   autoRetryBackoffMs: z.number().int().nonnegative(),
+  /** Remembered answers to CLI startup questions, typed for the user (see startup-answers.ts). */
+  startupAnswers: startupAnswersSchema.default(SUGGESTED_STARTUP_ANSWERS),
 });
 
 export type TerminalConfig = z.infer<typeof terminalConfigSchema>;
@@ -106,4 +109,5 @@ export const terminalDefaults: TerminalConfig = {
   autoRetryEnabled: false,
   autoRetryMaxAttempts: 2,
   autoRetryBackoffMs: 2500,
+  startupAnswers: SUGGESTED_STARTUP_ANSWERS,
 };

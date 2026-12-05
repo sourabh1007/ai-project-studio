@@ -10,6 +10,7 @@ import { desktopBridge } from '../../lib/desktop-bridge.js';
 import { useGlobalClipboard } from '../../hooks/use-global-clipboard.js';
 import { useUsageStream } from '../../hooks/use-usage-stream.js';
 import { MonitoringProvider } from '../monitoring/monitoring-host.js';
+import { SessionFileView } from './session-file-view.js';
 
 const TerminalView = lazy(() =>
   import('../../components/terminal-view.js').then((m) => ({
@@ -18,11 +19,11 @@ const TerminalView = lazy(() =>
 );
 
 /** The workspace tabs that can be torn out into their own OS window. */
-export type PoppableTab = Extract<WorkspaceTab, { kind: 'session' | 'agent' }>;
+export type PoppableTab = Extract<WorkspaceTab, { kind: 'session' | 'agent' | 'file' }>;
 
 /** True for the tab kinds a detached window knows how to host on its own. */
 export function isPoppableTab(tab: WorkspaceTab): tab is PoppableTab {
-  return tab.kind === 'session' || tab.kind === 'agent';
+  return tab.kind === 'session' || tab.kind === 'agent' || tab.kind === 'file';
 }
 
 function tabTitle(tab: PoppableTab, label: string): string {
@@ -33,10 +34,17 @@ function tabTitle(tab: PoppableTab, label: string): string {
   if (tab.kind === 'session') {
     return tab.session.name?.trim() || 'Session';
   }
-  return tab.label || 'Agent';
+  return tab.label || (tab.kind === 'file' ? 'File' : 'Agent');
 }
 
-function TabBody({ tab }: { tab: PoppableTab }) {
+function TabBody({ tab, liveSignal = 0 }: { tab: PoppableTab; liveSignal?: number }) {
+  if (tab.kind === 'file') {
+    return (
+      <ErrorBoundary label={tab.label}>
+        <SessionFileView session={tab.session} path={tab.path} mode={tab.mode} liveSignal={liveSignal} />
+      </ErrorBoundary>
+    );
+  }
   if (tab.kind === 'session') {
     return (
       <Suspense fallback={<ViewSkeleton label="terminal" />}>
@@ -123,7 +131,7 @@ export function TabPopout({
         </div>
       )}
       <div className="session-popout-body">
-        <TabBody tab={tab} />
+        <TabBody tab={tab} liveSignal={tab.kind === 'file' ? live.fileChangesBySession[tab.session.id] ?? 0 : 0} />
       </div>
     </div></MonitoringProvider>
   );

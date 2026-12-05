@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { classifyError } from '../lib/error-model.js';
 import { recordFailure } from '../lib/failure-log.js';
+import { describeThrown, reportClientError } from '../lib/client-log.js';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -36,6 +37,12 @@ export class ErrorBoundary extends Component<
     console.error('[ErrorBoundary] caught render error', error, info);
     // Remember it locally so it appears in the Diagnostics & recovery surface.
     recordFailure(this.props.label ? `Render: ${this.props.label}` : 'Render', error);
+    const thrown = describeThrown(error);
+    reportClientError({
+      level: 'error', source: 'render', message: thrown.message,
+      detail: `${this.props.label ?? 'App'}${info.componentStack ? `\n${info.componentStack.trim().slice(0, 1_500)}` : ''}`,
+      ...(thrown.stack ? { stack: thrown.stack } : {}),
+    });
   }
 
   reset = (): void => {

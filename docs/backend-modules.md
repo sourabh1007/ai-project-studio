@@ -50,7 +50,8 @@ Every directory under `backend/src`. Each module owns its own `config.ts` (names
 | `config/` | Config infrastructure: schema registry, env loader, validation, secret resolution. | `config-schema-registry.ts`, `config-loader.ts`, `config-validator.ts` |
 | `persistence/` | SQLite connection, schema, and repos for every persisted aggregate. Storage is split across several sibling database files (see below) attached through one connection. `repository-context-repo.ts` atomically upserts lifecycle state, retains last-good content during later attempts, and deletes context with its repository. Internal-session scope is persisted for visibility filtering while meta usage remains available to IDE AI reports. | `db/connection.ts`, `db/schema.ts`, `repository-context-repo.ts`, `*-repo.ts` |
 | `workspace/` | Workspace admin/path utilities and migration helpers. | `workspace-admin-service.ts`, `workspace-paths.ts` |
-| `api/` | HTTP/SSE boundary: Express adapter, route table, controllers, validation, stream forwarding. Repository routes initialize/read/refresh background context and publish `repository.context.updated`. PR evidence/review and automation routes own their persisted lifecycle updates. Session creation does not wait for optional repository context; execution still requires the active-provider and transport readiness gates. | `routes.ts`, `repo-controller.ts`, `pr-review-controller.ts`, `automation-controller.ts`, `terminal-controller.ts`, `usage-stream.ts` |
+| `api/` | HTTP/SSE boundary: Express adapter, route table, controllers, validation, stream forwarding. Repository routes initialize/read/refresh background context and publish `repository.context.updated`. PR evidence/review and automation routes own their persisted lifecycle updates. Session creation does not wait for optional repository context; execution still requires the active-provider and transport readiness gates. Every request is logged with a request id (`x-request-id`), status and duration: failures at error, rejections at warn with the error kind and cause chain, changes and slow (≥3 s) reads at info, routine reads at debug. | `routes.ts`, `express-adapter.ts`, `repo-controller.ts`, `pr-review-controller.ts`, `automation-controller.ts`, `terminal-controller.ts`, `usage-stream.ts` |
+| `ide-control/` | Console control of the IDE: a catalog of switchable capabilities (each an `ide_*` MCP tool), live on/off and approval settings (`ideControl` namespace, read live), and a command bus that publishes `ide.command` to IDE windows and resolves with their acknowledged outcome or a timeout. See [features/console-control.md](features/console-control.md). | `ide-capabilities.ts`, `ide-control-service.ts`, `config.ts`, `../api/ide-control-controller.ts` |
 
 ## Persistence layout (multiple databases)
 
@@ -372,9 +373,34 @@ without rescanning the entire directory.
 Formatting bounds bytes, depth, node count and collection traversal. Oversized,
 circular or unsupported values are explicitly truncated or omitted; ordinary
 accessors and custom serializers are not used to expose otherwise hidden
-properties. File/retention/formatting failures produce bounded metadata
+properties. `Error` values are the exception: they are written as their name,
+message, stack, own fields (`kind`, `code`) and `cause` chain instead of `{}`.
+File/retention/formatting failures produce bounded metadata
 notifications, with repeated failures deduplicated and recovery tracked by
 operation, rather than recursive logging or unbounded archive growth.
+
+What is logged, end to end (one JSON line each, in `app-YYYY-MM-DD.log`):
+
+- **API requests** — request id (`x-request-id`), route, URL, status and
+  duration; failures at error, rejections at warn with the error kind and cause
+  chain, changes and slow reads at info, routine reads at debug.
+- **AI operations** (`meta/logging-meta-runner.ts`) — `AI operation started` /
+  `finished` / `failed` / `cancelled` with operation id, label, purpose,
+  feature, provider, model, duration, transport, resolved model, usage and, on
+  failure, the error, its kind, cause chain and stack. Prompt text is never
+  logged.
+- **Sessions** — `Session started` / `Session ended` with kind, provider, model,
+  status and exit code; warm metasessions log boot failures, replacements and
+  every failed turn; the model list each CLI session reports is logged when it
+  changes.
+- **Console control** — every IDE command requested and its outcome; saved
+  answers typed into a CLI setup question.
+- **UI** — `UI error` / `UI warning` from IDE windows (`POST /api/client-logs`):
+  uncaught errors, unhandled promise rejections, failed renders and every error
+  shown to the user, with stack and view; repeats are skipped for 30 s and the
+  endpoint accepts at most 120 entries a minute.
+- Credential refreshes log at info only when a credential changes; the
+  once-a-minute refresh itself is debug.
 
 These limits assume one application writer owns the configured log directory
 and prefix. Target checks reject symlinks and nonregular files, but are not an

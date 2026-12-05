@@ -4,6 +4,9 @@ import {
   asToolResult,
   createStudioApiClient,
   envOrigin,
+  fetchIdeCapabilities,
+  registerIdeControlTools,
+  type IdeToolCapability,
   createStudioMcpToolHandlers,
   registerStudioMcpTools,
   type StudioApiRequest,
@@ -232,5 +235,51 @@ describe('registerStudioMcpTools', () => {
     await expect(registered.get('list_automations')!({})).resolves.toEqual(
       asToolResult({ path: '/automations' }),
     );
+  });
+});
+
+describe('IDE control tools', () => {
+  const capabilities: IdeToolCapability[] = [
+    { id: 'open_file', title: 'Open a file', description: 'Open a file.', enabled: true, requiresApproval: false, params: {
+      path: { type: 'string', description: 'File path.', required: true },
+      mode: { type: 'string', description: 'Mode.', enum: ['preview', 'source'] },
+      popOut: { type: 'boolean', description: 'Window.' },
+    } },
+    { id: 'set_metasession_pool_size', title: 'Resize', description: 'Resize the pool.', enabled: false, requiresApproval: true, params: {
+      size: { type: 'number', description: 'Size.', required: true },
+    } },
+  ];
+
+  it('reads capabilities and tolerates an IDE without console control', async () => {
+    expect(await fetchIdeCapabilities({ request: async () => ({ capabilities }) })).toBe(capabilities);
+    expect(await fetchIdeCapabilities({ request: async () => null })).toEqual([]);
+    expect(await fetchIdeCapabilities({ request: async () => { throw new Error('404'); } })).toEqual([]);
+  });
+
+  it('registers a typed tool per capability that posts the command with the session origin', async () => {
+    const tools = new Map<string, { description: string; inputSchema?: Record<string, import('zod').ZodTypeAny>; cb: (args: Record<string, unknown>) => Promise<unknown> }>();
+    const server: ToolRegistrar = { registerTool: (name, config, cb) => tools.set(name, { ...config, cb }) };
+    const requests: StudioApiRequest[] = [];
+    const api = { request: async (input: StudioApiRequest) => { requests.push(input); return { status: 'done', message: 'ok' }; } };
+    registerIdeControlTools(server, api, capabilities, { sessionId: 's1', featureId: null });
+    expect([...tools.keys()]).toEqual(['ide_open_file', 'ide_set_metasession_pool_size', 'ide_capabilities']);
+    const open = tools.get('ide_open_file')!;
+    expect(open.description).toBe('AI Project Studio IDE: Open a file.');
+    expect(open.inputSchema!.path.safeParse(undefined).success).toBe(false);
+    expect(open.inputSchema!.mode.safeParse('source').success).toBe(true);
+    expect(open.inputSchema!.mode.safeParse('raw').success).toBe(false);
+    expect(open.inputSchema!.popOut.safeParse(undefined).success).toBe(true);
+    const resize = tools.get('ide_set_metasession_pool_size')!;
+    expect(resize.description).toContain('must approve');
+    expect(resize.description).toContain('switched off');
+    expect(resize.inputSchema!.size.safeParse(4).success).toBe(true);
+    await open.cb({ path: 'deck.html' });
+    expect(requests[0]).toEqual({ method: 'POST', path: '/ide/commands',
+      body: { command: 'open_file', args: { path: 'deck.html' }, origin: { sessionId: 's1', featureId: null } } });
+    await tools.get('ide_capabilities')!.cb({});
+    expect(requests[1]).toEqual({ method: 'GET', path: '/ide/capabilities' });
+    registerIdeControlTools({ registerTool: (name, config, cb) => tools.set(name, { ...config, cb }) }, api, capabilities, undefined);
+    await tools.get('ide_open_file')!.cb({ path: 'x' });
+    expect(requests.at(-1)!.body).toEqual({ command: 'open_file', args: { path: 'x' } });
   });
 });

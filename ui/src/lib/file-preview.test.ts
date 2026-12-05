@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { PREVIEW_SCALE, previewDataUrl, previewKind, scaledHtml, stepPreviewScale } from './file-preview.js';
+import { PREVIEW_SCALE, previewDataUrl, previewKind, sameContent, scaledHtml, stepPreviewScale } from './file-preview.js';
 
 describe('file preview helpers', () => {
+  it('compares file reads and reads Windows paths', () => {
+    const read = { exists: true, tooLarge: false, encoding: 'utf8', content: '<h1>' };
+    expect(sameContent(read, { ...read })).toBe(true);
+    expect(sameContent(read, { ...read, content: '<h2>' })).toBe(false);
+    expect(previewKind('C:\\Users\\me.v2\\deck.html')).toBe('html');
+    expect(previewKind('C:\\Users\\me.v2\\README')).toBeNull();
+  });
   it('picks a rendered preview by file type', () => {
     expect(previewKind('docs/Design.MD')).toBe('markdown');
     expect(previewKind('a.markdown')).toBe('markdown');

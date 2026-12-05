@@ -13,6 +13,8 @@ import {
 import './styles/fonts.css';
 import './styles/design-tokens.css';
 import './styles/app.css';
+import { resolveApiBase } from './lib/api-base.js';
+import { createClientLogReporter, describeThrown, installClientLogReporter, reportClientError } from './lib/client-log.js';
 
 const container = document.getElementById('root');
 if (!container) {
@@ -26,6 +28,28 @@ const popout = readTabPopoutFromLocation(
   window.location.search,
   window.location.hash,
 );
+
+// Failures in this window go to the app log next to the backend's, so one file
+// tells the whole story of a problem.
+const logBase = resolveApiBase(window.__CW_API_BASE__, import.meta.env.VITE_API_BASE);
+installClientLogReporter(createClientLogReporter({
+  send: (entries) => fetch(`${logBase}/client-logs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ entries: entries.map((entry) => ({ ...entry, view: popout ? `popout:${popout.tab.kind}` : 'main' })) }),
+  }),
+  now: () => Date.now(),
+  schedule: (flush, ms) => { window.setTimeout(flush, ms); },
+}));
+window.addEventListener('error', (event) => {
+  const thrown = describeThrown(event.error ?? event.message);
+  reportClientError({ level: 'error', source: 'window', message: thrown.message,
+    detail: event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : undefined, stack: thrown.stack });
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const thrown = describeThrown(event.reason);
+  reportClientError({ level: 'error', source: 'promise', message: thrown.message, stack: thrown.stack });
+});
 
 createRoot(container).render(
   <StrictMode>

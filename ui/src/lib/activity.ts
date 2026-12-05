@@ -6,6 +6,8 @@
  * client wrapper and read via `useSyncExternalStore`.
  */
 
+import { reportClientError } from './client-log.js';
+
 export interface ActivitySnapshot {
   /** Number of in-flight operations. */
   pending: number;
@@ -70,6 +72,7 @@ export function endActivity(token?: symbol): void {
 /** Marks an operation as finished with an error. */
 export function failActivity(message: string, token?: symbol): void {
   operations.delete(token ?? operations.keys().next().value!);
+  reportClientError({ level: 'error', source: 'activity', message });
   update(message);
 }
 

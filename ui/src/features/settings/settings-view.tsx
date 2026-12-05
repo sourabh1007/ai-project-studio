@@ -43,6 +43,8 @@ import { RetainedImagesSection } from './retained-images-section.js';
 import { RetainedTextSection } from './retained-text-section.js';
 import { WorktreesSection } from './worktrees-section.js';
 import { MetasessionPoolsSection } from './metasession-pools-section.js';
+import { ConsoleControlSection } from './console-control-section.js';
+import { StartupAnswersSection } from './startup-answers-section.js';
 import { MetaOperationsSection } from '../meta-operations/meta-operations-section.js';
 import { PromptsCommandsSection } from './prompts-commands-section.js';
 import {
@@ -563,6 +565,7 @@ type TabId =
   | 'config'
   | 'prompts'
   | 'metasession'
+  | 'console'
   | 'network'
   | 'context'
   | 'health';
@@ -577,6 +580,7 @@ const TABS: TabDef[] = [
   { id: 'cli', label: 'Tools & CLIs' },
   { id: 'prompts', label: 'Prompts & Commands' },
   { id: 'metasession', label: 'Metasession' },
+  { id: 'console', label: 'Console control' },
   { id: 'context', label: 'Workspace context' },
   { id: 'config', label: 'Configuration' },
   { id: 'appearance', label: 'Appearance' },
@@ -928,6 +932,27 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
             keywords={['operation', 'credits', 'usage', 'result', 'history']}
           >
             <MetaOperationsSection embedded />
+          </CollapsibleCard>
+        </SettingsPage>
+      )}
+
+      {tab === 'console' && (
+        <SettingsPage searchLabel="Search Console control…">
+          <CollapsibleCard
+            id="console-control"
+            title="Console control"
+            subtitle="What AI consoles may do in the IDE, each switchable on or off."
+            keywords={['console', 'control', 'mcp', 'ide', 'hooks', 'approval', 'permissions', 'tools']}
+          >
+            <ConsoleControlSection />
+          </CollapsibleCard>
+          <CollapsibleCard
+            id="console-answers"
+            title="Setup questions"
+            subtitle="Answers typed for you when a CLI asks a startup question, so new tasks never get stuck."
+            keywords={['question', 'answer', 'trust', 'startup', 'stuck', 'prompt']}
+          >
+            <StartupAnswersSection />
           </CollapsibleCard>
         </SettingsPage>
       )}

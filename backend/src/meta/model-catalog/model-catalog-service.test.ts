@@ -45,6 +45,17 @@ function clock(startMs: number) {
 }
 
 describe('model-catalog-service', () => {
+  it('replaces the cached catalog with the models a live session advertised', async () => {
+    const { probe, calls } = fakeProbe([[option('claude-sonnet-4.5')]]);
+    const c = clock(0);
+    const svc = createModelCatalogService({ probe, now: c.now, ttlMs: 1000 });
+    await svc.read();
+    svc.observe([]);
+    svc.observe([option('auto'), option('gpt-5.5')]);
+    expect((await svc.read())?.map((m) => m.id)).toEqual(['auto', 'gpt-5.5']);
+    expect(calls()).toBe(1);
+  });
+
   it('fetches on first read and caches the catalog', async () => {
     const { probe, calls } = fakeProbe([[option('gpt-5.4')]]);
     const c = clock(0);

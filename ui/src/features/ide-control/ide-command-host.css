@@ -1,0 +1,48 @@
+/* Console control: approval prompts and notifications raised by CLI sessions. */
+.ide-command-stack {
+  position: fixed;
+  right: var(--space-4);
+  bottom: calc(var(--space-6) + var(--space-4));
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(380px, calc(100vw - 2 * var(--space-4)));
+}
+.ide-command-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--surface-strong);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+  font-size: 12.5px;
+  animation: ide-command-in 160ms ease-out;
+}
+.ide-command-card.is-approval { flex-direction: column; border-left-color: var(--warning); }
+.ide-command-card.is-success { border-left-color: var(--success); }
+.ide-command-card.is-warning { border-left-color: var(--warning); }
+.ide-command-card.is-error { border-left-color: var(--danger); }
+.ide-command-card-head { display: flex; align-items: center; gap: var(--space-1); font-weight: 600; }
+.ide-command-card-body { flex: 1; margin: 0; overflow-wrap: anywhere; }
+.ide-command-card-actions { display: flex; justify-content: flex-end; gap: var(--space-2); width: 100%; }
+.ide-command-card-actions button { display: inline-flex; align-items: center; gap: 4px; }
+.ide-command-dismiss {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px;
+}
+.ide-command-dismiss:hover { color: var(--text); }
+@keyframes ide-command-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ide-command-card { animation: none; }
+}

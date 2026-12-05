@@ -12,6 +12,7 @@ import type {
   PreviewCommit,
   PreviewEntries,
   PreviewFileContent,
+  SessionFileList,
   PreviewEntry,
   PreviewFile,
   PreviewFileDiff,
@@ -687,6 +688,43 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
     return { path, exists: true, tooLarge: false, content: data.toString(encoding), encoding };
   }
 
+  async function sessionFiles(sessionId: string): Promise<SessionFileList> {
+    const checkout = await deps.checkout(sessionId);
+    if (!checkout) throw new NotFoundError('This session no longer exists.');
+    const cwd = checkout.cwd.replace(/\\/g, '/');
+    const unique = new Map<string, string>();
+    for (const touched of checkout.touched) {
+      const path = touched.replace(/\\/g, '/');
+      if (!unique.has(fold(path))) unique.set(fold(path), path);
+    }
+    const files = [...unique.values()]
+      .map((path) => ({ path, name: posix.basename(path), insideFolder: relativeTo(cwd, path) !== null }))
+      .sort((left, right) => left.name.localeCompare(right.name) || left.path.localeCompare(right.path));
+    return { cwd: checkout.cwd, files };
+  }
+
+  async function sessionFileContent(sessionId: string, rawPath: string): Promise<PreviewFileContent> {
+    if (typeof rawPath !== 'string' || !rawPath || rawPath.includes('\0')) throw new ValidationError('A file path is required.');
+    const checkout = await deps.checkout(sessionId);
+    if (!checkout) throw new NotFoundError('This session no longer exists.');
+    const cwd = checkout.cwd.replace(/\\/g, '/');
+    const target = rawPath.replace(/\\/g, '/');
+    const absolute = posix.normalize(/^[a-zA-Z]:\//.test(target) || target.startsWith('/') ? target : posix.join(cwd, target));
+    const [canonical, canonicalCwd] = await Promise.all([deps.files.realpath(absolute), deps.files.realpath(cwd)]);
+    const resolved = canonical ?? absolute;
+    const touched = new Set(checkout.touched.map((path) => fold(path.replace(/\\/g, '/'))));
+    const allowed = touched.has(fold(absolute)) || touched.has(fold(resolved))
+      || relativeTo(canonicalCwd ?? cwd, resolved) !== null;
+    if (!allowed) {
+      throw new ValidationError('Only files inside this session\'s folder, or files the session created or edited, can be opened here.');
+    }
+    const data = await deps.files.read(absolute);
+    const encoding = BINARY_PREVIEW_EXTENSIONS.test(absolute) ? 'base64' : 'utf8';
+    if (!data) return { path: absolute, exists: false, tooLarge: false, content: '', encoding };
+    if (data.length > config.maxDocumentBytes) return { path: absolute, exists: true, tooLarge: true, content: '', encoding };
+    return { path: absolute, exists: true, tooLarge: false, content: data.toString(encoding), encoding };
+  }
+
   async function previewEntries(sessionId: string): Promise<PreviewEntries> {
     const checkout = await resolveCheckout(sessionId);
     const { root } = checkout;
@@ -715,7 +753,7 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
     return { root, branch: status.branch.branch, base, entries: entries.slice(0, config.maxFiles) };
   }
 
-  return { list, diff, hunk, file, files, undo, commit, preview, previewDiff, previewContent, previewEntries };
+  return { list, diff, hunk, file, files, undo, commit, preview, previewDiff, previewContent, sessionFiles, sessionFileContent, previewEntries };
 }
 
 /** What the preview diffs against: the merge base, else HEAD, else the empty tree. */

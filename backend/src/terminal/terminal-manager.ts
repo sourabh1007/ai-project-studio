@@ -21,6 +21,7 @@ import {
   type SelfRecoveryCoordinatorDeps,
 } from '../self-recovery/self-recovery-coordinator.js';
 import { stripAnsi } from './ansi.js';
+import { decodeKeys, matchStartupAnswer, MAX_STARTUP_ANSWERS, type StartupAnswer } from './startup-answers.js';
 import type { SessionBootstrap } from '../session-bootstrap/session-bootstrap.js';
 import type { BootstrapInstructionsWriter } from './bootstrap-instructions-port.js';
 import {
@@ -42,12 +43,17 @@ const READY_SCAN_BYTES = 8192;
 
 export interface TerminalManagerDeps {
   executionPolicy?: ProviderExecutionPolicy;
-  logger: Pick<Logger, 'error'> & Partial<Pick<Logger, 'warn'>>;
+  logger: Pick<Logger, 'error'> & Partial<Pick<Logger, 'warn' | 'info'>>;
   spawner: PtySpawner;
   providers: ProviderRegistry;
   bus: EventBus<SessionEventMap>;
   clock: Clock;
   config: TerminalConfig;
+  /**
+   * Live remembered answers to CLI startup questions (Settings › Console
+   * control); falls back to `config.startupAnswers` when omitted.
+   */
+  startupAnswers?: () => readonly StartupAnswer[];
   transcriptStore: TranscriptStore;
   bootstrap: Pick<SessionBootstrap, 'composeForSession'>;
   /**
@@ -982,6 +988,7 @@ export function createTerminalManager(
     let detach = (): void => {};
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
     let submitted = false;
+    let answered = 0;
 
     const submit = (): void => {
       submitted = true;
@@ -994,7 +1001,17 @@ export function createTerminalManager(
     detach = terminal.attach({
       send: (data) => {
         observed = (observed + stripAnsi(data)).slice(-READY_SCAN_BYTES);
-        if (questionPattern.test(observed)) {
+        const answer = answered < MAX_STARTUP_ANSWERS
+          ? matchStartupAnswer(observed, deps.startupAnswers?.() ?? deps.config.startupAnswers)
+          : null;
+        if (answer) {
+          answered += 1;
+          observed = '';
+          deps.logger.info?.('Answered a CLI startup question from a saved answer', {
+            sessionId: terminal.sessionId, answer: answer.id, label: answer.label,
+          });
+          terminal.write(decodeKeys(answer.keys));
+        } else if (questionPattern.test(observed)) {
           observed = '';
           terminal.markAwaitingInput();
         } else if (readyPattern.test(observed)) {

@@ -15,6 +15,8 @@ function setup() {
     preview: vi.fn(async () => ({ files: [], commits: [] })),
     previewDiff: vi.fn(async () => ({ path: 'a', hunks: [] })),
     previewContent: vi.fn(async () => ({ path: 'a.md', exists: true, tooLarge: false, content: '# a', encoding: 'utf8' })),
+    sessionFiles: vi.fn(async () => ({ cwd: 'C:/r', files: [] })),
+    sessionFileContent: vi.fn(async () => ({ path: 'C:/x/deck.html', exists: true, tooLarge: false, content: '', encoding: 'utf8' })),
   };
   const service = mocks;
   const routes = createWorkingChangesRoutes({ workingChanges: mocks as unknown as WorkingChangesService });
@@ -48,6 +50,10 @@ describe('working-changes routes', () => {
     expect(service.previewDiff).toHaveBeenCalledWith('s1', 'a.ts');
     await call('get', '/sessions/:sessionId/changes/preview/content', { query: { path: 'a.md' } });
     expect(service.previewContent).toHaveBeenCalledWith('s1', 'a.md');
+    await call('get', '/sessions/:sessionId/changes/session-files', {});
+    expect(service.sessionFiles).toHaveBeenCalledWith('s1');
+    await call('get', '/sessions/:sessionId/changes/session-files/content', { query: { path: 'C:/x/deck.html' } });
+    expect(service.sessionFileContent).toHaveBeenCalledWith('s1', 'C:/x/deck.html');
   });
 
   it('forwards hunk, file, bulk, undo and commit actions', async () => {

@@ -7,7 +7,7 @@ const IMAGE_MIME: Record<string, string> = {
 };
 
 function extensionOf(path: string): string {
-  const name = path.slice(path.lastIndexOf('/') + 1);
+  const name = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
@@ -43,4 +43,12 @@ export function stepPreviewScale(scale: number, direction: number): number {
  */
 export function scaledHtml(html: string, scale: number): string {
   return `<style>:root{zoom:${scale / 100}}</style>${html}`;
+}
+
+/** True when two reads of a file show the same thing, so a live refresh can keep the current view. */
+export function sameContent(
+  a: { exists: boolean; tooLarge: boolean; encoding: string; content: string },
+  b: { exists: boolean; tooLarge: boolean; encoding: string; content: string },
+): boolean {
+  return a.exists === b.exists && a.tooLarge === b.tooLarge && a.encoding === b.encoding && a.content === b.content;
 }

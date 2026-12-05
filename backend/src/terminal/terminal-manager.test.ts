@@ -12,6 +12,7 @@ import type { PtyProcess, PtySpawnRequest, PtySpawner } from './pty-contract.js'
 import type { BootstrapInstructionsWriter } from './bootstrap-instructions-port.js';
 import { CUSTOM_INSTRUCTIONS_DIRS_ENV } from './bootstrap-instructions.js';
 import { ConflictError } from '../kernel/error-types.js';
+import type { StartupAnswer } from './startup-answers.js';
 import { createActiveProviderPolicy, type ProviderExecutionPolicy } from '../provider/active-provider.js';
 
 function fakePtyEnv() {
@@ -196,6 +197,8 @@ function makeManager(
     spawner?: PtySpawner;
     bootstrapInstructions?: BootstrapInstructionsWriter;
     prepareInteractiveSession?: () => Promise<void>;
+    startupAnswers?: () => StartupAnswer[];
+    infoLog?: boolean;
   } = {},
 ) {
   const env = fakePtyEnv();
@@ -233,9 +236,10 @@ function makeManager(
   const instructionCalls: string[] = [];
   const recorded: Array<{ sessionId: string; path: string; tool: string }> = [];
   const modelResolved: Array<{ sessionId: string; model: string }> = [];
-  const logger = { error: vi.fn(), warn: vi.fn() };
+  const logger = { error: vi.fn(), warn: vi.fn(), ...(extra.infoLog ? { info: vi.fn() } : {}) };
   const manager = createTerminalManager({
     executionPolicy: extra.executionPolicy,
+    startupAnswers: extra.startupAnswers,
     logger,
     spawner: extra.spawner ?? env.spawner,
     providers,
@@ -1926,6 +1930,38 @@ describe('createTerminalManager', () => {
     }
   });
 
+  it('types saved answers to startup questions so a queued task is not stuck, at most a few times', async () => {
+    vi.useFakeTimers();
+    try {
+      const trust = { id: 'trust', label: 'Trust', pattern: 'Do you trust', keys: '{enter}', enabled: true };
+      const { manager, env } = makeManager('Follow the rules.', false, undefined, {}, undefined, {
+        startupAnswers: () => [{ ...trust, id: 'off', enabled: false, keys: 'n' }, trust], infoLog: true,
+      });
+      const terminal = await manager.getOrLaunch({ ...sampleSession(), status: 'created', prompt: 'Build it.' });
+      env.emitData('Do you trust the files in this folder?');
+      expect(env.writes).toEqual(['\r']);
+      expect(terminal.inputReadiness).toBe('pending');
+      for (let i = 0; i < 6; i += 1) env.emitData('Do you trust the files in this folder?');
+      expect(env.writes).toEqual(['\r', '\r', '\r', '\r', '\r']);
+      expect(terminal.inputReadiness).toBe('awaiting-input');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('falls back to configured startup answers', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, env } = makeManager('Follow the rules.', false, undefined, {}, undefined, {
+        configOverride: { startupAnswers: [{ id: 'enter', label: 'Enter', pattern: 'Press Enter', keys: 'y{enter}', enabled: true }] },
+      });
+      await manager.getOrLaunch(sampleSession());
+      env.emitData('Press Enter to continue');
+      expect(env.writes).toEqual(['y\r']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('pauses queued task injection for split setup questions until the native composer is ready', async () => {
     vi.useFakeTimers();
     try {
