@@ -697,7 +697,13 @@ export function createWorkingChangesService(deps: WorkingChangesDeps): WorkingCh
       const path = touched.replace(/\\/g, '/');
       if (!unique.has(fold(path))) unique.set(fold(path), path);
     }
-    const files = [...unique.values()]
+    const paths = [...unique.values()];
+    const exists = await Promise.all(paths.map(async (path) => (await deps.files.realpath(path)) !== null));
+    // The CLI types a path out as it writes; a capture taken mid-way ("gsi-mat")
+    // names no file and is the start of a real one, so it is not listed.
+    const partial = (path: string, index: number) => !exists[index]
+      && paths.some((other) => other.length > path.length && fold(other).startsWith(fold(path)));
+    const files = paths.filter((path, index) => !partial(path, index))
       .map((path) => ({ path, name: posix.basename(path), insideFolder: relativeTo(cwd, path) !== null }))
       .sort((left, right) => left.name.localeCompare(right.name) || left.path.localeCompare(right.path));
     return { cwd: checkout.cwd, files };

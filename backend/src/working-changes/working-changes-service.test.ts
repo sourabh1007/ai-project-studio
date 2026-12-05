@@ -254,6 +254,8 @@ describe('working changes (real git)', { timeout: 60_000 }, () => {
     await expect(s.sessionFileContent('gone', 'a.md')).rejects.toBeInstanceOf(NotFoundError);
     const twins = await service(r.root, {}, [join(outside, 'b', 'deck.html'), join(outside, 'a', 'deck.html')]).sessionFiles('s1');
     expect(twins.files.map((file) => file.path)).toEqual([join(outside, 'a', 'deck.html'), join(outside, 'b', 'deck.html')].map((path) => path.replace(/\\/g, '/')));
+    const typing = await service(r.root, {}, [join(outside, 'dec'), deck, join(outside, 'gone.md')]).sessionFiles('s1');
+    expect(typing.files.map((file) => file.name)).toEqual(['deck.html', 'gone.md']);
     const removedFolder = join(outside, 'removed');
     expect(await service(removedFolder, {}, []).sessionFileContent('s1', 'notes.md')).toMatchObject({ exists: false });
   });

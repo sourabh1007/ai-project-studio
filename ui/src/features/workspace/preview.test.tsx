@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import type { ApiClient } from '../../lib/api.js';
 import type { PreviewFile, PreviewFileDiff, PullRequestPreview, Session } from '../../lib/types.js';
-import { PreviewPane } from './preview-panel.js';
+import { PreviewPane, SESSION_FILES_POLL_MS } from './preview-panel.js';
 import { PullRequestPreviewView } from './preview-view.js';
 import { CHANGES_POLL_MS } from './use-working-changes.js';
 
@@ -79,6 +79,18 @@ describe('PR preview', () => {
     const unrelated = screen.getByText('Branch changes not made by this session').closest('details')!;
     expect(unrelated).not.toHaveAttribute('open');
     expect(within(unrelated).getByText('1')).toBeInTheDocument();
+  });
+
+  it('shows a file the session just wrote within a few seconds, without an edit notice', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const getSessionFileList = vi.fn().mockResolvedValue({ cwd: 'C:/r', files: [{ path: 'C:/r/a.md', name: 'a.md', insideFolder: true }] });
+    const api = client({ getSessionFileList });
+    render(wrap(api, <PreviewPane sessionId="s1" active onOpen={vi.fn()} onOpenFile={vi.fn()} />));
+    expect(await screen.findByText('a.md')).toBeInTheDocument();
+    getSessionFileList.mockResolvedValue({ cwd: 'C:/r', files: [
+      { path: 'C:/r/a.md', name: 'a.md', insideFolder: true }, { path: 'C:/r/deck.html', name: 'deck.html', insideFolder: true }] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(SESSION_FILES_POLL_MS); });
+    expect(await screen.findByText('deck.html')).toBeInTheDocument();
   });
 
   it('keeps session files visible while the PR preview loads or fails, and hides an empty or unreadable list', async () => {

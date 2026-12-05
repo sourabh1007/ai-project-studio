@@ -998,30 +998,38 @@
 /* Rendered preview (Markdown, HTML, SVG, images) with adjustable text size. */
 .rendered-preview-zoom {
   display: inline-flex;
+  align-items: center;
   margin-left: auto;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm, 4px);
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .rendered-preview-zoom button {
-  min-width: 34px;
-  padding: 1px 6px;
+  min-width: 30px;
+  height: 22px;
+  padding: 0 8px;
   border: 0;
+  border-radius: var(--radius-pill, 999px);
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: var(--fs-meta);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
-}
-.rendered-preview-zoom button + button {
-  border-left: 1px solid var(--border);
+  transition: background 120ms ease, color 120ms ease;
 }
 .rendered-preview-zoom button:hover:not(:disabled),
 .rendered-preview-zoom button:focus-visible {
-  background: var(--surface-strong);
+  background: var(--surface-hover, var(--surface-strong));
+  color: var(--accent);
+  outline: none;
 }
 .rendered-preview-zoom button:disabled {
-  opacity: 0.4;
+  opacity: 0.35;
   cursor: default;
 }
 .rendered-preview-scroll {
@@ -1064,7 +1072,49 @@
 /* A session's file (deck, report) beside the console. */
 .session-file-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .session-file-view > * { flex: 1; min-height: 0; }
-.session-file-actions { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; }
+.session-file-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: var(--space-2);
+}
+.session-file-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
+}
+.session-file-btn.is-icon {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+}
+.session-file-btn svg { flex: none; color: var(--accent); }
+.session-file-btn:hover,
+.session-file-btn:focus-visible {
+  border-color: var(--accent);
+  background: var(--surface-hover, var(--surface-strong));
+  outline: none;
+}
+.session-file-btn:focus-visible { box-shadow: 0 0 0 2px var(--accent-glow, transparent); }
+.session-file-btn:active { transform: translateY(1px); }
+@media (prefers-reduced-motion: reduce) {
+  .session-file-btn, .rendered-preview-zoom button { transition: none; }
+  .session-file-btn:active { transform: none; }
+}
 .session-file-source {
   margin: 0;
   padding: var(--space-3);
@@ -1102,3 +1152,10 @@
   font-size: 12px;
   padding: 4px 0;
 }
+.rendered-preview > .changes-diff-toolbar {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 6px;
+  column-gap: var(--space-2);
+}
+.rendered-preview > .changes-diff-toolbar .changes-diff-title { min-width: 0; }

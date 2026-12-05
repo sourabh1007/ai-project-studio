@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { Spinner } from '../../components/loading.js';
-import { PopOutIcon, RefreshIcon } from '../../components/icons.js';
+import { CodeBlockIcon, FolderIcon, PopOutIcon, PreviewIcon, RefreshIcon } from '../../components/icons.js';
 import { desktopBridge } from '../../lib/desktop-bridge.js';
 import { previewDataUrl, previewKind, sameContent } from '../../lib/file-preview.js';
 import type { PreviewFileContent, Session } from '../../lib/types.js';
@@ -73,23 +73,24 @@ export function SessionFileView({ session, path, mode, liveSignal = 0, onModeCha
   const load = useCallback((sessionId: string, file: string) => api.getSessionFileContent(sessionId, file), [api]);
   const canReveal = Boolean(desktopBridge()?.revealFile);
   const actions = (
-    <span className="session-file-actions">
+    <span className="session-file-actions" role="toolbar" aria-label="File actions">
       {kind && onModeChange && (
-        <button type="button" className="changes-icon-btn" onClick={() => onModeChange(shown === 'preview' ? 'source' : 'preview')}
+        <button type="button" className="session-file-btn" onClick={() => onModeChange(shown === 'preview' ? 'source' : 'preview')}
           title={shown === 'preview' ? 'Show the source' : 'Show the rendered preview'}>
-          {shown === 'preview' ? 'Source' : 'Preview'}
+          {shown === 'preview' ? <CodeBlockIcon size={13} /> : <PreviewIcon size={13} />}
+          <span>{shown === 'preview' ? 'Source' : 'Preview'}</span>
         </button>
       )}
-      <button type="button" className="changes-icon-btn" aria-label="Reload file" title="Reload now" onClick={() => setTick((value) => value + 1)}>
+      <button type="button" className="session-file-btn is-icon" aria-label="Reload file" title="Reload now" onClick={() => setTick((value) => value + 1)}>
         <RefreshIcon size={13} />
       </button>
       {canReveal && (
-        <button type="button" className="changes-icon-btn" title="Show in the file manager" onClick={() => desktopBridge()?.revealFile?.(path)}>
-          Reveal
+        <button type="button" className="session-file-btn" title="Show in the file manager" onClick={() => desktopBridge()?.revealFile?.(path)}>
+          <FolderIcon size={13} /><span>Reveal</span>
         </button>
       )}
       {onPopOut && (
-        <button type="button" className="changes-icon-btn" aria-label="Open in a new window" title="Open in its own window" onClick={onPopOut}>
+        <button type="button" className="session-file-btn is-icon" aria-label="Open in a new window" title="Open in its own window" onClick={onPopOut}>
           <PopOutIcon size={13} />
         </button>
       )}

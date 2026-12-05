@@ -57,6 +57,14 @@ export const reviewBoardConfigSchema = z.object({
    * command-line length limit. Kept safely under the ~32K Windows limit.
    */
   coldInlineMaxChars: z.number().int().positive(),
+  /**
+   * Upper bound (characters) on the captured review context (code evidence and
+   * guidance skills) sent with each AI turn. A large change otherwise produced
+   * prompts of many megabytes that no model accepts (Auto's routing service
+   * failed on them). Over budget, full file sources go first, then diffs of the
+   * remaining files (listed by name), and the model is told what was omitted.
+   */
+  maxPromptContextChars: z.number().int().positive().default(400_000),
 
   /**
    * Section 1 — the shared review guidance every perspective prompt opens with:
@@ -125,6 +133,7 @@ export const reviewBoardDefaults: ReviewBoardConfig = {
   transientRetryBackoffMs: 2_000,
   maxFindingsPerPerspective: 6,
   coldInlineMaxChars: 30_000,
+  maxPromptContextChars: 400_000,
 
   commonReviewGuidance: DEFAULT_COMMON_REVIEW_GUIDANCE,
 

@@ -21,7 +21,7 @@ function harness(text = JSON.stringify(response), config = { stepTimeoutMs: 300_
   })) };
   const cleanup = vi.fn(async () => {});
   const temporaryPrompts = { create: vi.fn(async (_prompt: string, _cwd: string) => ({ path: 'C:\\prompt.txt', cleanup })) };
-  const settings = { coldInlineMaxChars: 20_000, ...config };
+  const settings = { coldInlineMaxChars: 20_000, maxPromptContextChars: 400_000, ...config };
   const loader = createReviewContextDiscovery({ ai, config: settings, clock: createClock(), temporaryPrompts });
   return { ai, loader, cleanup, temporaryPrompts, settings, load: (signal?: AbortSignal) => loader.discover(review, context,
     { providerId: 'provider', model: 'selected', runId: 'run' }, signal) };

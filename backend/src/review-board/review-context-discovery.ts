@@ -7,6 +7,7 @@ import type { ReviewBoardConfig } from './config.js';
 import type { ReviewContextDiscoveryPort, ReviewContextSnapshot, ReviewContextResourcesPort } from './review-run-contract.js';
 import { reviewFingerprint } from './review-run.js';
 import { CONCISE_REVIEW_OUTPUT } from './review-board-perspective-prompts.js';
+import { fitReviewContext } from './review-context-budget.js';
 
 const responseSchema = z.object({
   summary: z.string().trim().max(2000),
@@ -22,7 +23,7 @@ const responseSchema = z.object({
 export function createReviewContextDiscovery(deps: {
   ai: Pick<MetaRunner, 'runDetailed'>;
   clock: Clock;
-  config: Pick<ReviewBoardConfig, 'stepTimeoutMs' | 'coldInlineMaxChars'>;
+  config: Pick<ReviewBoardConfig, 'stepTimeoutMs' | 'coldInlineMaxChars' | 'maxPromptContextChars'>;
   temporaryPrompts: TemporaryPromptFileFactory;
   resources?: ReviewContextResourcesPort;
 }): ReviewContextDiscoveryPort {
@@ -49,7 +50,8 @@ export function createReviewContextDiscovery(deps: {
           documented: requirement.priority < 100,
         })),
         { id: 'pr-intent', source: review.pull.url, content: review.description ?? '', documented: false },
-        { id: 'captured-code', source: `captured-change:${context.fingerprint}`, content: context.evidence, documented: false },
+        { id: 'captured-code', source: `captured-change:${context.fingerprint}`,
+          content: fitReviewContext(context.evidence, [], deps.config.maxPromptContextChars).evidence, documented: false },
         ...resources.sources,
       ].filter((source) => source.content.trim());
       if (!sources.length) return { ...base, status: 'empty', summary: '', requirements: [],

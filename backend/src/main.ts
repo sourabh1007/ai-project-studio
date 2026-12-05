@@ -442,7 +442,7 @@ import { createAgencyMcpOptions } from './mcp/agency-mcp-options.js';
 import { createStudioMcpHealth, reconcileStudioMcpRegistrations } from './mcp/studio-mcp-health.js';
 import { createMcpConfigWrites } from './mcp/mcp-config-writes.js';
 import { resolveExecutable } from './terminal/executable-resolver.js';
-import { registerStudioMcpTools } from './automation/mcp/studio-mcp-tools.js';
+import { registerIdeControlTools, registerStudioMcpTools } from './automation/mcp/studio-mcp-tools.js';
 import type { McpToolEntry } from './mcp/mcp-contract.js';
 import { providerLaunchSpec, wrapServerSpec } from './mcp/mcp-proxy-config.js';
 import { createMcpConfigFileStore } from './mcp/mcp-config-file-adapter.js';
@@ -3555,11 +3555,18 @@ async function main(): Promise<void> {
     globalStore: agencyGlobalStore, globalSource: agencyGlobalSource, writes: categoryWrites,
   });
   const studioToolInventory: McpToolEntry[] = [];
-  registerStudioMcpTools({
-    registerTool: (name, definition) => {
+  const studioInventoryRegistrar = {
+    registerTool: (name: string, definition: { description: string }) => {
       studioToolInventory.push({ name, description: definition.description, enabled: true });
     },
-  }, { request: async () => { throw new Error('Tool inventory does not execute requests'); } });
+  };
+  const inventoryOnlyApi = { request: async () => { throw new Error('Tool inventory does not execute requests'); } };
+  registerStudioMcpTools(studioInventoryRegistrar, inventoryOnlyApi);
+  // The same console-control tools the launched server registers from the live catalog.
+  registerIdeControlTools(studioInventoryRegistrar, inventoryOnlyApi, IDE_CAPABILITIES.map((capability) => ({
+    ...capability, params: { ...capability.params }, enabled: true,
+    requiresApproval: ideControlDefaults.approvalCommands.includes(capability.id),
+  })), undefined);
   const nativeAuthenticationJobs = createMcpAuthenticationJobs({
     id: () => ids.next(), now: () => clock.now().getTime(),
     timeoutMs: mcpConfig.nativeAuthTimeoutMs ?? mcpDefaults.nativeAuthTimeoutMs!,

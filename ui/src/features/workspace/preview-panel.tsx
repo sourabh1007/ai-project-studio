@@ -13,6 +13,9 @@ import { openExternal } from './changes-panel.js';
 import { usePullRequestPreview } from './use-working-changes.js';
 import './changes.css';
 
+/** How often the session's own files are re-read while the Preview pane is visible. */
+export const SESSION_FILES_POLL_MS = 3_000;
+
 /** Source → target branch, totals, and a link to the hosted compare page. */
 export function PreviewSummary({ data, live = false }: { data: PullRequestPreview; live?: boolean }) {
   const provider = data.compare?.provider === 'azure-devops' ? 'Azure DevOps' : 'GitHub';
@@ -131,15 +134,23 @@ function SessionFilesSection({ sessionId, active, liveSignal, onOpenFile }: {
 }) {
   const api = useApi();
   const [files, setFiles] = useState<SessionTouchedFile[] | null>(null);
+  const [tick, setTick] = useState(0);
+  // Re-read while visible: a file the session just wrote shows up within seconds
+  // even when its edit notice was missed.
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setTick((value) => value + 1), SESSION_FILES_POLL_MS);
+    return () => clearInterval(timer);
+  }, [active]);
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
     Promise.resolve().then(() => api.getSessionFileList(sessionId)).then(
-      (list) => { if (!cancelled) setFiles(list.files); },
+      (list) => { if (!cancelled) setFiles((previous) => (previous && JSON.stringify(previous) === JSON.stringify(list.files) ? previous : list.files)); },
       () => { if (!cancelled) setFiles((previous) => previous ?? []); },
     );
     return () => { cancelled = true; };
-  }, [api, sessionId, active, liveSignal]);
+  }, [api, sessionId, active, liveSignal, tick]);
   if (!files || files.length === 0) return null;
   return (
     <section className="session-files" aria-label="Files from this session">

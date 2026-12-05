@@ -317,6 +317,24 @@ describe('immutable review runs', () => {
     await service.analyzePerspective('f9', 'security');
     expect(models).toContain('auto');
   });
+  it('fits an oversized captured context into the prompt budget and says what was left out', async () => {
+    const prompts: string[] = [];
+    const activity: string[] = [];
+    const { service } = harness({
+      config: { ...reviewBoardDefaults, maxPromptContextChars: 20 },
+      bus: { emit: (_name: string, event: { line: string }) => { activity.push(event.line); } } as never,
+      ai: { runDetailed: async (request) => {
+        prompts.push(request.prompt);
+        request.onStart?.('warm-1');
+        return { text: cleanReview, sessionId: 'warm-1' };
+      } },
+    });
+    await service.configure!('f9', {});
+    await service.analyzePerspective('f9', 'security');
+    expect(prompts[0]).toContain('Context limits:');
+    expect(prompts[0]).toContain('Do not report findings about material you were not given.');
+    expect(activity.some((line) => line.startsWith('ℹ️ '))).toBe(true);
+  });
   function harness(overrides: Partial<ReviewBoardServiceDeps> = {}) {
     let current = structuredClone(review);
     current.changeGraph.generatedAt = 'graph';
