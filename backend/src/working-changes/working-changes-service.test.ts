@@ -232,12 +232,15 @@ describe('working changes (real git)', { timeout: 60_000 }, () => {
     writeFileSync(join(outside, 'secret.txt'), 'no');
     writeFileSync(join(outside, 'chart.png'), Buffer.from([1, 2, 3]));
     writeFileSync(join(outside, 'big.md'), 'x'.repeat(50));
-    const touched = [deck, deck.toUpperCase(), r.file('app.txt'), join(outside, 'chart.png'), join(outside, 'big.md'), join(outside, 'gone.md')];
+    const touched = [deck, r.file('app.txt'), join(outside, 'chart.png'), join(outside, 'big.md'), join(outside, 'gone.md')];
     const s = service(r.root, {}, touched);
     const list = await s.sessionFiles('s1');
     expect(list.cwd).toBe(r.root);
     expect(list.files.map((file) => [file.name, file.insideFolder])).toEqual(expect.arrayContaining([['app.txt', true], ['chart.png', false], ['deck.html', false]]));
     expect(new Set(list.files.map((file) => file.path.toLowerCase())).size).toBe(list.files.length);
+    // Case-folding of the same file applies where paths are case-insensitive.
+    expect((await service(r.root, { caseInsensitivePaths: true }, [deck, deck.toUpperCase()]).sessionFiles('s1')).files).toHaveLength(1);
+    expect((await service(r.root, { caseInsensitivePaths: false }, [deck, deck.toUpperCase()]).sessionFiles('s1')).files).toHaveLength(2);
     expect(await s.sessionFileContent('s1', deck)).toMatchObject({ exists: true, content: '<h1>Deck</h1>', encoding: 'utf8' });
     expect(await s.sessionFileContent('s1', 'app.txt')).toMatchObject({ exists: true, encoding: 'utf8' });
     expect(await s.sessionFileContent('s1', join(outside, 'chart.png'))).toMatchObject({ content: 'AQID', encoding: 'base64' });
