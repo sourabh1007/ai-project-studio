@@ -68,6 +68,8 @@ Rather than one monolithic file, the workspace is partitioned into several SQLit
 - Table names are globally unique, so repos keep issuing unqualified SQL and cross-group reads (e.g. `aggregate-repo`'s `usage_events ⋈ sessions` visibility filter) work through the single attached connection.
 - The FK-linked pair `repositories` → `repository_contexts` (ON DELETE CASCADE) stays in the same file because SQLite cannot enforce foreign keys across attached databases.
 - Opening an older single-file `workspace.db` transparently relocates the partitioned tables into their sibling files on first run (`applySchema` moves each table out of `main`, then drops the primary copy).
+- Every file runs in **WAL** journal mode with `synchronous = NORMAL`, and every connection (including the read-only usage-summary worker) sets a `busy_timeout` of 3 s (`BUSY_TIMEOUT_MS`). Readers and the single writer never block each other. Previously the default rollback journal with no timeout made any write that overlapped a read fail at once with "database is locked", which once left starting consoles unsaved (they could not connect or close). Under WAL a transaction spanning attached files is atomic per file; migrations keep their own journal and backups (`VACUUM INTO`; restore removes stale `-wal`/`-shm`).
+- Saving a console that just started is retried with backoff if storage refuses (`session/resilient-session-save.ts`); a retry never overwrites newer state, and an end that arrives first is recorded rather than ignored.
 
 ## Repository context lifecycle
 

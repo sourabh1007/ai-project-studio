@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   changeGraphDiffFiles,
   evidencePath,
+  findingLocation,
   openFindingCount,
   parseResolutions,
   resolutionOf,
@@ -47,6 +48,28 @@ describe('splitIntoBullets', () => {
 
   it('returns the trailing semicolon token as its own bullet', () => {
     expect(splitIntoBullets('first; ;')).toEqual(['first', ';']);
+  });
+});
+
+describe('findingLocation', () => {
+  it('prefers an explicit location and keeps the symbol', () => {
+    expect(findingLocation([{ source: 'src/a.ts — parse()', reason: 'r', location: { path: 'src/a.ts', line: 12 } }]))
+      .toEqual({ path: 'src/a.ts', line: 12, symbol: 'parse()' });
+  });
+
+  it('reads the line from the source, the reason or the Where section', () => {
+    expect(findingLocation([{ source: 'src/a.ts:42 — Load' }])).toEqual({ path: 'src/a.ts', line: 42, symbol: 'Load' });
+    expect(findingLocation([{ source: 'Tests/T.cpp — CreateContext', reason: 'declared on line 88 but unused' }]))
+      .toEqual({ path: 'Tests/T.cpp', line: 88, symbol: 'CreateContext' });
+    expect(findingLocation([{ source: '`Tests/T.cpp`' }], 'T.cpp L17')).toEqual({ path: 'Tests/T.cpp', line: 17, symbol: null });
+    expect(findingLocation([{ source: 'prose only' }, { source: 'Tests/T.cpp — A — B' }]))
+      .toEqual({ path: 'Tests/T.cpp', line: null, symbol: 'A — B' });
+    expect(findingLocation([{ source: 'src/a.ts' }], 'line 0')).toEqual({ path: 'src/a.ts', line: null, symbol: null });
+  });
+
+  it('returns null when no evidence names a file', () => {
+    expect(findingLocation([{ source: 'the change graph' }])).toBeNull();
+    expect(findingLocation([])).toBeNull();
   });
 });
 

@@ -15189,7 +15189,32 @@ body.is-resizing .history-pane {
 .rb-agent-dialog .rb-agent { display: flex; min-height: min(420px, 55vh); max-height: 65vh; }
 .rb-agent-dialog .rb-agent-input { min-width: 0; }
 .rb-comment-concern { margin: var(--space-2) 0; white-space: pre-wrap; }
-.rb-location { font-family: var(--font-mono); }
+.rb-location {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  text-align: left;
+}
+.rb-location-path { overflow-wrap: anywhere; }
+.rb-location-line,
+.rb-location-symbol {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill, 999px);
+  font-family: var(--font-sans, inherit);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+.rb-location-line { background: var(--accent); color: var(--accent-contrast, #fff); }
+.rb-location-line.is-unknown { background: var(--surface-strong); color: var(--text-muted); font-weight: 600; }
+.rb-location-symbol { border: 1px solid var(--border-strong); color: var(--text); font-family: var(--font-mono); font-weight: 600; }
+.rb-finding-detail { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 8px; }
+.rb-finding-section { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.rb-finding-label { color: var(--text); }
 .rb-options { display: grid; gap: var(--space-3); }
 .rb-options label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .rb-options fieldset { display: grid; gap: var(--space-2); border: 1px solid var(--border); }

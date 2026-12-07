@@ -63,6 +63,7 @@ import { IDE_CONTROL_NAMESPACE, ideControlConfigSchema, ideControlDefaults, type
 import { IDE_CAPABILITIES } from './ide-control/ide-capabilities.js';
 import { startupAnswersSchema, type StartupAnswer } from './terminal/startup-answers.js';
 import { createIdeControlService } from './ide-control/ide-control-service.js';
+import { createResilientSessionSave } from './session/resilient-session-save.js';
 import { collectSecretPaths } from './config/config-redactor.js';
 import { createEarlyConfigOverrides, EARLY_CONFIG_NAMESPACES, legacyExecutableSource } from './config/early-config-overrides.js';
 import { createEarlyConfigFileStore } from './config/early-config-file-adapter.js';
@@ -879,7 +880,7 @@ async function main(): Promise<void> {
   const ids = createIdGenerator();
   const bus = createEventBus<StreamEventMap>({
     onHandlerError: (error, eventType) =>
-      logger.error('Event subscriber failed', { eventType, errorName: failureErrorName(error) }),
+      logger.error('Event subscriber failed', { eventType, errorName: failureErrorName(error), error }),
   });
 
   // One-time migration from the pre-rebrand storage location. The app's data
@@ -2768,12 +2769,19 @@ async function main(): Promise<void> {
     intervalMs: lifecycleConfig.stoppedCaptureRecoveryIntervalMs,
     logger,
   });
+  const sessionSaves = createResilientSessionSave<Session>({
+    save: (session) => sessionRepo.save(session),
+    exists: (id) => sessionRepo.get(id) != null,
+    logger,
+    schedule: (retry, ms) => { setTimeout(retry, ms).unref?.(); },
+  });
   bus.on('session.started', (session: Session) => {
     logger.info('Session started', {
       sessionId: session.id, featureId: session.featureId, kind: session.kind, provider: session.provider,
       model: session.requestedModel, scope: session.scope ?? 'feature',
     });
-    sessionRepo.save(session);
+    // A refused save is retried; the console keeps running and its usage is still tracked.
+    sessionSaves.started(session);
     const tailer = makeUsageTailer(session);
     tailers.set(session.id, tailer);
     try {
@@ -2788,11 +2796,17 @@ async function main(): Promise<void> {
       status: session.status, exitCode: session.exitCode ?? null, resolvedModel: session.resolvedModel,
     });
     if (!sessionRepo.get(session.id)) {
-      logger.warn('Ignoring completion for a removed session', { sessionId: session.id });
-      releaseTailer(session.id);
-      return;
+      if (sessionSaves.pending(session.id)) {
+        // Its first save is still being retried: record the end rather than losing the session.
+        sessionSaves.settle(session);
+      } else {
+        logger.warn('Ignoring completion for a removed session', { sessionId: session.id });
+        releaseTailer(session.id);
+        return;
+      }
+    } else {
+      sessionRepo.save(session);
     }
-    sessionRepo.save(session);
     const tailer = tailers.get(session.id);
     if (!tailer) {
       stoppedCaptureRecovery.finalize();

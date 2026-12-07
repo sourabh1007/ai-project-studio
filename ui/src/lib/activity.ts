@@ -70,9 +70,10 @@ export function endActivity(token?: symbol): void {
 }
 
 /** Marks an operation as finished with an error. */
-export function failActivity(message: string, token?: symbol): void {
+export function failActivity(message: string, token?: symbol, options: { report?: boolean } = {}): void {
   operations.delete(token ?? operations.keys().next().value!);
-  reportClientError({ level: 'error', source: 'activity', message });
+  // Callers with better detail (the API fetch wrapper) report it themselves.
+  if (options.report !== false) reportClientError({ level: 'error', source: 'activity', message });
   update(message);
 }
 

@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import { createApiClient, type ApiClient, type FetchLike } from '../lib/api.js';
 import { resolveApiBase } from '../lib/api-base.js';
 import { beginActivity, endActivity, failActivity } from '../lib/activity.js';
+import { reportClientError } from '../lib/client-log.js';
 
 /**
  * Derives a short, human-readable status-bar label from a request so the user
@@ -52,7 +53,10 @@ export const activityFetch: FetchLike = async (input, init) => {
     if (response.ok) {
       endActivity(token);
     } else {
-      failActivity(label, token);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      reportClientError({ level: response.status >= 500 ? 'error' : 'warn', source: 'api',
+        message: `${method} ${String(input)} failed with HTTP ${response.status}`, detail: label });
+      failActivity(label, token, { report: false });
     }
     return response;
   } catch (err) {
@@ -60,7 +64,10 @@ export const activityFetch: FetchLike = async (input, init) => {
       // A cancelled request is not a failure worth alarming the user over.
       endActivity(token);
     } else {
-      failActivity(err instanceof Error ? err.message : label, token);
+      const message = err instanceof Error ? err.message : label;
+      reportClientError({ level: 'error', source: 'api',
+        message: `${(init?.method ?? 'GET').toUpperCase()} ${String(input)} failed: ${message}`, detail: label });
+      failActivity(message, token, { report: false });
     }
     throw err;
   }

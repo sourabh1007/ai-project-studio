@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import { installClientLogReporter } from './client-log.js';
 import {
   beginActivity,
   clearActivityError,
@@ -147,5 +148,19 @@ describe('activity store', () => {
     expect(activityDelay(activity, 10_999)).toBeNull();
     expect(activityDelay(activity, 500)).toBeNull();
     expect(activityDelay({ pending: 1, label: 'read', error: null }, 99_000)).toBeNull();
+  });
+});
+
+describe('activity error logging', () => {
+  afterEach(() => installClientLogReporter(null));
+
+  it('records errors shown to the user unless the caller reports them itself', () => {
+    const report = vi.fn();
+    installClientLogReporter({ report });
+    failActivity('Could not save');
+    expect(report).toHaveBeenCalledWith({ level: 'error', source: 'activity', message: 'Could not save' });
+    failActivity('Working…', undefined, { report: false });
+    expect(report).toHaveBeenCalledTimes(1);
+    clearActivityError();
   });
 });

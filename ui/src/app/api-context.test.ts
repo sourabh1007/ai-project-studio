@@ -5,6 +5,7 @@ import {
   endActivity,
   getActivitySnapshot,
 } from '../lib/activity.js';
+import { installClientLogReporter } from '../lib/client-log.js';
 
 beforeEach(() => {
   while (getActivitySnapshot().pending > 0) {
@@ -40,9 +41,22 @@ describe('activityFetch', () => {
   });
 
   it('records a friendly label as the error for a non-ok response', async () => {
+    const report = vi.fn();
+    installClientLogReporter({ report });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 500 })));
     await activityFetch('/api/health');
     expect(getActivitySnapshot().error).toBe('Working…');
+    expect(report).toHaveBeenCalledWith({ level: 'error', source: 'api', message: 'GET /api/health failed with HTTP 500', detail: 'Working…' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+    await activityFetch('/api/health', { method: 'post' });
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ level: 'warn', message: 'POST /api/health failed with HTTP 404' }));
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await expect(activityFetch('/api/health', { method: 'PUT' })).rejects.toThrow('Failed to fetch');
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'PUT /api/health failed: Failed to fetch' }));
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue('down'));
+    await expect(activityFetch('/api/health')).rejects.toBe('down');
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'GET /api/health failed: Working…' }));
+    installClientLogReporter(null);
   });
 
   it('does not surface a cancelled request as a failure', async () => {

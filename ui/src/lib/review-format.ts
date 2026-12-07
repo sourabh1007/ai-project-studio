@@ -96,6 +96,41 @@ export function evidencePath(source: string): string | null {
   return cleaned;
 }
 
+/** Where a review comment points: file, line and symbol, as precisely as the finding allows. */
+export interface FindingLocation {
+  path: string;
+  line: number | null;
+  symbol: string | null;
+}
+
+const LINE_PATTERN = /(?::(\d+)(?::\d+)?\b|\b(?:line|ln|L)\s*#?\s*(\d+)\b)/i;
+
+function lineIn(text: string | undefined): number | null {
+  const match = text ? LINE_PATTERN.exec(text) : null;
+  const value = match ? Number(match[1] ?? match[2]) : NaN;
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+/**
+ * The file, line and symbol a finding is about. An explicit evidence location
+ * wins; otherwise the path and symbol come from the evidence source
+ * ("path — Symbol"), and the line from a `path:42` / "line 42" mention in the
+ * source, its reason, or the finding's "Where" section.
+ */
+export function findingLocation(
+  evidence: readonly { source: string; reason?: string; location?: { path: string; line: number } }[],
+  where?: string,
+): FindingLocation | null {
+  const located = evidence.find((entry) => entry.location);
+  const withPath = located ?? evidence.find((entry) => evidencePath(entry.source));
+  if (!withPath) return null;
+  const path = located?.location?.path ?? evidencePath(withPath.source)!;
+  const symbol = withPath.source.split(/\s[—–-]\s/).slice(1).join(' — ').replace(/^`|`$/g, '').trim() || null;
+  const line = located?.location?.line
+    ?? lineIn(withPath.source.split(/\s[—–-]\s/)[0]) ?? lineIn(withPath.reason) ?? lineIn(where);
+  return { path, line: line ?? null, symbol };
+}
+
 /**
  * Collects the distinct per-file diffs captured in a change graph, in node
  * order. Used to build the whole-change diff view when an evidence source names

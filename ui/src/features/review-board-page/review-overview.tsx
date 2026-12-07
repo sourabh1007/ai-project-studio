@@ -4,7 +4,7 @@ import { ChevronIcon } from '../../components/icons.js';
 import { markdownPreviewText, renderMarkdownComment } from '../../lib/markdown.js';
 import { annotateDiffLines, type DiffDisplayLine } from '../../lib/diff-lines.js';
 import { parseFindingDetail } from '../../lib/finding-detail.js';
-import { evidencePath, type FindingResolutionMap } from '../../lib/review-format.js';
+import { evidencePath, findingLocation, type FindingResolutionMap } from '../../lib/review-format.js';
 import type { ReviewBoard, ReviewDiscussion, ReviewEvidence, ReviewFinding, ReviewFindingGroup, ReviewFindingMutation, ReviewRepositorySkills } from '../../lib/types.js';
 import { ReviewBusinessDetails, ReviewContextLoader } from './review-business-details.js';
 import { ReviewFindingManagement } from './review-finding-management.js';
@@ -398,8 +398,10 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
         {visible.map((group) => {
           const f = group.finding;
           const status = resolution(group);
+          const sections = parseFindingDetail(f.detail);
+          const where = findingLocation(f.evidence, sections.find((entry) => entry.label === 'Where')?.body);
           const location = f.evidence.find((e) => e.location)?.location;
-          const path = location?.path ?? f.evidence.map((e) => evidencePath(e.source)).find(Boolean);
+          const path = where?.path;
           const publication = publications[f.id] ?? group.observations.map((o) => publications[o.id]).find(Boolean);
           const threads = discussed(group);
           return <li key={group.id} className={`rb-finding rb-sev-${f.severity}${status ? ` is-${status}` : ''}`}>
@@ -409,12 +411,20 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
                 title="Why this comment?" aria-haspopup="dialog" aria-expanded={detail === 'finding' && findingId === group.id}
                 onClick={() => openFinding(group)}>{f.title}</button></h4>
             </div>
-            {path && <button type="button" className="rb-evidence-link rb-location" onClick={() => onDiff(f)}>
-              {path}{location ? `:${location.line}` : ''}
+            {path && <button type="button" className="rb-evidence-link rb-location" onClick={() => onDiff(f)}
+              title={location ? 'Open the diff at this line' : 'Open this file\'s diff'}>
+              <span className="rb-location-path">{path}</span>
+              {where?.line ? <span className="rb-location-line">Line {where.line}</span> : <span className="rb-location-line is-unknown">Line not given</span>}
+              {where?.symbol && <span className="rb-location-symbol">{where.symbol}</span>}
             </button>}
-            <p className="rb-two-line">{summary(parseFindingDetail(f.detail)
-                .filter((entry) => !entry.label || ['Problem', 'Fix/verify', 'Fix', 'Recommendation'].includes(entry.label))
-                .map((entry) => entry.body).join(' ') || f.detail)}</p>
+            <div className="rb-finding-detail">
+              {(sections.length ? sections : [{ label: null, body: f.detail }]).map((entry, index) => (
+                <p key={index} className="rb-finding-section">
+                  {entry.label && <strong className="rb-finding-label">{entry.label === 'Fix/verify' ? 'Fix' : entry.label}: </strong>}
+                  {markdownPreviewText(entry.body)}
+                </p>
+              ))}
+            </div>
             <div className="rb-finding-actions">
               {threads.length > 0 && <span className="rb-discussion-badge">Already discussed · {threads.map((thread, index) => <span key={thread.id}>
                 {index > 0 ? ', ' : ''}<a href={thread.url} target="_blank" rel="noreferrer">View discussion ({thread.status})</a>
