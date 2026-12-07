@@ -69,7 +69,7 @@ import { ReviewBusinessDetails, ReviewContextLoader } from './review-business-de
 import { useReviewLiveContext } from './use-review-live-context.js';
 import { ReviewPublicationHistory } from './review-publication-history.js';
 import { DeferredReviewNotice } from './deferred-review-notice.js';
-import { findingCommentAnchors, type FindingCommentAnchor } from '../../lib/finding-comment.js';
+import { commentAnchorsFor, type FindingCommentAnchor } from '../../lib/finding-comment.js';
 
 const RISK_LABEL: Record<ReviewRisk, string> = {
   low: 'Low',
@@ -1197,7 +1197,7 @@ export function ReviewBoardPage({
         onPost={(finding, groupId) => setPostTarget({
           featureId, finding, board, groupId,
           anchors: changeGraph?.status === 'ready' && graphHeadSha === board.pull.headSha
-            ? findingCommentAnchors(finding, changeGraph.nodes) : [],
+            ? commentAnchorsFor(finding, changeGraph.nodes) : [],
         })}
         onDisposition={(ids, disposition, reason) => ids.forEach((id) =>
           reviewBoardRunStore.setFindingResolution(featureId, id, disposition, reason))}
@@ -1737,7 +1737,7 @@ export function ReviewBoardPage({
                               onClick={() => { setDetailsOpen(false); setPostTarget({
                                 featureId, finding: f, board,
                                 anchors: changeGraph?.status === 'ready' && graphHeadSha === board.pull.headSha
-                                  ? findingCommentAnchors(f, changeGraph.nodes) : [],
+                                  ? commentAnchorsFor(f, changeGraph.nodes) : [],
                               }); }}
                               title="Leave an inline comment on the pull request for this finding"
                             >

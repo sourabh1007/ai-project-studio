@@ -898,11 +898,14 @@ lookup failures retain the link and offer a retry rather than guessing values.
 
 Finding cards use **Leave a comment** to open an editable confirmation dialog.
 Nothing is posted until **Leave comment** is clicked. The dialog
-shows the PR, exact agent-reported file and new/right-side line, and a code
-preview. When a finding cites several commentable lines, choose one explicitly.
-Older `file:line` references require confirmation of the diff side; ambiguous
-filenames, missing coordinates and deleted/left-side locations are not guessed.
-Rerun the perspective for precise evidence when no eligible location is available.
+shows the PR, the file and new/right-side line, and a code preview. Lines the
+reviewer reported are used as-is; when a finding cites several, choose one.
+Older `file:line` references require confirmation of the diff side. When the
+reviewer named a file but no line, the dialog suggests that file's changed lines
+that mention the comment's code identifiers (best match preselected; otherwise
+pick from the file's added lines). **Post as a general PR comment instead**
+switches to an unanchored conversation comment; that is the only option, with no
+extra opt-in, when the finding points at no captured file.
 Posting checks the captured diff and reviewed commit against the stored review
 and the live PR head. Stale findings must be reviewed again.
 

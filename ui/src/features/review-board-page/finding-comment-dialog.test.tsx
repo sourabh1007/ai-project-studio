@@ -169,7 +169,6 @@ describe('FindingCommentDialog', () => {
       expectedRunId: 'run-one', expectedAssessmentRevision: 4,
       post: vi.fn().mockResolvedValue(prLevel ? { ...created, path: null, line: null } : created),
     });
-    if (prLevel) fireEvent.click(screen.getByLabelText(/Post this as an unanchored PR-level comment/));
     fireEvent.click(screen.getByRole('button', { name: 'Leave comment' }));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     expect(post.mock.calls[0][1]).toMatchObject({
@@ -224,7 +223,7 @@ describe('FindingCommentDialog', () => {
     const { post } = setup({ anchors: [{ ...anchor, line: 20 }, { ...anchor, legacy: true }] });
     const submit = screen.getByRole('button', { name: 'Leave comment' });
     expect(submit).toBeDisabled();
-    fireEvent.change(screen.getByLabelText(/Agent-reported location/), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText(/Line to comment on/), { target: { value: '1' } });
     expect(submit).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /This older finding/ }));
     fireEvent.click(submit);
@@ -242,14 +241,11 @@ describe('FindingCommentDialog', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('offers a PR-level fallback when no precise anchor exists and posts an unanchored comment', async () => {
+  it('posts on the PR conversation without an extra opt-in when nothing can be anchored', async () => {
     const post = vi.fn().mockResolvedValue({ ...created, path: null, line: null });
     const { onPosted } = setup({ anchors: [], post });
-    expect(screen.getByText(/this will be posted as a/)).toBeInTheDocument();
-    // Blocked until the reviewer opts in to the unanchored post.
-    expect(screen.getByRole('button', { name: 'Leave comment' })).toBeDisabled();
-    expect(post).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByLabelText(/Post this as an unanchored PR-level comment/));
+    expect(screen.getByText(/doesn.t point at a changed file/)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Leave comment' }));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     expect(post.mock.calls[0][1]).toEqual({ body: 'Wrong buffer lifetime\n\nKeep the buffer alive.', expectedHeadSha: 'reviewed-sha' });
@@ -258,7 +254,6 @@ describe('FindingCommentDialog', () => {
 
   it('requires a reviewed head for PR-level comments too', () => {
     const { post } = setup({ anchors: [], headSha: null });
-    fireEvent.click(screen.getByLabelText(/Post this as an unanchored PR-level comment/));
     expect(screen.getByText(/reviewed commit is unknown/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Leave comment' })).toBeDisabled();
     expect(post).not.toHaveBeenCalled();
@@ -289,4 +284,16 @@ describe('FindingCommentDialog', () => {
     expect(onPosted).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Leave comment' })).toBeDisabled();
   });
-});
+
+  it('lets the user switch between a suggested line and a general PR comment', async () => {
+    const suggestedAnchor = { ...anchor, suggested: true, matched: ['buffer'] };
+    const { post } = setup({ anchors: [suggestedAnchor, { ...anchor, line: 2650, suggested: true }] });
+    expect(screen.getByLabelText(/matched from the comment/)).toHaveValue('0');
+    expect(screen.getByRole('option', { name: /line 2647 — buffer/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Post as a general PR comment instead' }));
+    expect(screen.getByText(/not on a line/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on a line instead' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave comment' }));
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(post.mock.calls[0][1]).toMatchObject({ path: anchor.path, line: 2647 });
+  });});

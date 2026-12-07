@@ -141,6 +141,60 @@ function ReviewExplanation({ board, kind, running, expanded = false }: {
   </div>;
 }
 
+/** How many tags the overview shows before "+N more". */
+const SKILL_TAG_LIMIT = 8;
+
+/**
+ * The review's skills as tags: the ones review comments cite first (with how
+ * many comments cite each), then other captured guidance, muted. A tag filters
+ * the comments to that skill; "+N more" opens the full skill details.
+ */
+function ReviewSkillTags({ skills, groups, active, onFilter, onMore }: {
+  skills: readonly CapturedSkill[];
+  groups: ReviewFindingGroup[];
+  active: string;
+  onFilter: (id: string) => void;
+  onMore: () => void;
+}) {
+  if (skills.length === 0) {
+    return <div className="rb-skill-tags">
+      <button type="button" className="rb-skill-tag is-more" onClick={onMore} aria-label="Skills and related comments">Review skills</button>
+    </div>;
+  }
+  const citing = (id: string) => groups.filter((group) =>
+    [group.finding, ...group.observations].some((finding) => finding.skillIds?.includes(id)) || group.skillIds.includes(id)).length;
+  const ranked = skills.map((skill) => ({ skill, count: citing(skill.id) }))
+    .sort((a, b) => b.count - a.count || a.skill.name.localeCompare(b.skill.name));
+  const shown = ranked.slice(0, SKILL_TAG_LIMIT);
+  const hidden = ranked.length - shown.length;
+  return <div className="rb-skill-tags" role="group" aria-label="Skills guiding this review">
+    <span className="rb-skill-tags-label">Guided by</span>
+    {shown.map(({ skill, count }) => (
+      <button key={skill.id} type="button" className={`rb-skill-tag rb-skill-${skillOrigin(skill)}${count ? '' : ' is-context'}${active === skill.id ? ' is-active' : ''}`}
+        aria-pressed={active === skill.id} disabled={count === 0}
+        title={`${skill.name} · ${skill.source}${count ? ` · cited by ${count} comment${count === 1 ? '' : 's'} — click to show them` : ' · captured as context; no comment cites it'}`}
+        onClick={() => onFilter(skill.id)}>
+        <span className="rb-skill-tag-name">{skill.name}</span>
+        {count > 0 && <span className="rb-skill-tag-count">{count}</span>}
+      </button>
+    ))}
+    <button type="button" className="rb-skill-tag is-more" onClick={onMore} aria-label="Skills and related comments">
+      {hidden > 0 ? `+${hidden} more` : 'Details'}
+    </button>
+  </div>;
+}
+
+/**
+ * One general summary of what the pull request is about for the overview card.
+ * The problem and solution explanations largely repeat each other, so the card
+ * shows a single summary; the full why/how stays one click away.
+ */
+function ReviewOverviewText({ board, running }: { board: ReviewBoard; running: boolean }) {
+  const source = board.problem?.trim() || solutionText(board, running);
+  const narrative = source.replace(/```(?:text|ascii)?[ \t]*\r?\n[\s\S]*?```/, '').trim();
+  return <div className="rb-short-text"><p className="rb-two-line">{summary(narrative)}</p></div>;
+}
+
 function ReviewChangeExplanation({ board, running }: { board: ReviewBoard; running: boolean }) {
   return <div className="rb-change-explanation">
     <h3>Why this change is needed</h3>
@@ -360,26 +414,19 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
     else setDispositionError('That finding is unavailable in this review snapshot.');
   };
   return <section className="rb-overview" aria-label="Review overview">
-    <div className="rb-overview-summary">
+    <div className="rb-overview-summary is-single">
     <section className="rb-overview-section">
-      <h3>Problem {detailButton('Problem and solution', 'problem', 'Read explanation')}</h3>
-      <ReviewExplanation board={board} kind="problem" running={running} />
-    </section>
-    <section className="rb-overview-section">
-      <h3>Solution {detailButton('Solution and changed code', 'solution', 'View changes')}</h3>
-      <ReviewExplanation board={board} kind="solution" running={running} />
+      <h3>Overview <span className="rb-overview-actions">{detailButton('Problem and solution', 'problem', 'Read explanation')}
+        {detailButton('Solution and changed code', 'solution', 'View changes')}</span></h3>
+      <ReviewOverviewText board={board} running={running} />
+      <ReviewSkillTags skills={board.run?.context.skills ?? []} groups={groups} active={skill}
+        onFilter={(id) => setSkill((current) => (current === id ? '' : id))}
+        onMore={() => setDetail('skills')} />
     </section>
     </div>
     <section className="rb-overview-section">
       <div className="rb-comments-heading"><h3>Review comments <span className="rb-comment-count">{groups.length}</span></h3>
         {detailButton('Filter review comments', 'filters', 'Filters')}
-        <details className="rb-header-menu">
-          <summary className="rb-detail-control">More tools</summary>
-          <div className="rb-header-menu-items">
-            {detailButton('Skills and related comments', 'skills', 'Review skills')}
-            {detailButton('Manage review comments and history', 'management', 'Decisions')}
-          </div>
-        </details>
       </div>
       {!complete && !running && groups.length > 0 && <p className="rb-comments-note">Saved findings remain available, but this incomplete review does not certify the PR.</p>}
       {discussion?.warnings.length ? <p className="rb-essential-warning" role="note">Discussion access incomplete: {discussion.warnings[0]}</p> : null}
@@ -417,6 +464,17 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
               {where?.line ? <span className="rb-location-line">Line {where.line}</span> : <span className="rb-location-line is-unknown">Line not given</span>}
               {where?.symbol && <span className="rb-location-symbol">{where.symbol}</span>}
             </button>}
+            {(() => {
+              const ids = new Set([...group.skillIds, ...[f, ...group.observations].flatMap((finding) => finding.skillIds ?? [])]);
+              const cited = (board.run?.context.skills ?? []).filter((entry) => ids.has(entry.id));
+              return cited.length > 0 && <div className="rb-finding-skills" aria-label="Skills behind this comment">
+                {cited.map((entry) => <button key={entry.id} type="button" title={entry.source}
+                  className={`rb-skill-tag is-small rb-skill-${skillOrigin(entry)}${skill === entry.id ? ' is-active' : ''}`}
+                  aria-pressed={skill === entry.id} onClick={() => setSkill((current) => (current === entry.id ? '' : entry.id))}>
+                  <span className="rb-skill-tag-name">{entry.name}</span>
+                </button>)}
+              </div>;
+            })()}
             <div className="rb-finding-detail">
               {(sections.length ? sections : [{ label: null, body: f.detail }]).map((entry, index) => (
                 <p key={index} className="rb-finding-section">
@@ -505,6 +563,8 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
         </select></label>
         <label><input type="checkbox" checked={observations} onChange={(e) => setObservations(e.target.checked)} />All observations (without grouping)</label>
         <Button onClick={() => { setDetail(null); onReviewDetails(); }}>Perspective progress and sign-off</Button>
+        {board.run && onManage && <Button variant="ghost"
+          onClick={() => setDetail('management')}>Group, split or see decision history</Button>}
       </div>}
       {detail === 'management' && <ReviewFindingManagement board={board} running={running} onManage={onManage} onInspect={openFinding} />}
       {detail === 'skills' && <>

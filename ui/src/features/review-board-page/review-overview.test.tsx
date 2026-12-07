@@ -49,7 +49,11 @@ function setup(value = board(), complete = true, publications: Record<string, 'p
 }
 
 function openTool(name: string) {
-  fireEvent.click(screen.getByText('More tools'));
+  if (name === 'Manage review comments and history') {
+    fireEvent.click(screen.getByRole('button', { name: 'Filter review comments' }));
+    fireEvent.click(screen.getByRole('button', { name: /Group, split or see decision history/ }));
+    return;
+  }
   fireEvent.click(screen.getByRole('button', { name }));
 }
 
@@ -101,12 +105,13 @@ describe('minimal Review Board overview', () => {
     expect(excerpt).not.toHaveTextContent('release()');
     expect(within(dialog).queryByText('charge(operationKey); release();')).not.toBeInTheDocument();
   });
-  it('does not present a duplicate problem paragraph as an explanation of the implemented solution', () => {
+  it('shows one overview instead of repeating the problem as the solution', () => {
     const value = board();
     value.solution = value.problem;
     setup(value);
     expect(screen.getAllByText(value.problem!)).toHaveLength(1);
-    expect(screen.getByText('This review did not capture a distinct explanation of the implemented fix.')).toBeVisible();
+    expect(screen.getByRole('heading', { name: /Overview/ })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: /^Solution/ })).not.toBeInTheDocument();
   });
   it('folds long explanations and comments without losing their rationale or evidence', () => {
     const text = 'A retry should return the original receipt. ' + 'The operation key survives repeated attempts. '.repeat(12);
@@ -135,7 +140,12 @@ describe('minimal Review Board overview', () => {
     value.uniqueFindings![0].skillIds.push('studio:cosmos', 'shared:context', 'unavailable');
     setup(value);
     expect(screen.queryByLabelText('Review skill provenance')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Skills and related comments', hidden: true })).not.toBeVisible();
+    const tags = screen.getByRole('group', { name: 'Skills guiding this review' });
+    expect(within(tags).getByRole('button', { name: /Cosmos guidance/ })).toHaveClass('rb-skill-ide');
+    expect(within(tags).getByRole('button', { name: /Layered context/ })).toHaveClass('rb-skill-shared');
+    fireEvent.click(within(tags).getByRole('button', { name: /Cosmos guidance/ }));
+    expect(within(tags).getByRole('button', { name: /Cosmos guidance/ })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(tags).getByRole('button', { name: /Cosmos guidance/ }));
     openTool('Skills and related comments');
     expect(screen.getByText('Repo skills: 1 captured · 1 cited')).toBeVisible();
     expect(screen.getByText('IDE skills: 1 captured · 1 cited')).toBeVisible();
@@ -144,9 +154,9 @@ describe('minimal Review Board overview', () => {
     expect(screen.getByRole('heading', { name: 'Repository skills (2)' })).toBeVisible();
     expect(screen.getByRole('heading', { name: 'IDE-level skills (1)' })).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Shared context (1)' })).toBeVisible();
-    expect(screen.getByText('Unavailable policy')).not.toBeVisible();
+    expect(within(screen.getByRole('dialog')).getByText('Unavailable policy')).not.toBeVisible();
     fireEvent.click(screen.getByText('Other captured references (1)'));
-    expect(screen.getByText('Unavailable policy')).toBeVisible();
+    expect(within(screen.getByRole('dialog')).getByText('Unavailable policy')).toBeVisible();
     expect(screen.getByText('Referenced; instructions unavailable.')).toBeVisible();
   });
   it('waits for an active explanation without asking for retry, and displays it as soon as available', () => {
@@ -154,7 +164,6 @@ describe('minimal Review Board overview', () => {
     value.solution = 'The review has not explained the solution yet. Retry the incomplete review.';
     const callbacks = { onPost: vi.fn(), onDiff: vi.fn(), onDisposition: vi.fn(), onReviewDetails: vi.fn(), publications: {} };
     const view = render(<ReviewOverview board={value} complete={false} running={true} resolutions={{}} {...callbacks} />);
-    expect(screen.getByText(/Analysing how the changes address the problem/)).toBeVisible();
     expect(screen.queryByText(/Retry the incomplete review/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
     expect(within(screen.getByRole('dialog')).getByText(/Analysing how the changes address the problem/)).toBeVisible();
@@ -277,10 +286,10 @@ describe('minimal Review Board overview', () => {
     openTool('Skills and related comments');
     expect(loadRepositorySkills).not.toHaveBeenCalled();
     expect(screen.queryByText('Updated billing policy')).not.toBeInTheDocument();
-    expect(screen.getByText('Unused policy')).not.toBeVisible();
-    expect(screen.getByText('Billing policy')).toBeVisible();
+    expect(within(screen.getByRole('dialog')).getByText('Unused policy')).not.toBeVisible();
+    expect(within(screen.getByRole('dialog')).getByText('Billing policy')).toBeVisible();
     fireEvent.click(screen.getByText('Other captured references (1)'));
-    expect(screen.getByText('Unused policy')).toBeVisible();
+    expect(within(screen.getByRole('dialog')).getByText('Unused policy')).toBeVisible();
     expect(screen.getByText('Captured as context only; no completed finding cites it.')).toBeVisible();
     expect(screen.getAllByRole('button', { name: `high: ${finding.title}` })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: `high: ${finding.title}` }));
@@ -293,7 +302,7 @@ describe('minimal Review Board overview', () => {
     setup(board(), true, {}, { loadRepositorySkills });
     openTool('Skills and related comments');
     expect(loadRepositorySkills).not.toHaveBeenCalled();
-    expect(screen.getByText('Billing policy')).toBeVisible();
+    expect(within(screen.getByRole('dialog')).getByText('Billing policy')).toBeVisible();
     expect(screen.queryByText(/No repository skills matched/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Skill instructions and version'));
     expect(screen.getByText('Do not double-charge.')).toBeVisible();
@@ -311,9 +320,9 @@ describe('minimal Review Board overview', () => {
     }));
     setup(value, true, {}, { loadRepositorySkills });
     openTool('Skills and related comments');
-    expect(screen.getByText('Metadata-only skill')).not.toBeVisible();
+    expect(within(screen.getByRole('dialog')).getByText('Metadata-only skill')).not.toBeVisible();
     fireEvent.click(screen.getByText('Other captured references (1)'));
-    const metadata = screen.getByText('Metadata-only skill').closest('article')!;
+    const metadata = within(screen.getByRole('dialog')).getByText('Metadata-only skill').closest('article')!;
     fireEvent.click(within(metadata).getByText('Skill instructions and version'));
     expect(screen.getByText(/Instructions were not loaded because of discovery limits/)).toBeVisible();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
@@ -538,14 +547,13 @@ describe('minimal Review Board overview', () => {
   it('shows actionable unique comments from every perspective without expanding explanation or dashboards', async () => {
     const { onDiff } = setup();
     expect(screen.getByText('Retries must preserve one charge.')).toBeInTheDocument();
-    expect(screen.getByText('Add a retry loop.')).toBeInTheDocument();
+    expect(screen.queryByText('Add a retry loop.')).not.toBeInTheDocument();
     expect(screen.getAllByRole('heading', { name: finding.title })).toHaveLength(1);
     const card = screen.getByRole('heading', { name: finding.title }).closest('li')!;
     expect(within(card).getByText('A retry charges twice.')).toBeVisible();
     expect(within(card).getByText('The write is not idempotent.')).toBeVisible();
     expect(within(card).getByText('Persist an operation key.')).toBeVisible();
     expect(within(card).getByText('Problem:')).toBeVisible();
-    expect(screen.queryByText('Billing policy')).not.toBeInTheDocument();
     expect(screen.queryByText('Security')).not.toBeInTheDocument();
     const location = screen.getByRole('button', { name: /src\/charge\.ts.*Line 12/ });
     expect(within(location).getByText('Line 12')).toBeVisible();

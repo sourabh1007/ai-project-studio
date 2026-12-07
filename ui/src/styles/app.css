@@ -15120,6 +15120,48 @@ body.is-resizing .history-pane {
   background: var(--surface-strong);
 }
 .rb-overview-summary h3 { justify-content: space-between; }
+.rb-overview-summary.is-single { grid-template-columns: minmax(0, 1fr); }
+.rb-skill-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: var(--space-3); }
+.rb-skill-tags-label { margin-right: 2px; color: var(--text-muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.rb-finding-skills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.rb-skill-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--skill-tone, var(--accent)) 55%, transparent);
+  border-radius: var(--radius-pill, 999px);
+  background: color-mix(in srgb, var(--skill-tone, var(--accent)) 14%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.rb-skill-tag.is-small { height: 20px; padding: 0 8px; font-size: 11px; }
+.rb-skill-tag.rb-skill-ide { --skill-tone: #a78bfa; }
+.rb-skill-tag.rb-skill-shared { --skill-tone: #34d399; }
+.rb-skill-tag-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rb-skill-tag-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--skill-tone, var(--accent));
+  color: var(--accent-contrast, #fff);
+  font-size: 11px;
+  text-align: center;
+}
+.rb-skill-tag:hover:not(:disabled), .rb-skill-tag:focus-visible {
+  background: color-mix(in srgb, var(--skill-tone, var(--accent)) 26%, transparent);
+  outline: none;
+}
+.rb-skill-tag.is-active { border-color: var(--skill-tone, var(--accent)); box-shadow: 0 0 0 1px var(--skill-tone, var(--accent)); }
+.rb-skill-tag.is-context { border-style: dashed; background: transparent; color: var(--text-muted); cursor: default; }
+.rb-skill-tag.is-more { border-color: var(--border-strong); background: transparent; color: var(--text-muted); }
+.rb-overview-actions { display: inline-flex; align-items: center; gap: var(--space-3); font-weight: 400; }
 .rb-overview-summary p {
   margin: var(--space-3) 0 0;
   line-height: 1.65;

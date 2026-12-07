@@ -461,8 +461,10 @@ does not silently inherit "fixed" from older code or from comment publication.
 
 Validate every inline anchor against the captured path, hunk, side, and reviewed
 commit, including renames and deletions. Current posting supports right-side
-anchors: left-only or unmapped findings use an explicitly confirmed PR-level
-comment, not a guessed new line. Apply stale-head checks to PR-level comments too.
+anchors: findings without a reported right-side line get suggested changed lines
+from their file (matched by identifiers), which the user confirms; PR-level
+comments are an explicit choice, or the default only when no file is captured.
+Apply stale-head checks to PR-level comments too.
 Use a durable publication operation key and reconcile provider state after an
 ambiguous timeout; if provider idempotency is unavailable, surface uncertainty
 and require checking the PR before retry. Never promise exactly-once remote

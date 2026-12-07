@@ -32,9 +32,10 @@ export function FindingCommentDialog({
 }) {
   const api = useApi();
   const [body, setBody] = useState(`${finding.title}\n\n${finding.detail}`);
-  const [selection, setSelection] = useState(anchors.length === 1 ? '0' : '');
+  const [selection, setSelection] = useState(anchors.length === 1 || anchors[0]?.matched?.length ? '0' : '');
+  // PR-level only when nothing in the diff can be anchored, or the user asks for it.
+  const [general, setGeneral] = useState(anchors.length === 0);
   const [confirmedLegacy, setConfirmedLegacy] = useState(false);
-  const [confirmedPrLevel, setConfirmedPrLevel] = useState(false);
   const [retryConfirmed, setRetryConfirmed] = useState(false);
   const [posting, setPosting] = useState(false);
   const [posted, setPosted] = useState(false);
@@ -57,14 +58,17 @@ export function FindingCommentDialog({
     setBody(saved.input.body);
     const index = anchors.findIndex((entry) => entry.path === saved.input.path && entry.line === saved.input.line);
     setSelection(index < 0 ? '' : String(index));
+    setGeneral(!saved.input.path);
     setPosted(saved.status === 'posted');
     setError(saved.status === 'posted' ? null : saved.error ?? `Publication ${saved.status}. Check the PR and reconcile before taking another action.`);
   }, [saved?.key, saved?.status]);
-  const prLevel = anchors.length === 0;
+  const prLevel = general || anchors.length === 0;
+  const suggested = anchors.some((entry) => entry.suggested);
+  const inputsLocked = posting || posted || Boolean(operation);
   const anchor = selection === '' ? undefined : anchors[Number(selection)];
   const stale = !isCurrent();
   const anchorReady = prLevel
-    ? confirmedPrLevel && Boolean(headSha)
+    ? Boolean(headSha)
     : Boolean(headSha && anchor) && (!anchor?.legacy || confirmedLegacy);
   const canPost = !posting && !reconciling && !posted && !stale && Boolean(body.trim()) &&
     anchorReady && (!error || (!durable && retryConfirmed)) &&
@@ -193,29 +197,32 @@ export function FindingCommentDialog({
         {prLevel ? (
           <div className="rb-post-prlevel">
             <p>
-              No exact new/right-side line was reported in the captured diff, so
-              this will be posted as a <strong>PR-level comment</strong> on the
-              conversation (not anchored to a line). Open the diff to inspect the
-              finding or rerun its review for a precise location.
+              {anchors.length === 0
+                ? 'This comment doesn’t point at a changed file, so it will be posted on the PR conversation.'
+                : 'This will be posted on the PR conversation, not on a line.'}
             </p>
-            <label className="rb-post-confirm">
-              <input type="checkbox" checked={confirmedPrLevel} disabled={posting || posted || Boolean(operation)}
-                onChange={(e) => setConfirmedPrLevel(e.target.checked)} />
-              Post this as an unanchored PR-level comment.
-            </label>
+            {anchors.length > 0 && <Button variant="ghost" disabled={inputsLocked} onClick={() => setGeneral(false)}>
+              Comment on a line instead
+            </Button>}
           </div>
         ) : (
           <div className="field">
-            <label htmlFor="finding-comment-location">Agent-reported location (new/right side)</label>
-            <select id="finding-comment-location" className="select" value={selection} disabled={posting || posted || Boolean(operation)}
+            <label htmlFor="finding-comment-location">
+              {suggested ? 'Line to comment on (matched from the comment)' : 'Line to comment on (reported by the reviewer)'}
+            </label>
+            <select id="finding-comment-location" className="select" value={selection} disabled={inputsLocked}
               onChange={(e) => { setSelection(e.target.value); setConfirmedLegacy(false); }}>
-              {anchors.length > 1 && <option value="">Select the reported line to comment on</option>}
+              {(anchors.length > 1 && selection === '') && <option value="">Select the line to comment on</option>}
               {anchors.map((item, i) => (
-                <option key={`${item.path}:${item.line}`} value={String(i)}>{item.path}:{item.line}</option>
+                <option key={`${item.path}:${item.line}`} value={String(i)}>
+                  {item.path} · line {item.line}{item.matched?.length ? ` — ${item.matched.join(', ')}` : ''}
+                </option>
               ))}
             </select>
-            {anchor && <code className="rb-post-path">{anchor.path}:{anchor.line} (RIGHT)</code>}
             {anchor && <pre className="rb-post-anchor">{anchor.line}: {anchor.text}</pre>}
+            <Button variant="ghost" disabled={inputsLocked} onClick={() => setGeneral(true)}>
+              Post as a general PR comment instead
+            </Button>
           </div>
         )}
         {anchor?.legacy && (

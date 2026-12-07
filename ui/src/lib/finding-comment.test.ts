@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findingCommentAnchors } from './finding-comment.js';
+import { commentAnchorsFor, commentIdentifiers, findingCommentAnchors, suggestedCommentAnchors } from './finding-comment.js';
 import type { ReviewEvidence, ReviewFinding } from './types.js';
 
 const diff = '@@ -9,2 +10,2 @@\n context\n-old\n+new';
@@ -60,5 +60,48 @@ describe('findingCommentAnchors', () => {
     expect(findingCommentAnchors(finding([evidence()], 'other/src/a.ts:10 or src/a.ts:10:2'), files)).toEqual([]);
     expect(findingCommentAnchors(finding([evidence()], 'Line 10 is wrong'), files)).toEqual([]);
     expect(findingCommentAnchors(finding([]), files)).toEqual([]);
+  });
+});
+
+describe('suggestedCommentAnchors', () => {
+  const big = '@@ -1,3 +1,5 @@\n import x\n+const total = computeTotal(items);\n-old()\n+log(total)\n+cacheKey_value = 1\n ctx';
+  const bigFiles = [{ path: 'src/calc.ts', diff: big }, { path: 'src/other.ts', diff: big }];
+  const at = (source: string, detail: string, location?: ReviewEvidence['location']) =>
+    finding([{ source, reason: '', confidence: 1, direct: false, location }], detail);
+
+  it('ranks changed lines of the named file by the identifiers the comment mentions', () => {
+    const anchors = suggestedCommentAnchors(at('src/calc.ts', 'Guard `computeTotal` before using `total`.'), bigFiles);
+    expect(anchors[0]).toEqual({ path: 'src/calc.ts', line: 2, text: 'const total = computeTotal(items);',
+      legacy: false, suggested: true, matched: ['computeTotal', 'total'] });
+    expect(anchors.map((a) => a.line)).toEqual([2, 3]);
+    expect(anchors.every((a) => a.path === 'src/calc.ts')).toBe(true);
+  });
+
+  it('falls back to added lines when no identifier matches, and accepts a basename or structured path', () => {
+    expect(suggestedCommentAnchors(at('calc.ts', 'Unclear naming.'), bigFiles).map((a) => [a.line, a.matched]))
+      .toEqual([[2, undefined], [3, undefined], [4, undefined]]);
+    expect(suggestedCommentAnchors(at('see notes', 'x', { path: 'src\\other.ts', line: 99, side: 'LEFT' }), bigFiles)
+      .map((a) => a.path)).toEqual(['src/other.ts', 'src/other.ts', 'src/other.ts']);
+  });
+
+  it('breaks ties by preferring added lines, then line order', () => {
+    const tie = [{ path: 'src/t.ts', diff: '@@ -1,1 +1,3 @@\n useTotal()\n+useTotal(b)\n+useTotal(a)' }];
+    expect(suggestedCommentAnchors(at('src/t.ts', 'Call `useTotal` once.'), tie).map((a) => a.line)).toEqual([2, 3, 1]);
+  });
+
+  it('suggests nothing without a captured file', () => {
+    expect(suggestedCommentAnchors(at('general concern', 'x'), bigFiles)).toEqual([]);
+    expect(suggestedCommentAnchors(at('src/calc.ts', 'x'), [{ path: 'src/calc.ts', diff: null }])).toEqual([]);
+  });
+
+  it('prefers reported lines over suggestions', () => {
+    expect(commentAnchorsFor(finding([evidence({ path: 'src/a.ts', line: 11, side: 'RIGHT' })]), files))
+      .toEqual([{ path: 'src/a.ts', line: 11, text: 'new', legacy: false }]);
+    expect(commentAnchorsFor(finding([evidence()]), files)[0]).toMatchObject({ line: 11, suggested: true });
+  });
+
+  it('extracts code-like identifiers but not prose words or file names', () => {
+    expect(commentIdentifiers(at('x', 'The `foo.bar()` and maxRetries, MAX_LIMIT; See Readme in `a.ts`.')))
+      .toEqual(['foo', 'bar', 'maxRetries', 'MAX_LIMIT']);
   });
 });

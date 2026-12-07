@@ -285,7 +285,7 @@ describe('ReviewBoardPage sign-off identity', () => {
       problem: 'Retries could duplicate a charge.', solution: 'Reuse the operation key for each retry.' };
     const poll = interval.mock.calls.find(([, delay]) => delay === 2000)![0] as () => void;
     await act(async () => { poll(); });
-    expect(await screen.findByText('Reuse the operation key for each retry.')).toBeVisible();
+    expect(await screen.findByText('Retries could duplicate a charge.')).toBeVisible();
     expect(screen.getByText('Retries could duplicate a charge.')).toBeVisible();
     expect(progress).toHaveAttribute('aria-valuenow', '1');
     expect(reviewBoardRunStore.getState(current.featureId).running).toBe(true);
