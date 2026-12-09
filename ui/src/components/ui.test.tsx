@@ -79,9 +79,28 @@ describe('Button', () => {
 });
 
 describe('Modal', () => {
+  it('plays an inert exit snapshot when the caller closes the dialog by unmounting it', () => {
+    vi.useFakeTimers();
+    document.documentElement.style.setProperty('--motion-modal-exit', '200ms');
+    try {
+      const view = render(<Modal title="Unmounted" onClose={() => {}}><button>Inside</button></Modal>);
+      view.rerender(<></>);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      const ghost = document.querySelector('.modal-overlay');
+      expect(ghost).toHaveClass('is-exiting');
+      expect(ghost).toHaveAttribute('aria-hidden', 'true');
+      expect((ghost as HTMLElement & { inert: boolean }).inert).toBe(true);
+      act(() => vi.advanceTimersByTime(250));
+      expect(document.querySelector('.modal-overlay')).toBeNull();
+    } finally {
+      cleanup();
+      document.documentElement.style.removeProperty('--motion-modal-exit');
+      vi.useRealTimers();
+    }
+  });
   it('animates dismissal once while blocking repeated actions and restores focus after the exit', () => {
     vi.useFakeTimers();
-    document.documentElement.style.setProperty('--motion-overlay-duration', '200ms');
+    document.documentElement.style.setProperty('--motion-modal-exit', '200ms');
     const action = vi.fn();
     const closed = vi.fn();
     function Example() {
@@ -109,7 +128,7 @@ describe('Modal', () => {
       expect(launcher).toHaveFocus();
     } finally {
       cleanup();
-      document.documentElement.style.removeProperty('--motion-overlay-duration');
+      document.documentElement.style.removeProperty('--motion-modal-exit');
       vi.useRealTimers();
     }
   });

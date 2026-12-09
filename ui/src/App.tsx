@@ -23,6 +23,8 @@ import { Tooltip } from './components/tooltip.js';
 import { AccountButton } from './features/account/account-button.js';
 import { UpdateBanner } from './features/updates/update-banner.js';
 import { OperationNoticeBanner } from './components/operation-notice-banner.js';
+import { Toaster } from './components/toaster.js';
+import { notify } from './lib/toasts.js';
 import { FeatureDeletionStatus } from './features/workspace/feature-deletion-status.js';
 import { AgencyUpdatePopup } from './features/updates/agency-update-popup.js';
 import { OPEN_PROMPT_SETTINGS_EVENT } from './features/settings/prompts-nav.js';
@@ -262,6 +264,9 @@ export function App() {
   // the OS clipboard (the app's non-secure localhost origin disables the web
   // Clipboard API). See use-global-clipboard.
   const clipboardError = useGlobalClipboard();
+  useEffect(() => {
+    if (clipboardError) notify({ kind: 'error', title: 'Copy failed', message: clipboardError, key: 'clipboard' });
+  }, [clipboardError]);
 
   const cycleView = (delta: number) => {
     setView((current) => {
@@ -485,7 +490,7 @@ export function App() {
       setCapacityRequest((previous) => (previous ?? 0) + 1);
       setView('settings');
     }}><div className="ide-shell">
-      {clipboardError && <div className="clipboard-alert" role="alert">{clipboardError}</div>}
+      <Toaster />
       <IdeCommandHost controls={ideControls} />
       <CommandPalette
         open={paletteOpen}

@@ -15253,6 +15253,8 @@ body.is-resizing .history-pane {
 }
 .rb-location-line { background: var(--accent); color: var(--accent-contrast, #fff); }
 .rb-location-line.is-unknown { background: var(--surface-strong); color: var(--text-muted); font-weight: 600; }
+/* Matched from the cited code rather than reported: same chip, softer fill. */
+.rb-location-line.is-matched { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
 .rb-location-symbol { border: 1px solid var(--border-strong); color: var(--text); font-family: var(--font-mono); font-weight: 600; }
 .rb-finding-detail { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 8px; }
 .rb-finding-section { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }

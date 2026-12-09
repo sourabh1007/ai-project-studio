@@ -73,6 +73,7 @@ import type {
 import type { IssueFilter } from '../repo/github-issue-lister.js';
 import type { WorkItemFilter } from '../repo/azure-workitem-lister.js';
 import type { ProvisionRepoInput } from '../repo/repo-provisioner.js';
+import type { CloneJobs } from '../repo/clone-jobs.js';
 import type { PrFeatureService } from '../repo/pr-feature-service.js';
 import type { PrReviewService } from '../pr-review/pr-review-service.js';
 import type { PrCommentsService } from '../pr-review/pr-comments-contract.js';
@@ -291,6 +292,8 @@ export interface ApiRoutesDeps {
   repoInsights: RepoInsightsService;
   /** Clones or attaches an existing checkout, yielding a repo create input. */
   provisionRepo: (input: ProvisionRepoInput) => Promise<CreateRepositoryInput>;
+  /** Background clones for the Add repository dialog. */
+  cloneJobs: CloneJobs;
   /** Lists the authenticated user's GitHub repositories. */
   listGithubRepos: () => Promise<RemoteRepo[]>;
   /** Lists repositories across an Azure DevOps organization's projects. */
@@ -499,6 +502,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
       repositoryContexts: deps.repositoryContexts,
       repoInsights: deps.repoInsights,
       provision: deps.provisionRepo,
+      cloneJobs: deps.cloneJobs,
       listGithubRepos: deps.listGithubRepos,
       listAzureRepos: deps.listAzureRepos,
       listRepoWorkItems: deps.listRepoWorkItems,

@@ -52,6 +52,8 @@ export type TextSize = 'small' | 'default' | 'large' | 'x-large';
 export type Density = 'compact' | 'cozy' | 'comfortable';
 export type Radius = 'sharp' | 'soft' | 'round';
 export type Motion = 'full' | 'reduced' | 'off';
+/** Screen corner where notifications stack. */
+export type ToastPlacement = 'bottom-right' | 'top-right';
 export type FontChoice =
   | 'system'
   | 'inter'
@@ -109,6 +111,7 @@ export interface UiPreferences {
   density: Density;
   radius: Radius;
   motion: Motion;
+  toastPlacement: ToastPlacement;
   font: FontChoice;
   /** Interface text weight; `bold` is not offered for UI text. */
   fontWeight: FontWeight;
@@ -137,6 +140,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   density: 'compact',
   radius: 'sharp',
   motion: 'full',
+  toastPlacement: 'bottom-right',
   font: 'system',
   fontWeight: 'regular',
   codeFont: 'cascadia',
@@ -161,6 +165,7 @@ export const TEXT_SIZES: readonly TextSize[] = [
 export const DENSITIES: readonly Density[] = ['compact', 'cozy', 'comfortable'];
 export const RADII: readonly Radius[] = ['sharp', 'soft', 'round'];
 export const MOTIONS: readonly Motion[] = ['full', 'reduced', 'off'];
+export const TOAST_PLACEMENTS: readonly ToastPlacement[] = ['bottom-right', 'top-right'];
 /** UI fonts grouped for the font dropdown; order within a group is display order. */
 export const FONT_GROUPS: ReadonlyArray<{ label: string; fonts: readonly FontChoice[] }> = [
   { label: 'System & modern sans', fonts: ['system', 'inter', 'geist', 'ibm-plex-sans', 'manrope', 'outfit', 'lexend', 'rounded'] },
@@ -417,6 +422,7 @@ export function normalizeUiPreferences(value: unknown): UiPreferences {
     density: pick(raw.density, DENSITIES, DEFAULT_UI_PREFERENCES.density),
     radius: pick(raw.radius, RADII, DEFAULT_UI_PREFERENCES.radius),
     motion: pick(raw.motion, MOTIONS, DEFAULT_UI_PREFERENCES.motion),
+    toastPlacement: pick(raw.toastPlacement, TOAST_PLACEMENTS, DEFAULT_UI_PREFERENCES.toastPlacement),
     font: pick(raw.font, FONTS, DEFAULT_UI_PREFERENCES.font),
     fontWeight: pick(raw.fontWeight, UI_FONT_WEIGHTS, DEFAULT_UI_PREFERENCES.fontWeight),
     codeFont: pick(raw.codeFont, TERMINAL_FONTS, DEFAULT_UI_PREFERENCES.codeFont),
@@ -557,6 +563,8 @@ export function optionLabel(value: string): string {
     futuristic: 'Futuristic',
     'x-large': 'Extra large',
     'mono-ui': 'Cascadia (mono)',
+    'bottom-right': 'Bottom right',
+    'top-right': 'Top right',
     inter: 'Inter',
     geist: 'Geist',
     'ibm-plex-sans': 'IBM Plex Sans',

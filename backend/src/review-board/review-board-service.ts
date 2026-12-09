@@ -12,6 +12,7 @@
  * review, drives the AI runner, and injects config/clock.
  */
 
+import { withDerivedLocations } from './finding-location.js';
 import type { Clock } from '../kernel/clock.js';
 import type { EventBus } from '../kernel/event-bus.js';
 import { ProviderError, ValidationError } from '../kernel/error-types.js';
@@ -668,7 +669,7 @@ export function createReviewBoardService(
     },
     get(featureId: string): ReviewBoard {
       const review = deps.reviews.get(featureId);
-      const analyses = savedAnalyses(review);
+      const analyses = withDerivedLocations(savedAnalyses(review), review.changeGraph.nodes);
       const input = toBuildInput(review);
       const discovered = discoverProjectModel(toDiscoveryInput(review)).perspectives;
       const empty = buildEmptyBoard(input);

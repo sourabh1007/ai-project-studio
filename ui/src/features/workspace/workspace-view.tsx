@@ -15,7 +15,7 @@ import { clampNumber, isFiniteNumber } from '../../lib/persisted-state.js';
 import { EmptyState, Modal } from '../../components/ui.js';
 import { AiMagicIcon, ChevronIcon, CloseIcon, CollapseSidebarIcon, CollapseRightPanelIcon, ExpandIcon, MoreIcon, PopOutIcon, PullRequestIcon, RestoreIcon, SplitViewIcon } from '../../components/icons.js';
 import { Tooltip } from '../../components/tooltip.js';
-import { useAnimatedPresence } from '../../hooks/use-motion.js';
+import { playExitGhost, useAnimatedPresence, useMotion } from '../../hooks/use-motion.js';
 import { SessionHistoryPane } from './session-history-pane.js';
 import { tabScrollDelta } from '../../lib/tab-scroll.js';
 import { PreviewPane } from './preview-panel.js';
@@ -792,6 +792,9 @@ export function WorkspaceView({
     y: number;
   } | null>(null);
   const tabMenuRef = useRef<HTMLDivElement>(null);
+  const motion = useMotion();
+  const motionRef = useRef(motion);
+  motionRef.current = motion;
   useLayoutEffect(() => {
     const menu = tabMenuRef.current;
     if (!tabMenu || !menu) return;
@@ -801,6 +804,7 @@ export function WorkspaceView({
     menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     return () => {
       if (menu.contains(document.activeElement)) tabButtons.current.get(tabMenu.tabId)?.focus();
+      playExitGhost(menu, '--motion-popup-exit', motionRef.current);
     };
   }, [tabMenu]);
   function openTabMenu(event: ReactMouseEvent, tabId: string) {

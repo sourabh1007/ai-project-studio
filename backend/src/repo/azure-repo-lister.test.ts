@@ -181,8 +181,21 @@ describe('listAzureRepos', () => {
     ]);
   });
 
-  it('keeps a default branch that is not refs/heads-prefixed as-is', async () => {
+  it('builds the clone url from the requested organization when Azure returns a link under another organization', async () => {
     const repos = await listAzureRepos(
+      deps('tok', () => okBody({ value: [
+        { name: 'Manifest', project: { name: 'One' }, webUrl: 'https://dev.azure.com/armmanifest/One/_git/Manifest' },
+        { name: 'Legacy', project: { name: 'One' }, webUrl: 'https://MSAzure.visualstudio.com/One/_git/Legacy' },
+      ] })),
+      'msazure',
+    );
+    expect(repos.map((repo) => repo.remoteUrl)).toEqual([
+      'https://MSAzure.visualstudio.com/One/_git/Legacy',
+      'https://dev.azure.com/msazure/One/_git/Manifest',
+    ]);
+  });
+
+  it('keeps a default branch that is not refs/heads-prefixed as-is', async () => {    const repos = await listAzureRepos(
       deps('tok', () =>
         okBody({
           value: [

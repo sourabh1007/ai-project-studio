@@ -33,8 +33,12 @@ export type PerspectiveSource = 'core' | 'detected';
  * *why* the board concluded what it did — and challenge it.
  */
 export interface ReviewEvidence {
-  /** Exact captured-diff coordinates reported by the reviewer; never inferred from source. */
-  location?: { path: string; line: number; side: 'RIGHT' | 'LEFT' };
+  /**
+   * Captured-diff coordinates. Reported by the reviewer, or — marked
+   * `derived` — resolved by the board from a line the evidence states or the
+   * changed row matching the code it names (finding-location.ts).
+   */
+  location?: { path: string; line: number; side: 'RIGHT' | 'LEFT'; derived?: true };
   /** The file, document, manifest or signal the conclusion was drawn from. */
   source: string;
   /** Plain-language reason this source supports the conclusion. */

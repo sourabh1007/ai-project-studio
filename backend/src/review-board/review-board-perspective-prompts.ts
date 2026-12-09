@@ -229,6 +229,23 @@ export const DEFAULT_COMMON_REVIEW_GUIDANCE = [
 ].join('\n');
 
 /**
+ * How findings report lines. Agents used to omit almost every location (the
+ * old rule demanded certainty without showing how to count), so the board now
+ * explains the hunk arithmetic and asks for the symbol, which the server uses
+ * to match a line when the agent cannot count one (finding-location.ts).
+ */
+export const LOCATION_RULES = [
+  'Every evidence entry that points at changed code needs "location": { "path": "<repo-relative path>",',
+  '  "line": <number>, "side": "RIGHT" | "LEFT" }. Count it from the captured diff: a hunk header',
+  '  "@@ -a,b +c,d @@" starts the new (RIGHT) side at line c; each following context (" ") or added',
+  '  ("+") row is the next line, and removed ("-") rows do not advance it. Deletions belong on LEFT,',
+  '  counted the same way from a over context and removed rows.',
+  'Write "source" as "path — Symbol" naming the function, method or key the line belongs to.',
+  'If you cannot count a line exactly, omit "location" rather than guess; the board then matches the',
+  '  line from the symbol and code you cite. Never take a line from file ordering or a summary.',
+];
+
+/**
  * The fixed machine-readable response contract, appended after the three
  * editable sections. NOT user-editable: this is the exact shape the parser
  * consumes, so keeping it out of the configurable sections means an edit can
@@ -236,11 +253,7 @@ export const DEFAULT_COMMON_REVIEW_GUIDANCE = [
  */
 export const RESPONSE_ENVELOPE = [
   '## Response format',
-  'Include evidence "location": { "path": "<repo-relative path>", "line": 1,',
-  '  "side": "RIGHT" | "LEFT" } ONLY when exact coordinates are known from the captured diff.',
-  'Use a positive 1-based line on that side. Keep "source" as the human-readable citation.',
-  'If coordinates are unknown, set "location" to null or omit it. Never invent coordinates',
-  'or derive a line from a symbol name, file ordering, or a summary. Deletions belong on LEFT.',
+  ...LOCATION_RULES,
   'Reply with ONLY a fenced ```json code block containing a single object:',
   '{',
   '  "assessment": "concerns" | "no-concerns" | "insufficient-evidence" | "not-applicable",',

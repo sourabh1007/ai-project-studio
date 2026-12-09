@@ -101,6 +101,8 @@ export interface FindingLocation {
   path: string;
   line: number | null;
   symbol: string | null;
+  /** The line was matched from the code the comment names, not reported. */
+  matched: boolean;
 }
 
 const LINE_PATTERN = /(?::(\d+)(?::\d+)?\b|\b(?:line|ln|L)\s*#?\s*(\d+)\b)/i;
@@ -118,7 +120,7 @@ function lineIn(text: string | undefined): number | null {
  * source, its reason, or the finding's "Where" section.
  */
 export function findingLocation(
-  evidence: readonly { source: string; reason?: string; location?: { path: string; line: number } }[],
+  evidence: readonly { source: string; reason?: string; location?: { path: string; line: number; derived?: true } }[],
   where?: string,
 ): FindingLocation | null {
   const located = evidence.find((entry) => entry.location);
@@ -128,7 +130,7 @@ export function findingLocation(
   const symbol = withPath.source.split(/\s[—–-]\s/).slice(1).join(' — ').replace(/^`|`$/g, '').trim() || null;
   const line = located?.location?.line
     ?? lineIn(withPath.source.split(/\s[—–-]\s/)[0]) ?? lineIn(withPath.reason) ?? lineIn(where);
-  return { path, line: line ?? null, symbol };
+  return { path, line: line ?? null, symbol, matched: Boolean(located?.location?.derived) };
 }
 
 /**

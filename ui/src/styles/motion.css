@@ -1,0 +1,629 @@
+/*
+ * Interaction & motion layer.
+ *
+ * Loaded after app.css so it is the single source of truth for how floating
+ * surfaces enter and leave and how controls respond. Durations and easings come
+ * from the motion tokens in design-tokens.css. Entrances decelerate in; exits
+ * are shorter and accelerate out. Only opacity and transform animate (plus a
+ * grid-row collapse for stacked toasts), so motion stays on the compositor.
+ *
+ * Exits: components keep the element mounted with `.is-exiting` until the
+ * matching token elapses (useAnimatedPresence). Transitions rather than
+ * keyframes drive both directions so an interrupted open/close reverses from
+ * where it is instead of jumping. Reduced motion and the Motion preference are
+ * honoured by the global rules in design-tokens.css.
+ */
+
+/* ── Dialogs ───────────────────────────────────────────────────────────── */
+
+/* The dim/blur backdrop is its own layer so it fades independently of the
+   dialog, which scales and rises on its own curve. */
+.modal-overlay {
+  background: transparent;
+  backdrop-filter: none;
+  opacity: 1;
+  transition: none;
+}
+
+.modal-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--backdrop-dim);
+  backdrop-filter: blur(3px) saturate(1.1);
+  opacity: 1;
+  transition: opacity var(--motion-modal-enter) var(--ease-standard);
+}
+
+.modal-overlay:has(> .desktop-lifecycle-dialog)::before {
+  display: none;
+}
+
+.modal-overlay > .modal {
+  position: relative;
+  border-color: color-mix(in srgb, var(--border-strong) 70%, transparent);
+  border-radius: var(--radius-overlay);
+  opacity: 1;
+  transform: none;
+  transform-origin: 50% 40%;
+  transition:
+    opacity var(--motion-modal-enter) var(--ease-enter),
+    transform var(--motion-modal-enter) var(--ease-enter);
+}
+
+.modal-overlay.is-exiting {
+  opacity: 1;
+}
+
+.modal-overlay.is-exiting::before {
+  opacity: 0;
+  transition: opacity var(--motion-modal-exit) var(--ease-exit);
+}
+
+.modal-overlay.is-exiting > .modal {
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
+  transition:
+    opacity var(--motion-modal-exit) var(--ease-exit),
+    transform var(--motion-modal-exit) var(--ease-exit);
+}
+
+@starting-style {
+  .modal-overlay::before {
+    opacity: 0;
+  }
+
+  .modal-overlay > .modal {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+}
+
+.is-exiting * {
+  pointer-events: none;
+}
+
+.is-exit-ghost,
+.is-exit-ghost::before,
+.is-exit-ghost *,
+.is-exit-ghost *::before {
+  transition: none !important;
+}
+
+.modal-header {
+  border-bottom-color: color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+/* Command palette: drops from the top edge it is anchored to. */
+.cmdk-overlay {
+  background: var(--backdrop-dim);
+  transition: opacity var(--motion-modal-enter) var(--ease-standard);
+}
+
+.cmdk-panel {
+  border-radius: var(--radius-overlay);
+  box-shadow: var(--shadow-dialog);
+  transform-origin: 50% 0;
+  transition:
+    opacity var(--motion-popup-enter) var(--ease-enter),
+    transform var(--motion-popup-enter) var(--ease-enter);
+}
+
+.cmdk-overlay.is-exiting {
+  transition: opacity var(--motion-popup-exit) var(--ease-exit);
+}
+
+.cmdk-overlay.is-exiting .cmdk-panel {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
+  transition:
+    opacity var(--motion-popup-exit) var(--ease-exit),
+    transform var(--motion-popup-exit) var(--ease-exit);
+}
+
+@starting-style {
+  .cmdk-panel {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+}
+
+/* ── Menus, dropdowns, popovers ────────────────────────────────────────── */
+
+/* Shared floating-surface look. Each surface sets its own transform-origin
+   so it grows out of the control (or click point) that opened it. */
+.overflow-pop,
+.tab-context-menu,
+.rich-select-list,
+.statusbar-meta-popover {
+  border-color: color-mix(in srgb, var(--border-strong) 60%, transparent);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--shadow-popover);
+}
+
+/* Overflow menu: grows from its trigger corner (replaces the stretched
+   "genie" scale). `--pop-base` keeps the upward variant anchored above it. */
+.overflow-pop {
+  --pop-base: 0px;
+  animation: none;
+  opacity: 1;
+  transform: translateY(var(--pop-base));
+  transition:
+    opacity var(--motion-dropdown) var(--ease-enter),
+    transform var(--motion-dropdown) var(--ease-enter);
+}
+
+.overflow-pop-bottom {
+  --pop-base: -100%;
+}
+
+@starting-style {
+  .overflow-pop {
+    opacity: 0;
+    transform: translateY(var(--pop-base)) translateY(-4px) scale(0.96);
+  }
+
+  .overflow-pop-bottom {
+    transform: translateY(var(--pop-base)) translateY(4px) scale(0.96);
+  }
+}
+
+.overflow-pop.is-exiting {
+  opacity: 0;
+  transform: translateY(var(--pop-base)) scale(0.97);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-popup-exit) var(--ease-exit),
+    transform var(--motion-popup-exit) var(--ease-exit);
+}
+
+/* Context menu: opens at the pointer, so it grows from its top-left corner. */
+.tab-context-menu {
+  animation: none;
+  transform-origin: 0 0;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--motion-popup-enter) var(--ease-enter),
+    transform var(--motion-popup-enter) var(--ease-enter);
+}
+
+@starting-style {
+  .tab-context-menu {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+.tab-context-menu.is-exiting {
+  opacity: 0;
+  transform: scale(0.97);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-popup-exit) var(--ease-exit),
+    transform var(--motion-popup-exit) var(--ease-exit);
+}
+
+/* Select dropdown: unfolds downward from the trigger. */
+.rich-select-list {
+  transform-origin: 50% 0;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--motion-dropdown) var(--ease-enter),
+    transform var(--motion-dropdown) var(--ease-enter);
+}
+
+@starting-style {
+  .rich-select-list {
+    opacity: 0;
+    transform: translateY(-4px) scaleY(0.96);
+  }
+}
+
+.rich-select-list.is-exiting {
+  opacity: 0;
+  transform: translateY(-2px) scaleY(0.98);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-popup-exit) var(--ease-exit),
+    transform var(--motion-popup-exit) var(--ease-exit);
+}
+
+/* Status-bar popovers sit above the bar and rise out of it. */
+.statusbar-meta-popover {
+  transform-origin: 100% 100%;
+  transition:
+    opacity var(--motion-popup-enter) var(--ease-enter),
+    transform var(--motion-popup-enter) var(--ease-enter);
+}
+
+@starting-style {
+  .statusbar-meta-popover {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+}
+
+/* ── Tooltips ──────────────────────────────────────────────────────────── */
+
+.tooltip-bubble {
+  --tip-shift: 4px;
+  border-color: color-mix(in srgb, var(--border-strong) 55%, transparent);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--shadow-popover);
+  animation: none;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition:
+    opacity var(--motion-tooltip) var(--ease-enter),
+    transform var(--motion-tooltip) var(--ease-enter);
+}
+
+/* Moves toward its anchor: down from above, up from below. */
+.tooltip-bubble[data-side='top'] {
+  --tip-shift: 4px;
+}
+
+.tooltip-bubble[data-side='bottom'] {
+  --tip-shift: -4px;
+}
+
+@starting-style {
+  .tooltip-bubble {
+    opacity: 0;
+    transform: translateY(calc(var(--tip-shift) * -1));
+  }
+}
+
+.tooltip-bubble.is-exiting {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-tooltip) var(--ease-exit);
+}
+
+/* ── Side panels & disclosure ─────────────────────────────────────────── */
+
+.rb-agent-drawer {
+  animation: none;
+  transform: none;
+  transition: transform var(--motion-side-panel) var(--ease-enter),
+    width var(--motion-side-panel) var(--ease-standard);
+}
+
+@starting-style {
+  .rb-agent-drawer {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+details > summary ~ * {
+  animation: disclosure-reveal var(--motion-dropdown) var(--ease-enter);
+}
+
+@keyframes disclosure-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+/* ── Controls ──────────────────────────────────────────────────────────── */
+
+/* Buttons: colour eases on hover; a brief press compresses them slightly and
+   they spring back on release. Disabled and loading buttons never move. */
+.btn,
+.ghost-button,
+.primary-button,
+.tree-action,
+.icon-button {
+  transition:
+    background-color var(--motion-hover) var(--ease-standard),
+    border-color var(--motion-hover) var(--ease-standard),
+    color var(--motion-hover) var(--ease-standard),
+    box-shadow var(--motion-hover) var(--ease-standard),
+    opacity var(--motion-hover) var(--ease-standard),
+    transform var(--motion-press) var(--ease-enter);
+}
+
+.btn:not(:disabled):active,
+.ghost-button:not(:disabled):active,
+.primary-button:not(:disabled):active,
+.tree-action:not(:disabled):active,
+.icon-button:not(:disabled):active {
+  transform: scale(0.97);
+  transition-duration: 60ms;
+}
+
+.btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.btn-primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 88%, white);
+}
+
+[data-theme='dark'] .btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 86%, black);
+}
+
+.btn-danger:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--danger, #e5484d) 88%, black);
+}
+
+.btn:disabled {
+  transform: none;
+}
+
+.btn.is-loading .btn-label {
+  opacity: 0.85;
+}
+
+/* Inputs: the border and a soft halo ease in on focus; invalid fields tint. */
+.input,
+.select,
+textarea.input {
+  transition:
+    border-color var(--motion-hover) var(--ease-standard),
+    box-shadow var(--motion-hover) var(--ease-standard),
+    background-color var(--motion-hover) var(--ease-standard);
+}
+
+.input:focus,
+.select:focus,
+textarea.input:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.input[aria-invalid='true'],
+.select[aria-invalid='true'] {
+  border-color: color-mix(in srgb, var(--danger, #e5484d) 70%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger, #e5484d) 14%, transparent);
+}
+
+/* Cards: hover only firms up the edge — no movement. */
+.card {
+  transition: border-color var(--motion-hover) var(--ease-standard),
+    box-shadow var(--motion-hover) var(--ease-standard);
+}
+
+/* Inline errors and status text fade in rather than popping. */
+.error-text {
+  animation: soft-reveal var(--motion-popup-enter) var(--ease-enter);
+}
+
+@keyframes soft-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+/* ── Toasts ───────────────────────────────────────────────────────────── */
+
+.toaster {
+  position: fixed;
+  right: 16px;
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+/* Bottom-right (default) sits above the status bar with the newest toast
+   nearest the corner; top-right stacks downward from the top. */
+.toaster {
+  bottom: 36px;
+  flex-direction: column;
+}
+
+:root[data-toast-placement='top-right'] .toaster {
+  top: 16px;
+  bottom: auto;
+  flex-direction: column-reverse;
+}
+
+/* Each toast lives in a slot whose row collapses when it leaves, so the
+   remaining toasts glide into place instead of jumping. */
+.toast-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--motion-toast-enter) var(--ease-enter);
+}
+
+.toast-slot > .toast-slot-inner {
+  min-height: 0;
+  padding: 4px 0;
+  transition: padding var(--motion-toast-exit) var(--ease-standard) 60ms;
+}
+
+.toast-slot.is-exiting {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--motion-toast-exit) var(--ease-standard) 60ms;
+}
+
+/* Collapse fully (padding included) so the remaining toasts close the gap. */
+.toast-slot.is-exiting > .toast-slot-inner {
+  padding: 0;
+  overflow: hidden;
+}
+
+@starting-style {
+  .toast-slot {
+    grid-template-rows: 0fr;
+  }
+}
+
+.toast {
+  --toast-tone: var(--accent);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: 10px;
+  padding: 10px 10px 10px 12px;
+  overflow: hidden;
+  pointer-events: auto;
+  color: var(--text);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  backdrop-filter: blur(12px) saturate(1.2);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 55%, transparent);
+  border-radius: var(--radius-overlay);
+  box-shadow: var(--shadow-popover);
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--motion-toast-enter) var(--ease-enter),
+    transform var(--motion-toast-enter) var(--ease-spring, var(--ease-enter)),
+    border-color var(--motion-hover) var(--ease-standard);
+}
+
+@starting-style {
+  .toast {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+}
+
+.toast-slot.is-exiting .toast {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-toast-exit) var(--ease-exit),
+    transform var(--motion-toast-exit) var(--ease-exit);
+}
+
+.toast:hover,
+.toast:focus-within {
+  border-color: color-mix(in srgb, var(--toast-tone) 35%, var(--border-strong));
+}
+
+.toast-success { --toast-tone: var(--success, #2f9e5b); }
+.toast-info { --toast-tone: var(--accent); }
+.toast-warning { --toast-tone: var(--warning, #c98a15); }
+.toast-error { --toast-tone: var(--danger, #e5484d); }
+
+.toast-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 999px;
+  color: var(--toast-tone);
+  background: color-mix(in srgb, var(--toast-tone) 14%, transparent);
+}
+
+.toast-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toast-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.toast-count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: var(--fs-meta);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+}
+
+.toast-message {
+  margin: 0;
+  font-size: var(--fs-secondary);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.toast-action {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--toast-tone) 40%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--toast-tone) 10%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-secondary);
+  cursor: pointer;
+  transition: background-color var(--motion-hover) var(--ease-standard);
+}
+
+.toast-action:hover {
+  background: color-mix(in srgb, var(--toast-tone) 18%, transparent);
+}
+
+.toast-close {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0.7;
+  transition:
+    opacity var(--motion-hover) var(--ease-standard),
+    background-color var(--motion-hover) var(--ease-standard);
+}
+
+.toast-close:hover,
+.toast-close:focus-visible {
+  opacity: 1;
+  background: var(--item-hover);
+  outline: none;
+}
+
+/* Remaining-time bar: a compositor-only scaleX that pauses with the timer. */
+.toast-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: color-mix(in srgb, var(--toast-tone) 55%, transparent);
+  transform-origin: 0 50%;
+  animation: toast-progress linear forwards;
+}
+
+.toast.is-paused .toast-progress {
+  animation-play-state: paused;
+}
+
+@keyframes toast-progress {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* The global reduced-motion rules remove animations; a frozen full-width bar
+   would misstate the remaining time, so hide it instead. */
+:root:is([data-motion='reduced'], [data-motion='off']) .toast-progress {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-progress {
+    display: none;
+  }
+}

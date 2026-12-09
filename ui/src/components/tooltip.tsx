@@ -1,5 +1,6 @@
 import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
+import { useAnimatedPresence } from '../hooks/use-motion.js';
 
 /** Pointer- and keyboard-accessible tooltip, rendered outside clipping panes. */
 export function Tooltip({ label, children }: {
@@ -11,7 +12,8 @@ export function Tooltip({ label, children }: {
   const bubble = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const [visible, setVisible] = useState(false);
-  const [position, setPosition] = useState({ left: 0, top: 0 });
+  const [position, setPosition] = useState<{ left: number; top: number; side: 'top' | 'bottom' }>({ left: 0, top: 0, side: 'top' });
+  const presence = useAnimatedPresence(visible, '--motion-tooltip');
   const clear = () => clearTimeout(timer.current);
   const hide = () => { clear(); setVisible(false); };
   const leave = () => {
@@ -34,10 +36,12 @@ export function Tooltip({ label, children }: {
     if (!visible || !trigger.current || !bubble.current) return;
     const anchor = trigger.current.getBoundingClientRect();
     const tip = bubble.current.getBoundingClientRect();
-    const top = anchor.top >= tip.height + 12 ? anchor.top - tip.height - 8 : anchor.bottom + 8;
+    const above = anchor.top >= tip.height + 12;
+    const top = above ? anchor.top - tip.height - 8 : anchor.bottom + 8;
     setPosition({
       left: Math.max(8, Math.min(window.innerWidth - tip.width - 8, anchor.left + (anchor.width - tip.width) / 2)),
       top: Math.max(8, Math.min(window.innerHeight - tip.height - 8, top)),
+      side: above ? 'top' : 'bottom',
     });
   }, [visible, label]);
 
@@ -61,9 +65,10 @@ export function Tooltip({ label, children }: {
           ? [children.props['aria-describedby'], id].filter(Boolean).join(' ')
           : children.props['aria-describedby'],
       })}
-      {visible && createPortal(
-        <div ref={bubble} id={id} role="tooltip" className="tooltip-bubble"
-          style={position} onMouseEnter={clear} onMouseLeave={leave}>
+      {presence.present && createPortal(
+        <div ref={bubble} id={id} role="tooltip" className={`tooltip-bubble${presence.exiting ? ' is-exiting' : ''}`}
+          data-side={position.side} style={{ left: position.left, top: position.top }}
+          onMouseEnter={() => { clear(); if (presence.exiting) setVisible(true); }} onMouseLeave={leave}>
           {label}
         </div>, document.fullscreenElement ?? document.body,
       )}

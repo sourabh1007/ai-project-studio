@@ -22,10 +22,19 @@ export function useMotion(): Motion {
   return useSyncExternalStore(subscribe, snapshot);
 }
 
+/** Duration tokens (design-tokens.css) that time an exit before unmounting. */
+export type MotionExitToken =
+  | '--motion-panel-duration'
+  | '--motion-overlay-duration'
+  | '--motion-modal-exit'
+  | '--motion-popup-exit'
+  | '--motion-tooltip'
+  | '--motion-toast-exit';
+
 /** Retain closing surfaces until their shared CSS transition finishes. */
 export function useAnimatedPresence(
   open: boolean,
-  token: '--motion-panel-duration' | '--motion-overlay-duration',
+  token: MotionExitToken,
   onExited?: () => void,
 ): { present: boolean; exiting: boolean } {
   const motion = useMotion();
@@ -54,4 +63,37 @@ export function useAnimatedPresence(
     return () => window.clearTimeout(timer);
   }, [open, retained, motion, token]);
   return { present: open || retained, exiting: !open && retained };
+}
+
+/** A motion token's duration in ms; production CSS may rewrite ms as seconds. */
+export function motionDurationMs(token: MotionExitToken): number {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+  return (Number.parseFloat(raw) || 0) * (raw.endsWith('ms') ? 1 : 1000);
+}
+
+/**
+ * Plays a surface's exit after React has already unmounted it: an inert,
+ * non-interactive snapshot replaces it, transitions to `.is-exiting`, then
+ * removes itself. Lets every dialog animate out even when its caller closes it
+ * by unmounting. Skipped without full motion and for live media (iframes and
+ * video would reload in a clone).
+ */
+export function playExitGhost(node: HTMLElement | null, token: MotionExitToken, motion: Motion): void {
+  if (!node?.isConnected || !node.parentNode || motion !== 'full' ||
+    node.querySelector('iframe, video, webview')) return;
+  const duration = motionDurationMs(token);
+  if (duration <= 0) return;
+  const ghost = node.cloneNode(true) as HTMLElement;
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.inert = true;
+  ghost.removeAttribute('id');
+  ghost.classList.remove('is-exiting');
+  // Resolve the snapshot's first style with transitions off, so it starts
+  // fully visible instead of replaying its entrance, then animate it out.
+  ghost.classList.add('is-exit-ghost');
+  node.parentNode.insertBefore(ghost, node.nextSibling);
+  void ghost.getBoundingClientRect();
+  ghost.classList.remove('is-exit-ghost');
+  ghost.classList.add('is-exiting');
+  window.setTimeout(() => ghost.remove(), duration + 50);
 }

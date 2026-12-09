@@ -3,6 +3,7 @@ import { createApiClient, type ApiClient, type FetchLike } from '../lib/api.js';
 import { resolveApiBase } from '../lib/api-base.js';
 import { beginActivity, endActivity, failActivity } from '../lib/activity.js';
 import { reportClientError } from '../lib/client-log.js';
+import { notify } from '../lib/toasts.js';
 
 /**
  * Derives a short, human-readable status-bar label from a request so the user
@@ -57,6 +58,12 @@ export const activityFetch: FetchLike = async (input, init) => {
       reportClientError({ level: response.status >= 500 ? 'error' : 'warn', source: 'api',
         message: `${method} ${String(input)} failed with HTTP ${response.status}`, detail: label });
       failActivity(label, token, { report: false });
+      // A change the user asked for failed unexpectedly. Reads (polling) stay
+      // in the status bar, and 4xx validation errors are shown by the form.
+      if (method !== 'GET' && response.status >= 500) {
+        notify({ kind: 'error', title: `${label.replace(/…$/, '')} failed`, key: `api:${label}`,
+          message: `The app's backend returned HTTP ${response.status}. Details are in the app log.` });
+      }
     }
     return response;
   } catch (err) {

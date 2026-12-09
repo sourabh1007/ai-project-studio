@@ -111,6 +111,7 @@ import type {
   FeatureDeletionWorktree,
   AddPrCommentInput,
   AddRepositoryInput,
+  RepoCloneJob,
   Session,
   SessionPrompt,
   SessionFile,
@@ -495,6 +496,10 @@ export function createApiClient(options: ApiClientOptions = {}) {
     listRepos: () => request<Repository[]>('/repos'),
     addRepo: (input: AddRepositoryInput) =>
       request<Repository>('/repos', jsonBody(input)),
+    startRepoClone: (input: Omit<AddRepositoryInput, 'mode'>) =>
+      request<RepoCloneJob>('/repos/clone-jobs', jsonBody(input)),
+    getRepoCloneJob: (id: string) =>
+      request<RepoCloneJob>(`/repos/clone-jobs/${encodeURIComponent(id)}`),
     deleteRepo: (id: string) =>
       request<{ id: string }>(`/repos/${id}`, del()),
     getRepositoryContext: (id: string) =>

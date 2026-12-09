@@ -18,6 +18,11 @@ describe('findingCommentAnchors', () => {
       .toEqual([{ path: 'src/a.ts', line: 11, text: 'new', legacy: false }]);
   });
 
+  it('marks board-matched lines as suggestions rather than reported lines', () => {
+    expect(findingCommentAnchors(finding([evidence({ path: 'src/a.ts', line: 11, side: 'RIGHT', derived: true })]), files))
+      .toEqual([{ path: 'src/a.ts', line: 11, text: 'new', legacy: false, suggested: true }]);
+  });
+
   it('does not remap left lines or fall back to prose when structured evidence exists', () => {
     expect(findingCommentAnchors(finding([evidence({ path: 'src/a.ts', line: 10, side: 'LEFT' })], 'a.ts:11'), files))
       .toEqual([]);

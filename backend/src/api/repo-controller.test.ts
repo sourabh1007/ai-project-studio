@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createRepoRoutes, parsePrImportInput } from './repo-controller.js';
+import type { CloneJob } from '../repo/clone-jobs.js';
 import type { RepoService } from '../repo/repo-service.js';
 import type { Repository } from '../repo/repo-contract.js';
 import type { RemoteRepo } from '../repo/remote-repo-contract.js';
@@ -108,6 +109,11 @@ function req(overrides: Partial<HttpRequest> = {}): HttpRequest {
   return { params: {}, query: {}, body: undefined, ...overrides };
 }
 
+const cloneJob: CloneJob = {
+  id: 'job-1', name: 'p/r', remoteUrl: 'https://dev.azure.com/o/p/_git/r', localPath: '', status: 'cloning',
+  startedAt: 'now', finishedAt: null, error: null, repository: null,
+};
+
 function harness() {
   const created: unknown[] = [];
   const provisioned: unknown[] = [];
@@ -128,6 +134,7 @@ function harness() {
   const issueRepoIds: string[] = [];
   const issueFilters: string[] = [];
   const reprovisioned: unknown[] = [];
+  const cloneStarts: unknown[] = [];
   let azureOrg = '';
   const service = {
     list: () => [repo],
@@ -214,6 +221,11 @@ function harness() {
         defaultBranch: input.defaultBranch ?? null,
       };
     },
+    cloneJobs: {
+      start: (input) => { cloneStarts.push(input); return { ...cloneJob, localPath: input.localPath }; },
+      list: () => [cloneJob],
+      get: (id) => ({ ...cloneJob, id }),
+    },
     listGithubRepos: async () => github,
     listAzureRepos: async (org) => {
       azureOrg = org;
@@ -256,6 +268,7 @@ function harness() {
     issueRepoIds,
     issueFilters,
     reprovisioned,
+    cloneStarts,
     getAzureOrg: () => azureOrg,
   };
 }
@@ -306,6 +319,19 @@ describe('repo-controller', () => {
     expect(h.provisioned).toEqual([{ ...body, defaultBranch: undefined }]);
     expect(h.created).toHaveLength(1);
     expect(h.initialized).toEqual(['r1']);
+  });
+
+  it('starts background clones and reports their jobs', async () => {
+    const h = harness();
+    const body = { provider: 'azure-devops', remoteUrl: 'https://dev.azure.com/o/p/_git/r', name: 'p/r', localPath: 'Q:/src/r' };
+    const started = await pick(h.routes, 'post', '/repos/clone-jobs')(req({ body }));
+    expect(started).toEqual({ status: 202, body: { ...cloneJob, localPath: 'Q:/src/r' } });
+    expect(h.cloneStarts).toEqual([body]);
+    await expect(pick(h.routes, 'post', '/repos/clone-jobs')(req({ body: { ...body, localPath: '' } })))
+      .rejects.toMatchObject({ kind: 'validation' });
+    expect(await pick(h.routes, 'get', '/repos/clone-jobs')(req())).toEqual({ status: 200, body: [cloneJob] });
+    expect(await pick(h.routes, 'get', '/repos/clone-jobs/:id')(req({ params: { id: 'job-9' } })))
+      .toEqual({ status: 200, body: { ...cloneJob, id: 'job-9' } });
   });
 
   it('rejects invalid create payloads', async () => {

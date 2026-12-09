@@ -461,7 +461,10 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
             {path && <button type="button" className="rb-evidence-link rb-location" onClick={() => onDiff(f)}
               title={location ? 'Open the diff at this line' : 'Open this file\'s diff'}>
               <span className="rb-location-path">{path}</span>
-              {where?.line ? <span className="rb-location-line">Line {where.line}</span> : <span className="rb-location-line is-unknown">Line not given</span>}
+              {where?.line
+                ? <span className={`rb-location-line${where.matched ? ' is-matched' : ''}`}
+                  title={where.matched ? 'Matched from the code this comment cites' : undefined}>Line {where.line}</span>
+                : <span className="rb-location-line is-unknown">Line not given</span>}
               {where?.symbol && <span className="rb-location-symbol">{where.symbol}</span>}
             </button>}
             {(() => {

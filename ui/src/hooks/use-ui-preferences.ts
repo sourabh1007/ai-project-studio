@@ -74,6 +74,7 @@ export function useApplyUiPreferences(theme: ResolvedTheme): void {
       root.style.setProperty(name, value);
     }
     root.setAttribute('data-motion', prefs.motion);
+    root.setAttribute('data-toast-placement', prefs.toastPlacement);
     root.setAttribute('data-appearance', prefs.appearance);
     root.setAttribute('data-palette', prefs.palette);
   }, [prefs, theme]);

@@ -4,8 +4,10 @@ import { ApiProvider } from '../../app/api-context.js';
 import { ApiError, type ApiClient } from '../../lib/api.js';
 import type { Repository } from '../../lib/types.js';
 import { RepoPicker } from './repo-picker.js';
+import { clearToasts, getToasts } from '../../lib/toasts.js';
 
 afterEach(() => {
+  clearToasts();
   delete (globalThis as { desktop?: unknown }).desktop;
   window.localStorage.clear();
 });
@@ -47,8 +49,25 @@ describe('RepoPicker context add flow', () => {
     expect(window.localStorage.getItem('azureDevOpsOrg')).toBe('fabrikam');
     expect(client.azureSignIn).not.toHaveBeenCalled();
   });
-  it('ignores a previous organization response after the user switches organizations', async () => {
-    window.localStorage.setItem('azureDevOpsConnections', JSON.stringify(['contoso', 'fabrikam']));
+  it('hides the loaded organization repositories while another organization is typed but not loaded', async () => {
+    window.localStorage.setItem('azureDevOpsOrg', 'armmanifest');
+    const listAzureRepos = vi.fn(async (org: string) => [{ provider: 'azure-devops', name: 'One/Manifest',
+      remoteUrl: `https://dev.azure.com/${org}/One/_git/Manifest` }]);
+    const client = {
+      listGithubRepos: vi.fn().mockResolvedValue([]), listAzureRepos,
+      getAzureStatus: vi.fn().mockResolvedValue({ authenticated: true }), azureSignIn: vi.fn(),
+    } as unknown as ApiClient;
+    render(<ApiProvider value={client}><RepoPicker onClose={() => {}} onAdded={() => {}} /></ApiProvider>);
+    fireEvent.click(screen.getByRole('tab', { name: 'Azure DevOps' }));
+    await screen.findByRole('button', { name: 'One/Manifest' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Azure DevOps organization' }), { target: { value: 'msazure' } });
+    expect(screen.queryByRole('button', { name: 'One/Manifest' })).not.toBeInTheDocument();
+    expect(screen.getByText('Press Load to list repositories in msazure.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'One/Manifest' }));
+    expect(screen.getByText(/Clone https:\/\/dev\.azure\.com\/msazure\/One\/_git\/Manifest/)).toBeInTheDocument();
+  });
+  it('ignores a previous organization response after the user switches organizations', async () => {    window.localStorage.setItem('azureDevOpsConnections', JSON.stringify(['contoso', 'fabrikam']));
     let finish!: (value: unknown[]) => void;
     const listAzureRepos = vi.fn((org: string) => org === 'contoso' ? new Promise<unknown[]>((resolve) => { finish = resolve; })
       : Promise.resolve([{ provider: 'azure-devops', name: 'Inventory/current', remoteUrl: 'https://dev.azure.com/fabrikam/Inventory/_git/current' }]));
@@ -85,45 +104,62 @@ describe('RepoPicker context add flow', () => {
     expect(screen.getByRole('option', { name: 'contoso' })).toBeInTheDocument();
     expect(client.azureSignIn).not.toHaveBeenCalled();
   });
-  it('closes after the fast add response without waiting for context generation', async () => {
+  it('starts the clone in the background, closes at once and remembers the folder for the next clone', async () => {
+    const remote = { provider: 'github', name: 'acme/app', remoteUrl: 'https://github.com/acme/app', defaultBranch: 'main' };
+    const job = { id: 'job-1', name: 'acme/app', remoteUrl: remote.remoteUrl, localPath: 'C:\\repos\\app',
+      status: 'cloning', startedAt: 'now', finishedAt: null, error: null, repository: null };
+    const startRepoClone = vi.fn().mockRejectedValueOnce(new ApiError(400, 'Target path already exists: C:\\repos\\app'))
+      .mockResolvedValue(job);
+    const client = {
+      listGithubRepos: vi.fn().mockResolvedValue([remote]), startRepoClone, addRepo: vi.fn(),
+      getRepoCloneJob: vi.fn().mockResolvedValue(job),
+    } as unknown as ApiClient;
+    const onClose = vi.fn();
+    const view = render(<ApiProvider value={client}><RepoPicker onClose={onClose} onAdded={() => {}} /></ApiProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /acme\/app/i }));
+    expect(screen.getByLabelText('New folder path')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('New folder path'), { target: { value: 'C:\\repos\\app' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clone in background' }));
+    expect(await screen.findByText('Target path already exists: C:\\repos\\app')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clone in background' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(startRepoClone).toHaveBeenLastCalledWith({
+      provider: 'github', remoteUrl: remote.remoteUrl, name: 'acme/app', defaultBranch: 'main', localPath: 'C:\\repos\\app',
+    });
+    expect(client.addRepo).not.toHaveBeenCalled();
+    expect(getToasts().at(-1)).toMatchObject({ kind: 'info', title: 'Cloning acme/app…', durationMs: null });
+    expect(window.localStorage.getItem('studio.cloneParentFolder')).toBe('C:\\repos');
+    view.unmount();
+    render(<ApiProvider value={client}><RepoPicker onClose={() => {}} onAdded={() => {}} /></ApiProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /acme\/app/i }));
+    expect(screen.getByLabelText('New folder path')).toHaveValue('C:\\repos\\app');
+    fireEvent.click(screen.getByRole('radio', { name: /Use existing checkout/ }));
+    expect(screen.getByLabelText('Existing checkout path')).toHaveValue('');
+    fireEvent.click(screen.getByRole('radio', { name: /Clone to folder/ }));
+    expect(screen.getByLabelText('New folder path')).toHaveValue('C:\\repos\\app');
+  });
+
+  it('adds an existing checkout directly and confirms it', async () => {
     const added: Repository = {
-      id: 'r1',
-      provider: 'github',
-      remoteUrl: 'https://github.com/acme/app',
-      name: 'acme/app',
-      localPath: 'C:\\repos\\app',
-      defaultBranch: 'main',
-      createdAt: '2025-01-01T00:00:00Z',
+      id: 'r1', provider: 'github', remoteUrl: 'https://github.com/acme/app', name: 'acme/app',
+      localPath: 'C:\\repos\\app', defaultBranch: 'main', createdAt: '2025-01-01T00:00:00Z',
     };
     const addRepo = vi.fn().mockResolvedValue(added);
     const client = {
-      listGithubRepos: vi.fn().mockResolvedValue([
-        {
-          provider: 'github',
-          name: 'acme/app',
-          remoteUrl: added.remoteUrl,
-          defaultBranch: 'main',
-        },
-      ]),
+      listGithubRepos: vi.fn().mockResolvedValue([{ provider: 'github', name: 'acme/app', remoteUrl: added.remoteUrl, defaultBranch: 'main' }]),
       addRepo,
     } as unknown as ApiClient;
     const onAdded = vi.fn();
-    render(
-      <ApiProvider value={client}>
-        <RepoPicker onClose={() => {}} onAdded={onAdded} />
-      </ApiProvider>,
-    );
-
+    render(<ApiProvider value={client}><RepoPicker onClose={() => {}} onAdded={onAdded} /></ApiProvider>);
     fireEvent.click(await screen.findByRole('button', { name: /acme\/app/i }));
-    fireEvent.change(screen.getByLabelText('New folder path'), {
-      target: { value: 'C:\\repos\\app' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Clone & add' }));
-
+    fireEvent.click(screen.getByRole('radio', { name: /Use existing checkout/ }));
+    fireEvent.change(screen.getByLabelText('Existing checkout path'), { target: { value: 'C:\\repos\\app' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add repository' }));
     await waitFor(() => expect(onAdded).toHaveBeenCalledWith(added));
-    expect(addRepo).toHaveBeenCalledTimes(1);
+    expect(addRepo).toHaveBeenCalledWith(expect.objectContaining({ mode: 'existing', localPath: 'C:\\repos\\app' }));
+    expect(getToasts().at(-1)).toMatchObject({ kind: 'success', title: 'Repository added' });
   });
-
   it('browses for a clone parent folder and appends the repo leaf name', async () => {
     const chooseDirectory = vi.fn().mockResolvedValue('C:\\repos');
     (globalThis as { desktop?: unknown }).desktop = { chooseDirectory };

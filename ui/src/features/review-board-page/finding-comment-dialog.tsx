@@ -4,6 +4,7 @@ import { Button, ErrorText, Modal } from '../../components/ui.js';
 import { MarkdownComposer } from '../../components/markdown-composer.js';
 import type { FindingCommentAnchor } from '../../lib/finding-comment.js';
 import { ApiError } from '../../lib/api.js';
+import { notify } from '../../lib/toasts.js';
 import type { AddPrCommentInput, ReviewFinding, ReviewPublication } from '../../lib/types.js';
 
 export function FindingCommentDialog({
@@ -139,6 +140,8 @@ export function FindingCommentDialog({
       // A successful mutation must not be repeated even if its returned anchor
       // or the local review changed while the provider was handling the request.
       setPosted(true);
+      notify({ kind: 'success', title: 'Comment posted',
+        message: `PR #${pullNumber}${prLevel ? ' · conversation' : ` · ${anchor!.path} line ${anchor!.line}`}` });
       if (pending) updateOperation({ ...pending, status: 'posted', thread: created });
       if (!prLevel && (created.path !== anchor!.path || created.line !== anchor!.line)) {
         setError('The provider returned a different comment location. Check the PR; this finding has not been resolved.');

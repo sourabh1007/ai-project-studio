@@ -13,6 +13,8 @@ import {
 import './styles/fonts.css';
 import './styles/design-tokens.css';
 import './styles/app.css';
+// Last: the shared interaction/motion layer overrides per-feature motion.
+import './styles/motion.css';
 import { resolveApiBase } from './lib/api-base.js';
 import { createClientLogReporter, describeThrown, installClientLogReporter, reportClientError } from './lib/client-log.js';
 

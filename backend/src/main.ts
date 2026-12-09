@@ -230,6 +230,7 @@ import { createFeatureRepo } from './persistence/feature-repo.js';
 import { createRepoRepo } from './persistence/repo-repo.js';
 import { createRepoService } from './repo/repo-service.js';
 import { provisionRepo } from './repo/repo-provisioner.js';
+import { createCloneJobs } from './repo/clone-jobs.js';
 import { listGithubRepos } from './repo/github-repo-lister.js';
 import { listGithubPulls, getGithubPull } from './repo/github-pr-lister.js';
 import { listGithubIssues, type IssueFilter } from './repo/github-issue-lister.js';
@@ -1751,6 +1752,15 @@ async function main(): Promise<void> {
     });
   const provisionRepoInput = (input: Parameters<typeof provisionRepo>[1]) =>
     provisionRepo({ clone: cloneRepo, pathExists: existsSync }, input);
+  const repoCloneJobs = createCloneJobs({
+    provision: provisionRepoInput,
+    create: (input) => repoService.create(input),
+    // Called after the clone, long after composition has finished.
+    afterCreate: (repository) => repositoryContextCoordinator.initialize(repository.id),
+    pathExists: existsSync,
+    ids,
+    clock,
+  });
   const listGithubReposFor = () => listGithubRepos(ghRun);
   // Azure DevOps REST calls must never hang the UI: a stalled connection (VPN
   // drop, proxy black-hole) on a bare `fetch` has no default timeout, so PR
@@ -5139,6 +5149,7 @@ async function main(): Promise<void> {
       repositoryContexts: repositoryContextCoordinator,
       repoInsights: repoInsightsService,
       provisionRepo: provisionRepoInput,
+      cloneJobs: repoCloneJobs,
       listGithubRepos: listGithubReposFor,
       listAzureRepos: listAzureReposFor,
       listRepoWorkItems,

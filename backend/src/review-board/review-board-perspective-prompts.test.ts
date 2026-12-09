@@ -49,12 +49,12 @@ describe('review-board perspective prompt system', () => {
     expect(issueFormat).toContain('"Solution diagram"');
   });
   it('fixes exact location guidance in the non-editable response contract', () => {
-    expect(RESPONSE_ENVELOPE).toContain('"location": { "path": "<repo-relative path>", "line": 1');
-    expect(RESPONSE_ENVELOPE).toContain('"side": "RIGHT" | "LEFT"');
-    expect(RESPONSE_ENVELOPE).toContain('ONLY when exact coordinates are known from the captured diff');
-    expect(RESPONSE_ENVELOPE).toContain('set "location" to null or omit it. Never invent coordinates');
+    expect(RESPONSE_ENVELOPE).toContain('"location": { "path": "<repo-relative path>",');
+    expect(RESPONSE_ENVELOPE).toContain('"line": <number>, "side": "RIGHT" | "LEFT"');
+    expect(RESPONSE_ENVELOPE).toContain('omit "location" rather than guess');
+    expect(RESPONSE_ENVELOPE).toContain('starts the new (RIGHT) side at line c');
     expect(RESPONSE_ENVELOPE).toContain('Deletions belong on LEFT');
-    expect(RESPONSE_ENVELOPE).toContain('Keep "source" as the human-readable citation');
+    expect(RESPONSE_ENVELOPE).toContain('Write "source" as "path — Symbol"');
   });
   it('defines a bespoke, non-empty focus and issue format for every lens', () => {
     for (const id of REVIEW_PERSPECTIVE_IDS) {

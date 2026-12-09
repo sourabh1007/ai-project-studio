@@ -5,6 +5,7 @@ import type { ReviewFinding, PerspectiveAnalysis } from './review-board-contract
 import type { ReviewFindingAction, ReviewFindingEvent, ReviewFindingGroup, ReviewOptions, ReviewRun } from './review-run-contract.js';
 import { REVIEW_PERSPECTIVE_IDS } from './review-board-perspective-prompts.js';
 import { hasCapturedLine } from '../pr-review/pr-comment-location.js';
+import { resolveEvidenceLocations } from './finding-location.js';
 import type { PrReview } from '../pr-review/pr-review-contract.js';
 import { statusForSeverity } from './review-board-builder.js';
 
@@ -31,7 +32,7 @@ export function groupReviewFindings(findings: readonly ReviewFinding[]): ReviewF
   for (const finding of findings) {
     const key = reviewFingerprint([
       normalize(finding.title), normalize(finding.detail),
-      finding.evidence.map((entry) => [entry.source, entry.location]).sort(),
+      finding.evidence.map((entry) => [entry.source, entry.location?.derived ? undefined : entry.location]).sort(),
     ]);
     let group = groups.get(key);
     if (!group) {
@@ -143,7 +144,7 @@ export function createFindingEvent(
 export function possibleReviewDuplicates(groups: readonly ReviewFindingGroup[]): Array<{ groupIds: string[]; reason: string }> {
   const anchors = new Map<string, string[]>();
   for (const group of groups) {
-    for (const key of new Set(group.observations.flatMap((item) => item.evidence.filter((entry) => entry.location)
+    for (const key of new Set(group.observations.flatMap((item) => item.evidence.filter((entry) => entry.location && !entry.location.derived)
       .map((entry) => JSON.stringify(entry.location))))) {
       const ids = anchors.get(key) ?? [];
       ids.push(group.id);
@@ -180,9 +181,11 @@ export function validateRunFindings(
       throw new ProviderError('Finding must cite captured changed code.');
     }
     for (const entry of finding.evidence) {
+      // A miscounted coordinate is dropped (then re-resolved below), not a
+      // reason to discard the whole perspective.
       if (entry.location && (!paths.has(entry.location.path) ||
           !hasCapturedLine(paths.get(entry.location.path)!, entry.location.line, entry.location.side))) {
-        throw new ProviderError('Finding location is not present in the captured diff.');
+        delete entry.location;
       }
     }
     if (finding.skillIds?.some((id) => !skills.has(id))) {
@@ -190,6 +193,8 @@ export function validateRunFindings(
     }
     if (finding.requirementIds?.some((id) => !requirements.has(id))) throw new ProviderError('Finding references a requirement that was not supplied.');
     finding.id = `${finding.perspectiveId}/ai-${reviewFingerprint([finding.title, finding.detail, finding.evidence]).slice(0, 20)}`;
+    // After the id, so identity depends only on what the reviewer reported.
+    resolveEvidenceLocations(finding, paths);
   }
 }
 

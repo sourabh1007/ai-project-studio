@@ -7,7 +7,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const read = (path: string): string => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
 const tokens = read(join(here, 'design-tokens.css'));
 const app = read(join(here, 'app.css'));
-const allCss = [tokens, app, read(join(here, '..', 'features', 'workspace', 'pr-import-status.css')),
+const motion = read(join(here, 'motion.css'));
+const allCss = [tokens, app, motion, read(join(here, '..', 'features', 'workspace', 'pr-import-status.css')),
   read(join(here, '..', 'features', 'active-sessions', 'active-sessions.css'))].join('\n');
 
 /** Declarations of the first rule whose selector list is exactly `selector`. */

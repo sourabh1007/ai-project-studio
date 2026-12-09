@@ -566,7 +566,8 @@ export interface ReviewEvidence {
   reason: string;
   confidence: number;
   direct: boolean;
-  location?: { path: string; line: number; side: 'RIGHT' | 'LEFT' };
+  /** derived: matched by the board from the cited code, not reported by the reviewer. */
+  location?: { path: string; line: number; side: 'RIGHT' | 'LEFT'; derived?: true };
 }
 
 /** A named thing the discovery engine detected, with its evidence. */
@@ -1359,6 +1360,19 @@ export interface AddRepositoryInput {
   defaultBranch?: string | null;
   localPath: string;
   mode: RepoProvisionMode;
+}
+
+/** A clone running in the background (POST /repos/clone-jobs). */
+export interface RepoCloneJob {
+  id: string;
+  name: string;
+  remoteUrl: string;
+  localPath: string;
+  status: 'cloning' | 'done' | 'failed';
+  startedAt: string;
+  finishedAt: string | null;
+  error: string | null;
+  repository: Repository | null;
 }
 
 export interface Feature {

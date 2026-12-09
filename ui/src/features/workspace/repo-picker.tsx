@@ -15,6 +15,8 @@ import { GithubSignInModal } from '../github/github-signin.js';
 import { desktopBridge } from '../../lib/desktop-bridge.js';
 import { azureOrganization, describeAzureConnection, parseAzureOrganizations, AZURE_ORGANIZATIONS_STORAGE_KEY } from '../../lib/azure.js';
 import { AZURE_AUTH_CHANGED_EVENT } from '../../hooks/use-microsoft-identity.js';
+import { CLONE_PARENT_STORAGE_KEY, cloneParentFolder, defaultClonePath, trackRepoClone } from '../../lib/repo-clones.js';
+import { dismissToast, notify } from '../../lib/toasts.js';
 
 const ORG_STORAGE_KEY = 'azureDevOpsOrg';
 
@@ -34,6 +36,24 @@ function readSavedOrg(): string {
 function repoLeaf(name: string): string {
   const parts = name.split('/');
   return parts[parts.length - 1] || name;
+}
+
+function readCloneParent(): string | null {
+  try {
+    return window.localStorage.getItem(CLONE_PARENT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberCloneParent(path: string): void {
+  const parent = cloneParentFolder(path);
+  if (!parent) return;
+  try {
+    window.localStorage.setItem(CLONE_PARENT_STORAGE_KEY, parent);
+  } catch {
+    /* Storage unavailable; the next clone just starts empty. */
+  }
 }
 
 function providerName(provider: RepoProvider): string {
@@ -211,7 +231,11 @@ export function RepoPicker({
     );
   }
 
-  const visibleRepos = remote.error || remote.loading ? [] : (remote.data ?? []);
+  // Typing another organization does not reload the list until Load/Enter;
+  // never offer the previous organization's repositories meanwhile.
+  const pendingLocation = provider === 'azure-devops' && orgDraft.trim() !== '' &&
+    orgDraft.trim().toLowerCase() !== org.trim().toLowerCase() ? orgDraft.trim() : null;
+  const visibleRepos = pendingLocation || remote.error || remote.loading ? [] : (remote.data ?? []);
   const displayError = repoListError(provider, remote.error);
   const query = filter.trim().toLowerCase();
   const filtered = query
@@ -319,6 +343,9 @@ export function RepoPicker({
 
         <div className="repo-list">
           {remote.loading && <Loader label="Loading repositories" />}
+          {!remote.loading && pendingLocation && !authRequired && (
+            <EmptyState message={`Press Load to list repositories in ${describeAzureConnection(pendingLocation).org ?? pendingLocation}.`} />
+          )}
           {!remote.loading && authRequired && (
             <RepoAuthPrompt
               provider={provider}
@@ -330,7 +357,7 @@ export function RepoPicker({
               onAzureSignIn={() => void signInAzure()}
             />
           )}
-          {!remote.loading && !authRequired && (
+          {!remote.loading && !pendingLocation && !authRequired && (
             <>
               <ErrorText error={displayError} />
               {provider === 'azure-devops' && !org && (
@@ -443,7 +470,14 @@ function ProvisionForm({
 }) {
   const api = useApi();
   const [mode, setMode] = useState<RepoProvisionMode>('clone');
-  const [localPath, setLocalPath] = useState('');
+  // New clones default to the folder the last clone went into.
+  const suggestedClonePath = defaultClonePath(readCloneParent(), repoLeaf(repo.name));
+  const [localPath, setLocalPath] = useState(suggestedClonePath);
+  const chooseMode = (next: RepoProvisionMode) => {
+    setMode(next);
+    if (next === 'existing' && localPath === suggestedClonePath) setLocalPath('');
+    else if (next === 'clone' && !localPath.trim()) setLocalPath(suggestedClonePath);
+  };
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canBrowse = typeof desktopBridge()?.chooseDirectory === 'function';
@@ -500,6 +534,29 @@ function ProvisionForm({
     }
     setSubmitting(true);
     setError(null);
+    if (mode === 'clone') {
+      try {
+        // The clone runs on the backend; problems known up front (an existing
+        // folder, a clone already running there) still surface here.
+        const job = await api.startRepoClone({
+          provider: repo.provider, remoteUrl: repo.remoteUrl, name: repo.name,
+          defaultBranch: repo.defaultBranch, localPath: path,
+        });
+        rememberCloneParent(path);
+        trackRepoClone(job, {
+          getJob: (id) => api.getRepoCloneJob(id),
+          notify,
+          dismiss: dismissToast,
+          schedule: (poll, ms) => { window.setTimeout(poll, ms); },
+          onAdded,
+        });
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        setSubmitting(false);
+      }
+      return;
+    }
     try {
       const added = await api.addRepo({
         provider: repo.provider,
@@ -509,6 +566,7 @@ function ProvisionForm({
         localPath: path,
         mode,
       });
+      notify({ kind: 'success', title: 'Repository added', message: `${added.name} · ${added.localPath}` });
       onAdded(added);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -526,11 +584,11 @@ function ProvisionForm({
               type="radio"
               name="repo-mode"
               checked={mode === 'clone'}
-              onChange={() => setMode('clone')}
+              onChange={() => chooseMode('clone')}
             />
             <span className="repo-mode-title">Clone to folder</span>
             <span className="repo-mode-hint">
-              Clone {repo.remoteUrl} into a new folder.
+              Clone {repo.remoteUrl} into a new folder. It runs in the background.
             </span>
           </label>
           <label className={`repo-mode-option ${mode === 'existing' ? 'is-active' : ''}`.trim()}>
@@ -538,7 +596,7 @@ function ProvisionForm({
               type="radio"
               name="repo-mode"
               checked={mode === 'existing'}
-              onChange={() => setMode('existing')}
+              onChange={() => chooseMode('existing')}
             />
             <span className="repo-mode-title">Use existing checkout</span>
             <span className="repo-mode-hint">
@@ -591,10 +649,10 @@ function ProvisionForm({
           <Button onClick={() => void submit()} disabled={submitting}>
             {submitting
               ? mode === 'clone'
-                ? 'Cloning…'
+                ? 'Starting clone…'
                 : 'Adding…'
               : mode === 'clone'
-                ? 'Clone & add'
+                ? 'Clone in background'
                 : 'Add repository'}
           </Button>
         </div>

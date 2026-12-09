@@ -16,7 +16,7 @@ import type {
   ProjectModel,
   PerspectiveAnalysis,
 } from './review-board-contract.js';
-import { CONCISE_REVIEW_OUTPUT } from './review-board-perspective-prompts.js';
+import { CONCISE_REVIEW_OUTPUT, LOCATION_RULES } from './review-board-perspective-prompts.js';
 
 /** A compact, evidence-first digest of the derived project model. */
 function modelDigest(model: ProjectModel): string {
@@ -133,11 +133,7 @@ const EVIDENCE_RULES: readonly string[] = [
   '   thing to verify — not vague advice like "ensure proper error handling".',
   '3. The "reason" in each evidence entry explains how that specific file/symbol',
   '   demonstrates the problem, linking the change to its effect.',
-  'Include evidence "location": { "path": "<repo-relative path>", "line": 1,',
-  '  "side": "RIGHT" | "LEFT" } ONLY when exact coordinates are known from the captured diff.',
-  'Use a positive 1-based line on that side. Keep "source" as the human-readable citation.',
-  'If coordinates are unknown, set "location" to null or omit it. Never invent coordinates',
-  'or derive a line from a symbol name, file ordering, or a summary. Deletions belong on LEFT.',
+  ...LOCATION_RULES,
   'Do not restate best practices, do not speculate about code you were not',
   'shown, and do not raise a finding you cannot pin to a listed file. If you',
   'cannot ground it in the evidence, leave it out.',

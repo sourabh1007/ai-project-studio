@@ -28,7 +28,14 @@ it in the background to build a **repository context** that is fed to every
 session started under it.
 
 - **Add:** click **Add repository** in the Explorer header and point it at a
-  local checkout (or provision one from a provider).
+  local checkout (or provision one from a provider). **Clone in background**
+  starts the clone and closes the dialog at once (`POST /repos/clone-jobs`
+  validates the folder up front, then git runs outside the request); a
+  notification follows it and announces the repository when it is ready, or
+  keeps git's error visible. The dialog suggests the folder the last clone went
+  into, plus the repository name. While another organization is typed but not
+  yet loaded, the previous organization's repositories are hidden, and the
+  clone URL is always built under the organization that was listed.
 - Each repository row shows a **context badge** — *Pending → Analyzing → Ready*
   (or *Refreshing* / *Failed*). Context generation is nonblocking: a summary
   still being prepared or failing does not by itself disable new sessions.

@@ -123,12 +123,12 @@ describe('buildFindingsPrompt', () => {
     const prompt = buildFindingsPrompt({
       board, description: null, changedPaths: [],
     });
-    expect(prompt).toContain('"location": { "path": "<repo-relative path>", "line": 1');
-    expect(prompt).toContain('"side": "RIGHT" | "LEFT"');
-    expect(prompt).toContain('ONLY when exact coordinates are known from the captured diff');
-    expect(prompt).toContain('set "location" to null or omit it. Never invent coordinates');
+    expect(prompt).toContain('"location": { "path": "<repo-relative path>",');
+    expect(prompt).toContain('"line": <number>, "side": "RIGHT" | "LEFT"');
+    expect(prompt).toContain('omit "location" rather than guess');
+    expect(prompt).toContain('starts the new (RIGHT) side at line c');
     expect(prompt).toContain('Deletions belong on LEFT');
-    expect(prompt).toContain('Keep "source" as the human-readable citation');
+    expect(prompt).toContain('Write "source" as "path — Symbol"');
   });
   it('includes pull, model digest, changed files and the perspective menu', () => {
     const prompt = buildFindingsPrompt({

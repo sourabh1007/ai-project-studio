@@ -1514,6 +1514,18 @@ describe('createApiClient', () => {
     expect(init?.body).toBe(JSON.stringify(input));
   });
 
+  it('starts and polls background repository clones', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({ id: 'job 1' }));
+    const client = createApiClient({ fetchImpl });
+    const input = { provider: 'github' as const, remoteUrl: 'https://x/y.git', name: 'x/y', localPath: 'C:\\repos\\y' };
+    await client.startRepoClone(input);
+    await client.getRepoCloneJob('job 1');
+    expect(calls[0][0]).toBe('/api/repos/clone-jobs');
+    expect(calls[0][1]?.method).toBe('POST');
+    expect(calls[0][1]?.body).toBe(JSON.stringify(input));
+    expect(calls[1][0]).toBe('/api/repos/clone-jobs/job%201');
+  });
+
   it('deletes a repository with a DELETE request', async () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse({ id: 'r1' }));
     const client = createApiClient({ fetchImpl });

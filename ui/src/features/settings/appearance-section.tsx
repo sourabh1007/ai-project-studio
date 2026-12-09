@@ -19,6 +19,7 @@ import {
   FONT_WEIGHTS,
   IDE_PALETTES,
   MOTIONS,
+  TOAST_PLACEMENTS,
   RADII,
   TEXT_SIZES,
   TERMINAL_FONT_GROUPS,
@@ -286,6 +287,9 @@ export function AppearanceSection({ embedded }: { embedded?: boolean } = {}) {
         </Field>
         <Field label="Motion" hint="Loaders keep a calm rotation unless Off">
           <Choice label="Motion" value={prefs.motion} options={MOTIONS} onChange={(motion) => setPrefs({ motion })} />
+        </Field>
+        <Field label="Notifications" hint="Where messages appear; they fade out on their own">
+          <Choice label="Notifications" value={prefs.toastPlacement} options={TOAST_PLACEMENTS} onChange={(toastPlacement) => setPrefs({ toastPlacement })} />
         </Field>
       </Group>
 

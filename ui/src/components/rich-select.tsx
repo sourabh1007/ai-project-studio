@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDownIcon } from './icons.js';
+import { useAnimatedPresence } from '../hooks/use-motion.js';
 
 export interface RichSelectGroup<T extends string> {
   label?: string;
@@ -34,6 +35,7 @@ export function RichSelect<T extends string>({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const presence = useAnimatedPresence(open, '--motion-popup-exit');
 
   useEffect(() => {
     if (!open) return;
@@ -105,16 +107,17 @@ export function RichSelect<T extends string>({
         <span className="rich-select-value">{renderOption(value)}</span>
         <ChevronDownIcon size={14} />
       </button>
-      {open && (
+      {presence.present && (
         <div
           ref={listRef}
           id={`${id}-list`}
-          className="rich-select-list"
+          className={`rich-select-list${presence.exiting ? ' is-exiting' : ''}`}
+          aria-hidden={presence.exiting || undefined}
           role="listbox"
           aria-label={label}
           tabIndex={-1}
           aria-activedescendant={`${id}-option-${active}`}
-          onKeyDown={onListKey}
+          onKeyDown={presence.exiting ? undefined : onListKey}
         >
           {groups.map((group, groupIndex) => (
             <div key={group.label ?? groupIndex} role="group" aria-label={group.label}>

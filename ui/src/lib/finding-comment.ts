@@ -20,6 +20,7 @@ export function findingCommentAnchors(
 ): FindingCommentAnchor[] {
   const anchors = new Map<string, FindingCommentAnchor>();
   const locations = finding.evidence.flatMap((e) => e.location ? [e.location] : []);
+  const derived = new Set(locations.filter((l) => l.derived).map((l) => `${l.path.replace(/\\/g, '/')}:${l.line}`));
   const add = (path: string, line: number, legacy: boolean) => {
     if (!Number.isSafeInteger(line) || line < 1) return;
     const normalized = path.replace(/\\/g, '/');
@@ -34,7 +35,8 @@ export function findingCommentAnchors(
       if (file.path !== exactPath || !file.diff) continue;
       const sourceLine = rightSideLines(file.diff).find((l) => l.line === line);
       if (sourceLine) {
-        anchors.set(`${exactPath}:${line}`, { path: exactPath, line, text: sourceLine.text, legacy });
+        anchors.set(`${exactPath}:${line}`, { path: exactPath, line, text: sourceLine.text, legacy,
+          ...(derived.has(`${normalized}:${line}`) ? { suggested: true } : {}) });
         return;
       }
     }

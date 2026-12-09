@@ -226,9 +226,13 @@ export async function listAzureRepos(
     if (!name || !project || repo.isDisabled) {
       continue;
     }
+    const webUrl = repo.webUrl?.trim();
+    // The listing is scoped to the requested org; a link under another org
+    // name (renamed or legacy org) must not become the clone URL.
     const remoteUrl =
-      (repo.webUrl && repo.webUrl.trim()) ||
-      repoCloneUrl(trimmed, project, name);
+      webUrl && parseAzureRepoLocation(webUrl).org?.toLowerCase() === trimmed.toLowerCase()
+        ? webUrl
+        : repoCloneUrl(trimmed, project, name);
     repos.push({
       provider: 'azure-devops',
       name: `${project}/${name}`,

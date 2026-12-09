@@ -464,7 +464,15 @@ commit, including renames and deletions. Current posting supports right-side
 anchors: findings without a reported right-side line get suggested changed lines
 from their file (matched by identifiers), which the user confirms; PR-level
 comments are an explicit choice, or the default only when no file is captured.
-Apply stale-head checks to PR-level comments too.
+The board itself resolves missing lines (`review-board/finding-location.ts`): an
+agent coordinate that is not a captured row is dropped (it no longer fails the
+perspective), then evidence citing a captured file gets the line its text states
+(`path:12`, "line 12") if that row is captured, else the changed row best
+matching the symbol and code names it cites. Such lines are marked `derived`,
+shown as "matched" rather than reported, excluded from finding identity and
+duplicate hints, and also applied when older saved boards are read. Prompts ask
+for "path — Symbol" citations and explain how to count new-side lines from hunk
+headers. Apply stale-head checks to PR-level comments too.
 Use a durable publication operation key and reconcile provider state after an
 ambiguous timeout; if provider idempotency is unavailable, surface uncertainty
 and require checking the PR before retry. Never promise exactly-once remote

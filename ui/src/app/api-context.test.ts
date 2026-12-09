@@ -6,6 +6,7 @@ import {
   getActivitySnapshot,
 } from '../lib/activity.js';
 import { installClientLogReporter } from '../lib/client-log.js';
+import { clearToasts, getToasts } from '../lib/toasts.js';
 
 beforeEach(() => {
   while (getActivitySnapshot().pending > 0) {
@@ -57,6 +58,21 @@ describe('activityFetch', () => {
     await expect(activityFetch('/api/health')).rejects.toBe('down');
     expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'GET /api/health failed: Working…' }));
     installClientLogReporter(null);
+  });
+
+  it('raises a toast only for server failures of user changes, not reads or validation errors', async () => {
+    clearToasts();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 500 })));
+    await activityFetch('/api/health');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 422 })));
+    await activityFetch('/api/settings', { method: 'PUT' });
+    expect(getToasts()).toEqual([]);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
+    await activityFetch('/api/settings', { method: 'PUT' });
+    await activityFetch('/api/settings', { method: 'PUT' });
+    expect(getToasts()).toMatchObject([{ kind: 'error', title: 'Saving failed', count: 2,
+      message: "The app's backend returned HTTP 503. Details are in the app log." }]);
+    clearToasts();
   });
 
   it('does not surface a cancelled request as a failure', async () => {

@@ -9,6 +9,7 @@ import type {
 import type { IssueFilter } from '../repo/github-issue-lister.js';
 import type { WorkItemFilter } from '../repo/azure-workitem-lister.js';
 import type { ProvisionRepoInput } from '../repo/repo-provisioner.js';
+import type { CloneJobs } from '../repo/clone-jobs.js';
 import type { PrFeatureService } from '../repo/pr-feature-service.js';
 import type { RepositoryContextCoordinator } from '../repository-context/repository-context-coordinator.js';
 import type { RepoInsightsService } from '../repo-insights/repo-insights-service.js';
@@ -24,6 +25,8 @@ const createRepoSchema = z.object({
   localPath: z.string().min(1),
   mode: z.enum(['clone', 'existing']),
 });
+
+const cloneRepoSchema = createRepoSchema.omit({ mode: true });
 
 const reprovisionRepoSchema = z.object({
   localPath: z.string().min(1),
@@ -77,6 +80,8 @@ export interface RepoControllerDeps {
   repoInsights: RepoInsightsService;
   /** Clones or attaches an existing checkout, yielding a create input. */
   provision: (input: ProvisionRepoInput) => Promise<CreateRepositoryInput>;
+  /** Background clones started from the Add repository dialog. */
+  cloneJobs: CloneJobs;
   /** Lists the authenticated user's GitHub repositories. */
   listGithubRepos: () => Promise<RemoteRepo[]>;
   /** Lists repositories across an Azure DevOps organization's projects. */
@@ -103,6 +108,21 @@ export interface RepoControllerDeps {
  */
 export function createRepoRoutes(deps: RepoControllerDeps): Route[] {
   return [
+    {
+      method: 'post',
+      path: '/repos/clone-jobs',
+      handler: async (req) => ({ status: 202, body: deps.cloneJobs.start(parseInput(cloneRepoSchema, req.body)) }),
+    },
+    {
+      method: 'get',
+      path: '/repos/clone-jobs',
+      handler: () => ({ status: 200, body: deps.cloneJobs.list() }),
+    },
+    {
+      method: 'get',
+      path: '/repos/clone-jobs/:id',
+      handler: (req) => ({ status: 200, body: deps.cloneJobs.get(req.params.id) }),
+    },
     {
       method: 'get',
       path: '/repos',

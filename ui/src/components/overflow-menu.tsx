@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { MoreIcon } from './icons.js';
+import { useAnimatedPresence } from '../hooks/use-motion.js';
 
 export interface OverflowAction {
   label: string;
@@ -55,6 +56,7 @@ export function OverflowMenu({
   const [pos, setPos] = useState<PopPosition | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
+  const presence = useAnimatedPresence(open, '--motion-popup-exit');
 
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) {
@@ -108,13 +110,14 @@ export function OverflowMenu({
       >
         {icon ?? <MoreIcon />}
       </button>
-      {open &&
+      {presence.present &&
         pos &&
         createPortal(
           <div
             ref={popRef}
-            className={`overflow-pop overflow-pop-${pos.origin}`}
+            className={`overflow-pop overflow-pop-${pos.origin}${presence.exiting ? ' is-exiting' : ''}`}
             role="menu"
+            aria-hidden={presence.exiting || undefined}
             style={{ top: pos.top, right: pos.right }}
           >
             {actions.map((action) => (

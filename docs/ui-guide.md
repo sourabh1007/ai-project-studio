@@ -774,16 +774,49 @@ as hover, can be dismissed with Escape, and stay within the viewport.
 The command palette exposes its search, result list and active option to
 screen readers.
 
-Explorer/history sliding (220 ms), dialogs/palette transitions (200 ms) and
-expandable detail sections share a restrained, reversible motion policy.
-Closing content stays mounted for the transition; closed panel content is
-inert, and dialogs retain focus ownership until dismissal completes.
+Motion is one shared system: tokens in `design-tokens.css` (dialog 250 ms in /
+200 ms out, popups 180/150 ms, dropdowns 160 ms, tooltips 120 ms, toasts
+250/200 ms, press 120 ms, hover 150 ms, side panels 250 ms) and a single
+interaction layer, `ui/src/styles/motion.css`, loaded after `app.css`.
+Entrances decelerate in and exits are shorter; only opacity and transform
+animate. Dialogs fade, rise about 10 px and scale from 0.96 while the dimmed,
+blurred backdrop fades on its own; they leave by fading and settling to 0.98.
+Every `Modal` animates out, even when its caller closes it by unmounting: an
+inert, non-interactive snapshot plays the exit and removes itself. Menus grow
+from their trigger corner, the tab context menu from the pointer, dropdowns
+unfold from their control, and tooltips fade and slide 4 px toward their
+anchor; all of them fade out too. Buttons ease their colors on hover and
+compress slightly while pressed; inputs ease in a soft focus halo; cards only
+firm up their edge on hover. Transitions (not keyframes) drive both
+directions, so a rapidly reopened surface reverses smoothly from where it is.
+Floating surfaces use the `--radius-overlay`/`--radius-popover` corners and
+layered `--shadow-popover`, and follow the corner-radius preference.
+Explorer/history sliding (220 ms) and expandable detail sections follow the
+same policy. Closing content stays mounted for the transition; closed panel
+content is inert, and dialogs retain focus ownership until dismissal completes.
 Terminal fitting is debounced until the layout settles. Both the operating
 system's reduced-motion preference and the app's Reduced/Off options disable
-sliding, pulsing and chart animations; loading indicators keep only a calm
-rotation unless Motion is Off. Narrow windows present the explorer and history as overlaid panels
+sliding, pulsing and chart animations and make exits immediate; loading
+indicators keep only a calm rotation unless Motion is Off. Narrow windows present the explorer and history as overlaid panels
 rather than squeezing the terminal. Copying a recorded response announces
-success and reports clipboard failures explicitly.
+success; clipboard failures raise an error notification.
+
+**Notifications** (`lib/toasts.ts` + `components/toaster.tsx`): any code calls
+`notify({ kind, title, message?, action?, critical? })`. Toasts float up into
+the bottom-right corner (or top-right, set under **Layout & motion ›
+Notifications**) and disappear on their own: success 3 s, info 4 s, warning
+5 s, error 6 s. Critical or actionable errors stay until dismissed. A thin bar
+shows the remaining time; hovering, keyboard focus inside the toast, or a
+hidden window pauses it, and the countdown resumes from where it stopped.
+Identical notifications merge into one with a count and a fresh duration; at
+most four show at once, the oldest auto-dismissing one leaving to make room.
+Toasts leave with a fade and a gentle rise, the stack closes the gap smoothly,
+and they are removed only after the exit finishes. Escape or the close button
+dismisses one. Current producers: server failures (HTTP 5xx) of user-initiated
+changes (reads and validation errors stay in the status bar and forms),
+clipboard failures, background clones, added repositories and posted review
+comments.
+
 Other indeterminate bars (top loading strip, update banner) use a static
 striped treatment with reduced motion, not a frozen percentage. Normal
 loading-bar movement uses transforms rather than animating layout properties.
@@ -898,8 +931,11 @@ lookup failures retain the link and offer a retry rather than guessing values.
 
 Finding cards use **Leave a comment** to open an editable confirmation dialog.
 Nothing is posted until **Leave comment** is clicked. The dialog
-shows the PR, the file and new/right-side line, and a code preview. Lines the
-reviewer reported are used as-is; when a finding cites several, choose one.
+shows the PR, the file and new/right-side line, and a code preview. Comment
+cards show the file, **Line N** and symbol; a softer line chip means the board
+matched the line from the code the comment cites (the reviewer did not report
+one). Lines the reviewer reported are used as-is; when a finding cites several,
+choose one.
 Older `file:line` references require confirmation of the diff side. When the
 reviewer named a file but no line, the dialog suggests that file's changed lines
 that mention the comment's code identifiers (best match preselected; otherwise

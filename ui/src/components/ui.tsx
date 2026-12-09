@@ -1,6 +1,6 @@
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { PageVisibility } from '../app/page-cache.js';
-import { useAnimatedPresence } from '../hooks/use-motion.js';
+import { playExitGhost, useAnimatedPresence, useMotion } from '../hooks/use-motion.js';
 import { createPortal } from 'react-dom';
 import {
   CheckIcon,
@@ -38,7 +38,18 @@ export function Modal({
   const restoreFocusCapturedRef = useRef(false);
   const titleId = useId();
   const [closing, setClosing] = useState(false);
-  const { present, exiting } = useAnimatedPresence(!closing, '--motion-overlay-duration', () => {
+  const motion = useMotion();
+  const motionRef = useRef(motion);
+  motionRef.current = motion;
+  // The last rendered overlay and whether it already animated out, so a dialog
+  // its caller closes by unmounting still gets an exit (see playExitGhost).
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const animatedOutRef = useRef(false);
+  useLayoutEffect(() => () => {
+    if (!animatedOutRef.current) playExitGhost(overlayRef.current, '--motion-modal-exit', motionRef.current);
+  }, []);
+  const { present, exiting } = useAnimatedPresence(!closing, '--motion-modal-exit', () => {
+    animatedOutRef.current = dismissible;
     if (dismissible) onClose();
     setClosing(false);
   });
@@ -62,7 +73,8 @@ export function Modal({
   if (!present || !visible) return null;
 
   return createPortal(
-    <div className={`modal-overlay${exiting ? ' is-exiting' : ''}`} onClick={dismiss}>
+    <div ref={(node) => { if (node) overlayRef.current = node; }}
+      className={`modal-overlay${exiting ? ' is-exiting' : ''}`} onClick={dismiss}>
       <div
         ref={dialogRef}
         className={`modal glass modal-${size}${className ? ` ${className}` : ''}`}

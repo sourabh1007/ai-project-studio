@@ -71,6 +71,11 @@ Rather than one monolithic file, the workspace is partitioned into several SQLit
 - Every file runs in **WAL** journal mode with `synchronous = NORMAL`, and every connection (including the read-only usage-summary worker) sets a `busy_timeout` of 3 s (`BUSY_TIMEOUT_MS`). Readers and the single writer never block each other. Previously the default rollback journal with no timeout made any write that overlapped a read fail at once with "database is locked", which once left starting consoles unsaved (they could not connect or close). Under WAL a transaction spanning attached files is atomic per file; migrations keep their own journal and backups (`VACUUM INTO`; restore removes stale `-wal`/`-shm`).
 - Saving a console that just started is retried with backoff if storage refuses (`session/resilient-session-save.ts`); a retry never overwrites newer state, and an end that arrives first is recorded rather than ignored.
 
+## Background repository clones
+
+- `repo/clone-jobs.ts` runs `git clone` outside the HTTP request (`POST /repos/clone-jobs` → `202` with the job; `GET /repos/clone-jobs[/:id]`). Problems knowable up front — an empty or existing target folder, or a clone already running into it — are rejected synchronously; clone failures are recorded on the job. A successful job creates the repository and starts its context; a failing context step never fails the job. Jobs live in memory (the most recent 20 finished are retained), so a restart forgets them; git removes a failed clone's folder itself. `POST /repos` with `mode: 'clone'` still clones synchronously for API compatibility.
+- `repo/azure-repo-lister.ts` uses Azure DevOps' `webUrl` only when it names the requested organization; otherwise (renamed or legacy organizations) the clone URL is rebuilt under the organization that was listed.
+
 ## Repository context lifecycle
 
 - `pending`, `generating`, `ready`, `stale`, and `failed` are persisted in `repository_contexts` with source revision, transition timestamps, and retryable failure details.

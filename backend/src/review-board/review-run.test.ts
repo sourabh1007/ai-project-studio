@@ -103,6 +103,12 @@ describe('review run contracts', () => {
       { ...finding, evidence: [{ ...finding.evidence[0], location: { path: 'key.ts', line: 1, side: 'RIGHT' } }] }]))
       .toHaveLength(3);
   });
+  it('ignores board-derived locations for identity and duplicate hints', () => {
+    const derived = { ...finding, evidence: [{ ...finding.evidence[0], location: { path: 'key.ts', line: 1, side: 'RIGHT' as const, derived: true as const } }] };
+    const groups = groupReviewFindings([finding, derived]);
+    expect(groups).toHaveLength(1);
+    expect(possibleReviewDuplicates([...groups, ...groupReviewFindings([{ ...derived, detail: 'Other cause' }])])).toEqual([]);
+  });
   it('validates supplied skills and captured RIGHT anchors and assigns content identities', () => {
     const result = validateRunAnalysis(analysis({ ...finding, skillIds: ['skill'],
       evidence: [{ ...finding.evidence[0], location: { path: 'key.ts', line: 1, side: 'RIGHT' } }] }), run, review);
@@ -110,10 +116,12 @@ describe('review run contracts', () => {
     expect(() => validateRunAnalysis(analysis({ ...finding, skillIds: ['unknown'] }), run, review)).toThrow('skill');
     expect(() => validateRunAnalysis(analysis({ ...finding, evidence: [{ ...finding.evidence[0], source: 'unknown.ts' }] }), run, review))
       .toThrow('captured changed code');
+    // A miscounted agent coordinate is dropped, not fatal, and never kept as reported.
     for (const location of [{ path: 'key.ts', line: 99, side: 'RIGHT' as const },
       { path: 'missing.ts', line: 1, side: 'LEFT' as const }]) {
-      expect(() => validateRunAnalysis(analysis({ ...finding, evidence: [{ ...finding.evidence[0], location }] }), run, review))
-        .toThrow('captured diff');
+      const kept = validateRunAnalysis(analysis({ ...finding, evidence: [{ ...finding.evidence[0], location }] }), run, review)
+        .perspective.findings[0].evidence[0].location;
+      expect(kept === undefined || kept.derived === true).toBe(true);
     }
     expect(validateRunAnalysis(analysis({ ...finding, evidence: [{ ...finding.evidence[0],
       location: { path: 'key.ts', line: 1, side: 'LEFT' } }] }), run, review)).toBeDefined();
@@ -133,8 +141,9 @@ describe('review run contracts', () => {
     const supplied = structuredClone(run);
     supplied.context.evidence = JSON.stringify({ path: 'key.ts', diff: '', source: 'Actual pinned source' });
     expect(validateRunAnalysis(analysis(), supplied, review)).toBeDefined();
-    expect(() => validateRunAnalysis(analysis({ ...finding, evidence: [{ ...finding.evidence[0],
-      location: { path: 'key.ts', line: 1, side: 'RIGHT' } }] }), supplied, review)).toThrow('captured diff');
+    expect(validateRunAnalysis(analysis({ ...finding, evidence: [{ ...finding.evidence[0],
+      location: { path: 'key.ts', line: 1, side: 'RIGHT' } }] }), supplied, review)
+      .perspective.findings[0].evidence[0].location).toBeUndefined();
     for (const source of ['', null, 42]) {
       supplied.context.evidence = JSON.stringify({ path: 'key.ts', diff: '', source });
       expect(() => validateRunAnalysis(analysis(), supplied, review)).toThrow('captured changed code');
@@ -155,8 +164,9 @@ describe('review run contracts', () => {
       evidence: [{ ...finding.evidence[0], source: 'omitted.ts',
         location: { path: 'omitted.ts', line: 1, side: 'RIGHT' } }] }), frozen, expanded)).toThrow('captured changed code');
     expanded.changeGraph.nodes[0].diff += '\n@@ -10 +10 @@\n-old ten\n+new ten';
-    expect(() => validateRunAnalysis(analysis({ ...finding,
-      evidence: [{ ...finding.evidence[0], location: { path: 'key.ts', line: 10, side: 'RIGHT' } }] }), frozen, expanded)).toThrow('captured diff');
+    expect(validateRunAnalysis(analysis({ ...finding,
+      evidence: [{ ...finding.evidence[0], location: { path: 'key.ts', line: 10, side: 'RIGHT' } }] }), frozen, expanded)
+      .perspective.findings[0].evidence[0].location?.line).not.toBe(10);
   });
   it('uses retained authoritative requirement clauses when their duplicate business-text projection is compacted away', () => {
     const frozen = structuredClone(run);
