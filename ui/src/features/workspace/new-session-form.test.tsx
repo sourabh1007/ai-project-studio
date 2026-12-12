@@ -58,11 +58,45 @@ function mountForm(over: { onCreated?: (s: Session) => void; onCancel?: () => vo
   const onCreated = over.onCreated ?? vi.fn();
   const onCancel = over.onCancel ?? vi.fn();
   const view = render(<ApiProvider value={api}><NewSessionForm featureId="feature" onCreated={onCreated} onCancel={onCancel} /></ApiProvider>);
-  return { create, onCreated, onCancel, view };
+  return { api, create, onCreated, onCancel, view };
 }
 const made = { id: 's1' } as Session;
 const promptBox = () => screen.getByRole('textbox', { name: /Initial prompt/ });
 const ready = () => waitFor(() => expect(screen.getByRole('button', { name: 'Open session' })).not.toBeDisabled());
+
+describe('New session administrator consent', () => {
+  it('starts as administrator only when explicitly selected and does not open the terminal until consent succeeds', async () => {
+    const h = mountForm();
+    h.create.mockResolvedValue(made);
+    let approve!: (value: Awaited<ReturnType<typeof h.api.setTerminalPermission>>) => void;
+    const permission = vi.spyOn(h.api, 'setTerminalPermission')
+      .mockImplementation(() => new Promise((resolve) => { approve = resolve; }));
+    await ready();
+    expect(screen.getByRole('checkbox', { name: /Run as administrator/ })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Run as administrator/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    await waitFor(() => expect(permission).toHaveBeenCalledWith('s1', 'administrator'));
+    expect(h.onCreated).not.toHaveBeenCalled();
+    approve({ mode: 'administrator', supported: true, reason: null, switching: false, needsConsent: false });
+    await waitFor(() => expect(h.onCreated).toHaveBeenCalledWith(made));
+  });
+
+  it('does not silently launch standard or create duplicate sessions after UAC cancellation', async () => {
+    const h = mountForm();
+    h.create.mockResolvedValue(made);
+    const permission = vi.spyOn(h.api, 'setTerminalPermission').mockRejectedValue(new Error('UAC cancelled'));
+    await ready();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Run as administrator/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('UAC cancelled');
+    expect(h.onCreated).not.toHaveBeenCalled();
+    expect(screen.getByText(/Retry reuses that session/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    await waitFor(() => expect(permission).toHaveBeenCalledTimes(2));
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(h.onCreated).not.toHaveBeenCalled();
+  });
+});
 
 describe('New session prompt and keyboard UX', () => {
   it('focuses the labelled prompt and sends it through the provider-neutral prompt field', async () => {

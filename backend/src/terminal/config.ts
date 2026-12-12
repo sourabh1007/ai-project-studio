@@ -29,6 +29,8 @@ export const terminalConfigSchema = z.object({
   bootstrapInputBufferBytes: z.number().int().positive(),
   /** Deadline for checkout preparation and interactive process launch. */
   launchTimeoutMs: z.number().int().positive(),
+  /** Deadline for an explicit Windows UAC request. Never opens UAC automatically. */
+  elevationTimeoutMs: z.number().int().min(1000).max(120_000).default(90_000),
   /**
    * Max bytes of the ANSI-stripped transcript retained per session for
    * persistence / summarization. Bounds heap growth for long-lived interactive
@@ -99,6 +101,7 @@ export const terminalDefaults: TerminalConfig = {
   maxReplayGeometryBoundaries: 128,
   bootstrapInputBufferBytes: 65536,
   launchTimeoutMs: 660_000,
+  elevationTimeoutMs: 90_000,
   transcriptBytes: 1048576,
   instructionSeedSuffix: '\r',
   instructionSeedReadyPattern: '\\?\\s*(?:help|for shortcuts)|\\bcommands\\b',

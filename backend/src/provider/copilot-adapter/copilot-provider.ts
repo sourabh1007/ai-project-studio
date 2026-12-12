@@ -40,6 +40,12 @@ export interface CopilotAdapterDeps {
   mcpServerNames?: (spec: SessionSpec) => readonly string[];
   resolveCommand?: (command: Command) => Command;
   mcpPolicy?: HeadlessMcpPolicy;
+  /**
+   * Adjusts the environment of headless metasessions (warm and cold), e.g. to
+   * choose which credential the CLI signs in with. Interactive consoles keep
+   * the base environment.
+   */
+  metaEnv?: (env: Record<string, string>) => Record<string, string>;
 }
 
 /** GitHub Copilot CLI provider. Spawns `copilot -p ...` and captures usage. */
@@ -47,6 +53,8 @@ export function createCopilotProvider(
   config: CopilotConfig,
   deps: CopilotAdapterDeps,
 ): IAIProvider {
+  const metaEnv = (spec: SessionSpec, env: Record<string, string>) =>
+    spec.kind === 'meta' && deps.metaEnv ? deps.metaEnv(env) : env;
   return {
     id: COPILOT_NAMESPACE,
     capabilities: { warmTransport: 'acp', planUsage: 'aic-panel' },
@@ -54,7 +62,7 @@ export function createCopilotProvider(
       const built = { command: config.executable,
         args: buildCopilotWarmArgs(spec, config, extraArgs, disabledMcpServers, deps.mcpPolicy ?? 'isolated') };
       return { ...(deps.resolveCommand ? deps.resolveCommand(built) : built),
-        env: { ...buildCopilotEnv(spec, deps.baseEnv), STUDIO_PROVIDER_ID: COPILOT_NAMESPACE } };
+        env: metaEnv(spec, { ...buildCopilotEnv(spec, deps.baseEnv), STUDIO_PROVIDER_ID: COPILOT_NAMESPACE }) };
     },
     mcp: createCopilotMcpSupport(config.commandProfile?.liveReloadCommand),
     async listModels() {
@@ -72,7 +80,7 @@ export function createCopilotProvider(
         deps.mcpPolicy ?? 'isolated',
       );
       const { command, args } = deps.resolveCommand ? deps.resolveCommand(built) : built;
-      const env = { ...buildCopilotEnv(spec, deps.baseEnv), STUDIO_PROVIDER_ID: COPILOT_NAMESPACE };
+      const env = metaEnv(spec, { ...buildCopilotEnv(spec, deps.baseEnv), STUDIO_PROVIDER_ID: COPILOT_NAMESPACE });
       const handle = deps.spawner.spawn({ command, args, env, cwd: spec.cwd,
         ...(spec.noTools ? { input: spec.prompt } : {}) });
       return toRunningSession(spec.sessionId, handle);

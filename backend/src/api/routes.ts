@@ -91,7 +91,7 @@ import type { CommandCatalogEntry } from '../tools/command-catalog.js';
 import { createSettingsAssistantRoutes } from './settings-assistant-controller.js';
 import type { SettingsAssistant } from '../config/settings-assistant.js';
 import type { FieldMeta } from '../config/config-schema-describe.js';
-import { createMetaPoolsRoutes } from './meta-pools-controller.js';
+import { createMetaPoolsRoutes, type MetaPoolsControllerDeps } from './meta-pools-controller.js';
 import { createMetaOperationsRoutes, type MetaOperationsControllerDeps } from './meta-operations-controller.js';
 import {
   createMetaSettingsRoutes,
@@ -104,6 +104,8 @@ import type { ProviderExecutionPolicy } from '../provider/active-provider.js';
 import { createMcpRoutes } from './mcp-controller.js';
 import { createSessionRoutes } from './session-controller.js';
 import { createTerminalRoutes } from './terminal-controller.js';
+import { createTerminalPermissionRoutes } from './terminal-permissions-controller.js';
+import type { TerminalPermissions } from '../terminal/terminal-permissions.js';
 import { createSummaryRoutes } from './summary-controller.js';
 import { createWorkSummaryRoutes } from './work-summary-controller.js';
 import { createSessionFilesRoutes } from './session-files-controller.js';
@@ -187,6 +189,7 @@ export interface ApiRoutesDeps {
    * branch immediately.
    */
   relaunchSession: (session: Session, taskCheckoutId?: string) => Promise<void>;
+  terminalPermissions?: TerminalPermissions;
   providers: ProviderRegistry;
   /** Default provider + each provider's install state for the first-run UI. */
   providerBootstrapInfo: () => ProviderBootstrapInfo;
@@ -261,6 +264,8 @@ export interface ApiRoutesDeps {
    * the controller so no route can answer with a partial status.
    */
   metaPoolsProcessAdmission?: () => MetaPoolsStatus['processAdmission'];
+  /** Recovery, restart, per-session controls, credential source and usage for the pool. */
+  metaPoolControl: Omit<MetaPoolsControllerDeps, 'status' | 'resize' | 'processAdmission'>;
   /** Current runtime meta AI provider/model for the status bar. */
   metaSettings: () => MetaSettingsView;
   /** Applies a runtime meta AI provider/model change (no restart). */
@@ -380,6 +385,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
       bootstrap: deps.sessionBootstrap,
       operations: deps.operations,
     }),
+    ...createTerminalPermissionRoutes({ sessions: deps.sessions, permissions: deps.terminalPermissions }),
     ...createProviderRoutes({
       registry: deps.providers, bootstrapInfo: deps.providerBootstrapInfo,
       microsoftSignedIn: deps.microsoftSignedIn,
@@ -479,6 +485,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
       status: deps.metaPools,
       resize: deps.resizeMetaPool,
       processAdmission: deps.metaPoolsProcessAdmission,
+      ...deps.metaPoolControl,
     }),
     ...createMetaSettingsRoutes({
       get: deps.metaSettings,

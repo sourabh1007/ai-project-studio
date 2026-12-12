@@ -71,6 +71,30 @@ Rather than one monolithic file, the workspace is partitioned into several SQLit
 - Every file runs in **WAL** journal mode with `synchronous = NORMAL`, and every connection (including the read-only usage-summary worker) sets a `busy_timeout` of 3 s (`BUSY_TIMEOUT_MS`). Readers and the single writer never block each other. Previously the default rollback journal with no timeout made any write that overlapped a read fail at once with "database is locked", which once left starting consoles unsaved (they could not connect or close). Under WAL a transaction spanning attached files is atomic per file; migrations keep their own journal and backups (`VACUUM INTO`; restore removes stale `-wal`/`-shm`).
 - Saving a console that just started is retried with backoff if storage refuses (`session/resilient-session-save.ts`); a retry never overwrites newer state, and an end that arrives first is recorded rather than ignored.
 
+## Metasession recovery
+
+Warm metasessions (`meta/acp/acp-pool.ts`) power every AI feature, so the pool heals itself (`meta/meta-recovery.ts`, a pure coordinator wired in `startWarmPool`):
+
+- **Classification** (`meta/meta-failure.ts`): failures are sorted into `auth`, `access`, `quota`, `model`, `timeout`, `process` or `unknown`, with a one-line summary stripped of CLI banners and noise such as "Failed to reclaim scratch directory". Text-level `Error: Execution failed` replies are reported through `onCliFailure`.
+- **No churn:** the first session retired for failed turns is replaced at once; after that, replacements back off (5 s doubling to 5 min) until any turn succeeds. Every session carries a pool **generation** (bumped by recycle/restart), so late failures from replaced sessions are ignored.
+- **Credential recovery:** an `auth`/`access` failure starts one single-flight recovery:
+  1. Hold new work (queued requests wait within their deadlines).
+  2. Refresh the `gh` token.
+  3. Try each credential source on a fresh generation with one tiny probe turn (`health-probe` purpose, bypassing the hold).
+  - `ide-token` injects the IDE's `gh` token.
+  - `provider-default` (`github-auth/github-credential-env.ts` `metaCredentialEnv`) removes the IDE-injected `GH_TOKEN`/`GITHUB_TOKEN` from the **metasession child env only**, restoring any value the user set, so the CLI uses its own sign-in.
+  - The working source is remembered per provider (`meta.recovery.rememberedSources`) and new metasessions start with it; a source the user pins is never overridden.
+  - Providers apply the policy through the generic `metaEnv` hook for warm and cold metasessions. Interactive Agency consoles separately restore native authentication by removing IDE-injected credentials; they do not follow the metasession credential-source selection.
+- **Needs the user:** if no source works, the state becomes `needs-action` with actions (`sign-in-github`, `open-cli-login`, `retry`). Recovery retries every 10 min and whenever the `gh` token changes. A changed token while healthy recycles sessions so none keep a stale one.
+- **Strict-warm work** (the Review Board) waits up to `waitForRecoveryMs` for recovery in progress and fails fast with `MetaSessionsUnavailableError` (non-retryable, carries the health) while action is needed. Ordinary work goes cold while the pool recovers.
+- **API** (`api/meta-pools-controller.ts`): `GET /meta/pools` includes `health`. Also:
+  - `POST /meta/pools/recover` and `POST /meta/pools/restart` (restart clears all backoff; both start the pool if it never started).
+  - `POST /meta/pools/sessions/:id/recycle` (after its turn when busy).
+  - `POST /meta/pools/sessions/:id/stop` (cancels the turn through its own signal, so the turn ends as a cancellation rather than a CLI failure).
+  - `PUT /meta/pools/credential-source`.
+  - `GET /meta/pools/usage?hours=` (operations grouped by service from label/purpose/agent; `meta/meta-usage-by-service.ts`).
+- **Logging:** incidents are logged when opened and resolved, along with every recovery attempt, credential-source changes and manual actions. Turn failures are logged with their kind, summary, session and generation.
+
 ## Background repository clones
 
 - `repo/clone-jobs.ts` runs `git clone` outside the HTTP request (`POST /repos/clone-jobs` → `202` with the job; `GET /repos/clone-jobs[/:id]`). Problems knowable up front — an empty or existing target folder, or a clone already running into it — are rejected synchronously; clone failures are recorded on the job. A successful job creates the repository and starts its context; a failing context step never fails the job. Jobs live in memory (the most recent 20 finished are retained), so a restart forgets them; git removes a failed clone's folder itself. `POST /repos` with `mode: 'clone'` still clones synchronously for API compatibility.

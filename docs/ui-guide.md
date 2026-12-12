@@ -5,6 +5,34 @@ The UI is a React + Vite SPA in `ui/`. It talks to the backend over HTTP (REST),
 > This is the **technical** UI reference (what components are mounted where). For
 > user-facing how-tos of each view, see the [feature guides](features/README.md).
 
+## Session administrator permissions and native sign-in
+
+New sessions default to standard OS permissions. On Windows, select **Run as
+administrator** in New session, or use **Session permissions** above an existing
+terminal. Confirmation requests Windows UAC for a dedicated, embedded PTY host,
+not the desktop or backend. Tools spawned by that session inherit administrator
+rights. Switching back to standard permissions restarts only that CLI; running
+commands are interrupted and unsent input is never replayed.
+
+UAC cancellation, denial and timeout leave an existing terminal running. An
+authenticated, bounded named pipe carries the terminal's environment, input,
+output and resize events; provider credentials are not placed in process arguments.
+Elevation requires the same Windows account to preserve its profile and native
+credential stores. It is unavailable off Windows or when the entire app is
+already elevated. A terminated administrator host requires a new explicit
+request; reconnects, recovery and app restarts never silently open UAC. App
+restart resets the choice to standard. A cancelled new-session launch retains
+its session record, and Retry reuses it rather than creating a duplicate.
+
+Interactive Agency sessions remove the IDE-injected GitHub token and Git helper
+overrides while retaining user-supplied values, native Agency credentials,
+profile paths and telemetry. Headless credential-source settings are unchanged.
+Agency company plugins can require an enterprise managed GitHub account distinct
+from the personal account used by Studio. If that account is not saved locally,
+complete Agency's native sign-in prompt; passing a personal token cannot grant
+company access. Authentication failures and ordinary MCP startup messages are not
+classified as temporary provider failures.
+
 ## Desktop startup
 
 Development UI rebuilds preserve previous hashed assets so open windows can
@@ -1052,6 +1080,31 @@ the target without claiming it was applied live or switching the CLI.
 Click a chip for conversation details, completed-turn token charts and an
 availability graph based on observed idle/busy/warming states. Availability is
 not CPU, memory or inferred failure health; opening the popup starts no AI work.
+
+**Metasession health and recovery** sits at the top of Settings › Metasession:
+
+- **Banner:** shows whether metasessions are healthy, recovering, struggling or need your help. It includes the last error in one line, without CLI noise, and one-click fixes:
+  - **Sign in to GitHub**: the existing device flow, then re-verify.
+  - **Sign in to the CLI**: steps to run `agency copilot` (or `copilot`) and `/login`, then re-verify.
+  - **Retry now**, and **Restart sessions**.
+  - When healthy: **Verify now** and **Restart sessions**.
+- **Credential** chooses what metasessions sign in with:
+  - **Automatic** uses what works and remembers it.
+  - **IDE GitHub sign-in (gh token)**.
+  - **The CLI's own sign-in**.
+- **Recent incidents** lists what failed, what recovery tried for each source, and how it ended.
+- **Pool map:** an animated view that places the IDE at the centre and each session on a ring.
+  - Busy sessions pulse in the colour of the service using them, with work flowing along their link. Warming sessions spin; retiring ones fade.
+  - A dashed, turning core means new work is held while recovery verifies sessions.
+  - Click a session for details. The detail popup also offers **Recycle session** (after its turn when busy) and **Stop turn** (cancels the running turn and replaces the session).
+- **Capacity over time:** stacks busy, idle and warming sessions, with the queue as a dashed line.
+- **Usage by service:** animated bars for turns, tokens or credits per IDE service (Review board, PR review, Repo insights, …) over 24 h, 7 days or 30 days, with warm/cold/failed counts and average duration.
+
+The same health is shared app-wide by one poll every 15 s:
+
+- When metasessions need you, a sticky notification appears with **Fix**, which opens this page, and a "recovered" notification follows when they heal.
+- The status-bar AI model indicator shows a pulsing dot (red: needs you, blue: recovering, amber: struggling) with the message as its tooltip.
+- The Review Board shows the banner, with the same fixes, above the board.
 
 The bottom **N active** button lists running workspace sessions plus IDE-owned
 metasession instances, including warm capacity and cold runs. Warm operation

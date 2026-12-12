@@ -91,7 +91,7 @@ export function notify(input: ToastInput): string {
   const existing = toasts.find((toast) => toast.key === key && !toast.leaving);
   if (existing) {
     emit(toasts.map((toast) => toast === existing ? {
-      ...toast, title: input.title, message, durationMs, action: input.action,
+      ...toast, kind: input.kind, title: input.title, message, durationMs, action: input.action,
       count: toast.count + 1, revision: toast.revision + 1,
     } : toast));
     return existing.id;

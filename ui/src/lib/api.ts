@@ -112,6 +112,8 @@ import type {
   AddPrCommentInput,
   AddRepositoryInput,
   RepoCloneJob,
+  MetaCredentialSource,
+  MetaUsageSummary,
   Session,
   SessionPrompt,
   SessionFile,
@@ -1103,6 +1105,14 @@ export function createApiClient(options: ApiClientOptions = {}) {
     relaunchSession: (id: string, taskCheckoutId?: string) =>
       request<Session>(`/sessions/${id}/relaunch`, jsonBody({ taskCheckoutId })),
     getSession: (id: string) => request<Session>(`/sessions/${id}`),
+    getTerminalPermission: (id: string) => request<{
+      mode: 'standard' | 'administrator'; supported: boolean; reason: string | null;
+      switching: boolean; needsConsent: boolean;
+    }>(`/sessions/${encodeURIComponent(id)}/terminal-permission`),
+    setTerminalPermission: (id: string, mode: 'standard' | 'administrator') => request<{
+      mode: 'standard' | 'administrator'; supported: boolean; reason: string | null;
+      switching: boolean; needsConsent: boolean;
+    }>(`/sessions/${encodeURIComponent(id)}/terminal-permission`, jsonBody({ mode, confirmed: true })),
     createSessionTextAttachment: (id: string, body: Blob, signal: AbortSignal) =>
       request<unknown>(`/sessions/${encodeURIComponent(id)}/text-attachments`, {
         method: 'POST',
@@ -1434,7 +1444,18 @@ export function createApiClient(options: ApiClientOptions = {}) {
         jsonBody({ size }),
         validateMetaPoolsStatus,
       ),
-    getMetaSettings: () => request<MetaSettings>('/meta/settings'),
+    recoverMetaPool: () =>
+      request<MetaPoolsStatus>('/meta/pools/recover', jsonBody({}), validateMetaPoolsStatus),
+    restartMetaPool: () =>
+      request<MetaPoolsStatus>('/meta/pools/restart', jsonBody({}), validateMetaPoolsStatus),
+    recycleMetaSession: (sessionId: string) =>
+      request<MetaPoolsStatus>(`/meta/pools/sessions/${encodeURIComponent(sessionId)}/recycle`, jsonBody({}), validateMetaPoolsStatus),
+    stopMetaSession: (sessionId: string) =>
+      request<MetaPoolsStatus>(`/meta/pools/sessions/${encodeURIComponent(sessionId)}/stop`, jsonBody({}), validateMetaPoolsStatus),
+    setMetaCredentialSource: (source: 'auto' | MetaCredentialSource) =>
+      request<MetaPoolsStatus>('/meta/pools/credential-source', putBody({ source }), validateMetaPoolsStatus),
+    getMetaUsage: (hours = 24) =>
+      request<MetaUsageSummary>(`/meta/pools/usage?hours=${hours}`),    getMetaSettings: () => request<MetaSettings>('/meta/settings'),
     updateMetaSettings: (patch: Partial<Pick<MetaSettings, 'providerId' | 'model'>>) =>
       request<MetaSettings>('/meta/settings', putBody(patch)),
     getMetaModels: () => request<MetaModelOption[]>('/meta/models'),

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createClock } from '../kernel/clock.js';
 import type { MetaRequest, MetaRunResult } from '../meta/meta-runner.js';
 import { MetaAbortError } from '../meta/meta-runner.js';
+import { MetaSessionsUnavailableError } from '../meta/meta-recovery.js';
 import { metaFanOutCapacity } from '../meta/warm-route-policy.js';
 import type { PrReview } from '../pr-review/pr-review-contract.js';
 import type { TemporaryPromptFileFactory } from '../repository-context/temporary-prompt-file-port.js';
@@ -584,6 +585,17 @@ describe('immutable review runs', () => {
     await expect(service.analyzePerspective('f9', 'security')).rejects.toThrow('not supplied');
     expect(vi.mocked(deps.ai.runDetailed).mock.calls.length).toBe(deps.config.transientRetryAttempts + 1);
     expect(current().reviewBoardAnalysis).toBeUndefined();
+  });
+  it.each([0, 1])('does not retry when metasessions need the user (attempt %s)', async (failingFrom) => {
+    const { deps, service } = harness({ config: { ...reviewBoardDefaults, transientRetryAttempts: failingFrom } });
+    await service.configure!('f9', {});
+    const unavailable = new MetaSessionsUnavailableError({
+      state: 'needs-action', since: 0, message: 'Sign in again.', actions: ['retry'], activeSource: 'ide-token',
+      pinnedSource: 'auto', rememberedSource: null, incidents: [],
+    });
+    deps.ai = { runDetailed: vi.fn().mockRejectedValue(unavailable) };
+    await expect(service.analyzePerspective('f9', 'security')).rejects.toBe(unavailable);
+    expect(vi.mocked(deps.ai.runDetailed)).toHaveBeenCalledOnce();
   });
   it('prepares immutable options, forwards model/skills/evidence, and runs final synthesis last', async () => {
     const { deps, service, current } = harness();

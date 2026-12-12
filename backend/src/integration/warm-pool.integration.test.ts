@@ -125,6 +125,8 @@ describe('shared warm-pool integration', () => {
       );
     const routes = createMetaPoolsRoutes({
       status,
+      recover: status, restart: status, recycleSession: status, stopSession: status, setCredentialSource: status,
+      usage: (hours) => ({ hours, services: [], totals: { turns: 0, failed: 0, running: 0, warm: 0, cold: 0, inputTokens: 0, outputTokens: 0, credits: 0 } }),
       resize: (size) => {
         pool!.resize(size);
         return status();

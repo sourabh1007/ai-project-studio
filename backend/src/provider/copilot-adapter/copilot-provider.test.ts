@@ -38,6 +38,16 @@ const spec: SessionSpec = {
 };
 
 describe('copilot-provider', () => {
+  it('applies the metasession env hook only to headless metasessions', () => {
+    const { spawner, requests } = fakeSpawner();
+    const metaEnv = (env: Record<string, string>) => ({ ...env, META: '1' });
+    const provider = createCopilotProvider(copilotDefaults, { spawner, baseEnv: { GH_TOKEN: 'ide' }, metaEnv, mcpServerNames: () => [], mcpPolicy: 'native' });
+    expect(provider.buildWarmCommand!({ ...spec, kind: 'meta', noTools: true }, [], []).env.META).toBe('1');
+    provider.startSession({ ...spec, kind: 'meta', noTools: true });
+    provider.startSession({ ...spec, kind: 'dev' });
+    expect(requests.map((request) => request.env?.META)).toEqual(['1', undefined]);
+    expect(provider.buildInteractiveCommand({ ...spec, kind: 'meta' }).env.META).toBeUndefined();
+  });
   it('builds persistent tool-free ACP commands through the native resolver with usage identity', () => {
     const { spawner } = fakeSpawner();
     for (const resolveCommand of [undefined, ({ args }: { args: string[] }) => ({ command: 'native.exe', args })]) {

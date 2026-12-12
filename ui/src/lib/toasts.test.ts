@@ -52,6 +52,8 @@ describe('toast queue', () => {
     notify({ kind: 'error', title: 'Saving failed again', message: 'HTTP 503', key: 'save' });
     expect(getToasts()).toHaveLength(2);
     expect(getToasts()[1]).toMatchObject({ title: 'Saving failed again', message: 'HTTP 503', count: 2 });
+    notify({ kind: 'success', title: 'Recovered', key: 'save' });
+    expect(getToasts()[1]).toMatchObject({ kind: 'success', title: 'Recovered', durationMs: 3000 });
   });
 
   it('starts a fresh toast once the duplicate is already leaving', () => {

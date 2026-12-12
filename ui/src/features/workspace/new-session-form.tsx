@@ -33,6 +33,8 @@ export function NewSessionForm({
   const [providerId, setProviderId] = useState('');
   const [prompt, setPrompt] = useState('');
   const [starting, setStarting] = useState(false);
+  const [administrator, setAdministrator] = useState(false);
+  const [createdSession, setCreatedSession] = useState<Session | null>(null);
   const startingRef = useRef(false);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const promptId = useId();
@@ -72,9 +74,13 @@ export function NewSessionForm({
         kind: 'dev' as const,
         ...(initialPrompt ? { prompt: initialPrompt } : {}),
       };
-      const session = await withOperationKey(`session.create:${featureId}`, input, 'session', (operation) =>
+      const session = createdSession ?? await withOperationKey(`session.create:${featureId}`, input, 'session', (operation) =>
         api.createTerminalSession(featureId, input, operation),
       );
+      if (administrator) {
+        setCreatedSession(session);
+        await api.setTerminalPermission(session.id, 'administrator');
+      }
       onCreatedRef.current(session);
     } catch (err) {
       if (mountedRef.current) {
@@ -103,7 +109,7 @@ export function NewSessionForm({
       <ProviderPicker
         providers={available}
         value={providerId}
-        onChange={setProviderId}
+        onChange={(id) => { if (!starting && !createdSession) setProviderId(id); }}
       />
       <label className="field" htmlFor={promptId}>
         <span>Initial prompt (optional)</span>
@@ -113,11 +119,17 @@ export function NewSessionForm({
           className="session-prompt-input"
           rows={3}
           value={prompt}
-          readOnly={starting}
+          readOnly={starting || createdSession !== null}
           placeholder="Sent to the session when it opens. Ctrl/Cmd+Enter to open."
           onChange={(event) => setPrompt(event.target.value)}
         />
       </label>
+      <label className="field">
+        <span><input type="checkbox" checked={administrator} disabled={starting || createdSession !== null}
+          onChange={(event) => setAdministrator(event.target.checked)} /> Run as administrator (Windows, this session only)</span>
+      </label>
+      {administrator && <p>Windows will ask for UAC approval before this session starts. Its tools will have administrator access; the app and other sessions remain unchanged.</p>}
+      {createdSession && error && <p>The session record was created but administrator launch did not complete. Retry reuses that session; Cancel leaves its record in the workspace.</p>}
       <ErrorText error={providers.error ?? bootstrap.error ?? error} />
       {!bootstrap.loading && !bootstrap.error && available.length === 0 && <p>Select and install an active CLI in Settings → CLI before creating a session.</p>}
       <div className="new-session-actions">

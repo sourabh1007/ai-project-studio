@@ -112,6 +112,12 @@ describe('createAcpMetaRunner', () => {
     const answer = createAcpMetaRunner(deps({ run: async () => result('Error: Execution failed: x\nbut then an answer') }));
     await expect(answer.runDetailed({ featureId: 'f', prompt: 'p' })).resolves.toMatchObject({ text: 'Error: Execution failed: x\nbut then an answer' });
   });
+  it('reports a CLI error reply so recovery can classify it, even if reporting throws', async () => {
+    const onCliFailure = vi.fn(() => { throw new Error('reporting broke'); });
+    const runner = createAcpMetaRunner(deps({ run: async () => result('Error: Execution failed: 401 Unauthorized\n') }, { onCliFailure }));
+    await expect(runner.runDetailed({ featureId: 'f', prompt: 'p' })).rejects.toThrow('The AI CLI failed: 401 Unauthorized');
+    expect(onCliFailure).toHaveBeenCalledWith('401 Unauthorized', undefined);
+  });
   it('does not publish a synthetic warm attempt if bootstrap fails before a provider session exists', async () => {
     const onStart = vi.fn();
     const runner = createAcpMetaRunner(deps({

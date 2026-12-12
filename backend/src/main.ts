@@ -179,7 +179,10 @@ import {
   createGithubAuth,
   type GhRunner,
 } from './github-auth/github-auth-service.js';
-import { buildGithubCredentialEnv } from './github-auth/github-credential-env.js';
+import { buildGithubCredentialEnv, metaCredentialEnv, userCredentialValues, type MetaCredentialSource } from './github-auth/github-credential-env.js';
+import { createMetaRecovery, HEALTH_PROBE_PURPOSE, type MetaRecovery } from './meta/meta-recovery.js';
+import { classifyMetaFailure } from './meta/meta-failure.js';
+import { aggregateMetaUsage } from './meta/meta-usage-by-service.js';
 import { createGithubDeviceAuth } from './github-auth/github-device-auth.js';
 import { resolveGhExecutable } from './github-auth/gh-executable.js';
 import {
@@ -208,6 +211,8 @@ import { createSessionReconciler } from './session/session-reconciler.js';
 
 import { createNodePtySpawner } from './terminal/node-pty-spawner.js';
 import { createTerminalManager } from './terminal/terminal-manager.js';
+import { createTerminalPermissions } from './terminal/terminal-permissions.js';
+import { createWindowsTerminalElevation } from './terminal/windows-elevation-adapter.js';
 import { createBootstrapInstructionsWriter } from './terminal/bootstrap-instructions-file-adapter.js';
 import { createFeatureEnvironmentResolver } from './feature/feature-environment.js';
 import { createGitBranchReader } from './feature/feature-branch-git-adapter.js';
@@ -418,7 +423,7 @@ import { MetaSessionPool } from './meta/acp/acp-pool.js';
 import { PoolDemandTracker } from './meta/pool-demand.js';
 import { AcpClient } from './meta/acp/acp-client.js';
 import { AcpProcessAdapter } from './meta/acp/acp-process-adapter.js';
-import { createAcpMetaRunner } from './meta/acp/acp-meta-runner.js';
+import { cliFailureMessage, createAcpMetaRunner } from './meta/acp/acp-meta-runner.js';
 import {
   createPooledMetaRunner,
   GENERAL_PURPOSE,
@@ -1491,6 +1496,10 @@ async function main(): Promise<void> {
   // event loop until `gh` returns (up to 15s, longer if gh stalls on a locked
   // keychain/credential prompt), freezing every HTTP request and terminal
   // WebSocket — i.e. the entire IDE hangs. `execFile` keeps the loop responsive.
+  // The user's own GH_TOKEN/GITHUB_TOKEN, before the IDE injects gh's token.
+  const userGithubCredentials = userCredentialValues(process.env);
+  // Recovery hears about a changed token so stale metasessions are replaced.
+  let onGithubCredentialChanged: () => void = () => undefined;
   let lastGithubToken: string | null | undefined;
   const githubCredentialRefresh = createCredentialRefresh<string | null>({
     read: async () => credentialFromRead(await githubAuth.readToken()),
@@ -1498,6 +1507,7 @@ async function main(): Promise<void> {
     apply: (token) => {
       // Refreshed every minute; only a change is worth an info line.
       const changed = token !== lastGithubToken;
+      const known = lastGithubToken !== undefined;
       lastGithubToken = token;
       if (token) {
         for (const [key, value] of Object.entries(buildGithubCredentialEnv(token))) {
@@ -1508,10 +1518,26 @@ async function main(): Promise<void> {
         if (changed) logger.info('GitHub auth cleared from future sessions', {});
         for (const key of Object.keys(buildGithubCredentialEnv('token'))) delete process.env[key];
       }
+      if (changed && known) onGithubCredentialChanged();
     },
   });
   const refreshGithubCredentialEnv = () => githubCredentialRefresh.refresh();
-  void refreshGithubCredentialEnv().catch(() => logger.warn('Initial GitHub credential refresh failed', {}));
+  // Which credential metasession CLIs sign in with (meta/meta-recovery.ts):
+  // the IDE's injected `gh` token, or the CLI's own sign-in. Recovery switches
+  // it when one stops working and remembers the one that works per provider.
+  const metaRecoveryCfg = { ...metaConfig.recovery, rememberedSources: { ...metaConfig.recovery.rememberedSources } };
+  // Recovery's current choice per provider, ahead of the remembered one.
+  const metaCredentialActive = new Map<string, MetaCredentialSource>();
+  // Bumped when the user changes the setting, so recovery re-verifies it.
+  let metaCredentialVersion = 0;
+  const metaCredentialSourceFor = (providerId: string): MetaCredentialSource =>
+    metaRecoveryCfg.credentialSource !== 'auto' ? metaRecoveryCfg.credentialSource
+      : metaRecoveryCfg.rememberedSources[providerId] ?? 'ide-token';
+  const activeMetaCredentialSource = (providerId: string): MetaCredentialSource =>
+    metaCredentialActive.get(providerId) ?? metaCredentialSourceFor(providerId);
+  const metaEnvFor = (providerId: string) => (env: Record<string, string>) =>
+    metaCredentialEnv(env, activeMetaCredentialSource(providerId), userGithubCredentials);
+  const persistMetaRecovery = () => configOverrideService.update(META_NAMESPACE, { recovery: { ...metaRecoveryCfg } });  void refreshGithubCredentialEnv().catch(() => logger.warn('Initial GitHub credential refresh failed', {}));
   // A unified background credential warm loop (created after azureAuth below)
   // re-reads the GitHub token and silently refreshes Azure DevOps credentials.
   // Native MCP/CLI authentication has separate resource and cache contracts.
@@ -2437,6 +2463,7 @@ async function main(): Promise<void> {
           spawner,
           resolveCommand: resolveCopilotNativeCommand,
           baseEnv: process.env,
+          metaEnv: metaEnvFor(COPILOT_NAMESPACE),
           mcpServerNames: readMcpServerNames,
           mcpPolicy: headlessMcpPolicy(COPILOT_NAMESPACE),
         }),
@@ -2450,6 +2477,8 @@ async function main(): Promise<void> {
         createAgencyProvider(agencyConfig, {
           spawner,
           baseEnv: process.env,
+          metaEnv: metaEnvFor(AGENCY_NAMESPACE),
+          interactiveEnv: (env) => metaCredentialEnv(env, 'provider-default', userGithubCredentials),
           importStore: agencyImportStore,
           mcpPolicy: headlessMcpPolicy(AGENCY_NAMESPACE),
           nativeCopilot: () => resolveAgencyNativeCopilot(process.env.PATH ?? '', {
@@ -2672,6 +2701,17 @@ async function main(): Promise<void> {
   });
 
   let terminalManager: ReturnType<typeof createTerminalManager> | null = null;
+  const terminalPermissions = createTerminalPermissions({
+    standard: createNodePtySpawner(),
+    elevation: await createWindowsTerminalElevation(terminalConfig.elevationTimeoutMs),
+    restart: async (id) => {
+      const session = sessionRepo.get(id);
+      if (!session) throw new ConflictError('The session no longer exists.');
+      const cwd = terminalManager!.cwdOf?.(id) ?? await resolveSessionLaunchCwd(session);
+      if (terminalManager!.get(id)) await terminalManager!.relaunch(session, { cwd });
+      else await terminalManager!.getOrLaunch(session, { cwd });
+    },
+  });
   // Self-recovery metasession analyzer, assigned once the meta runner is built
   // below (it is created after the terminal manager). Rejecting when unset — or
   // when the meta runner itself cannot spin up — is the signal the coordinator
@@ -2684,7 +2724,7 @@ async function main(): Promise<void> {
   terminalManager = createTerminalManager({
     executionPolicy,
     logger,
-    spawner: createNodePtySpawner(),
+    spawner: terminalPermissions,
     providers,
     bus: bus as unknown as Parameters<typeof createTerminalManager>[0]['bus'],
     clock,
@@ -3211,6 +3251,8 @@ async function main(): Promise<void> {
   // The single live warm pool, so the Settings page can resize it without a
   // restart. Empty until warm pools are enabled/built below.
   const allWarmPools = new Set<MetaSessionPool>();
+  // Keeps the warm pool working on its own; null until the pool starts.
+  let metaRecovery: MetaRecovery | null = null;
   let warmPoolStarting = false;
   let warmStartup = Promise.resolve();
   let warmPoolStartupFailed = false;
@@ -3264,6 +3306,7 @@ async function main(): Promise<void> {
     const supportsWarm = (request: Parameters<typeof routeSupportsWarm>[0]): boolean =>
       routeSupportsWarm(request);
     const autoEffort = createAutoEffortFallback();
+    let recovery: MetaRecovery | undefined;
     const pool = new MetaSessionPool({
       physicalOwnership: metaPhysicalOwnership,
       processAdmission,
@@ -3291,19 +3334,75 @@ async function main(): Promise<void> {
         if (autoEffort.observe(failure.message)) {
           logger.warn('The CLI rejected a reasoning effort applied to the auto model; changing how warm sessions start', { step: autoEffort.step });
         }
+        recovery?.observeFailure(failure.message, { generation: failure.generation ?? 0, aborted: false, purpose: 'boot' });
       },
       onRetire: (retirement) => logger.warn('Warm metasession replaced', { ...retirement }),
-      onTurnFailure: (message) => {
-        logger.warn('Warm metasession turn failed', { providerId, error: message });
+      onTurnSuccess: (info) => recovery?.observeSuccess(info),
+      onTurnFailure: (message, info) => {
+        const failure = classifyMetaFailure(message);
+        logger.warn('Warm metasession turn failed', { providerId, kind: failure.kind, error: failure.summary,
+          sessionId: info.sessionId, generation: info.generation, aborted: info.aborted, purpose: info.purpose });
         if (autoEffort.observe(message)) {
           logger.warn('The CLI rejected a reasoning effort applied to the auto model; restarting warm sessions', { step: autoEffort.step });
           pool.recycle(autoEffort.step === 1
             ? 'Restarting with --reasoning-effort none: the CLI rejected a reasoning effort applied to the auto model.'
             : 'Restarting without the auto model: a managed model policy still rejects it, so the CLI chooses the model.');
         }
+        recovery?.observeFailure(message, info);
       },
     });
     allWarmPools.add(pool);
+    recovery = createMetaRecovery({
+      pool: {
+        hold: () => pool.hold(),
+        releaseHold: () => pool.releaseHold(),
+        restart: (reason) => pool.restart(reason),
+        recycle: (reason) => pool.recycle(reason),
+        generation: () => pool.stats().generation ?? 0,
+        probe: async (timeoutMs) => {
+          const result = await pool.run({ prompt: 'Reply with the single word OK.', timeoutMs, cwd: warmCwd },
+            { purpose: HEALTH_PROBE_PURPOSE, label: 'Metasession health check' }, { bypassHold: true });
+          // A turn that completed with the CLI's own error is not a working session.
+          const failure = cliFailureMessage(result.text);
+          if (failure !== null) throw new ProviderError(failure);
+        },
+        bootFailure: (generation) => {
+          const failure = pool.stats().bootFailure;
+          return failure && failure.generation === generation ? failure.message : undefined;
+        },
+      },
+      credentials: { refresh: refreshGithubCredentialEnv },
+      sources: {
+        pinned: () => metaRecoveryCfg.credentialSource,
+        remembered: () => metaRecoveryCfg.rememberedSources[providerId] ?? null,
+        remember: (source) => {
+          if (metaRecoveryCfg.rememberedSources[providerId] === source) return;
+          metaRecoveryCfg.rememberedSources[providerId] = source;
+          persistMetaRecovery();
+        },
+        active: () => activeMetaCredentialSource(providerId),
+        use: (source) => {
+          if (source !== activeMetaCredentialSource(providerId)) logger.info('Metasession credential source changed', { providerId, source });
+          metaCredentialActive.set(providerId, source);
+        },
+        version: () => metaCredentialVersion,
+      },
+      canOpenCliLogin: () => provider.buildInteractiveCommand !== undefined,
+      config: () => metaRecoveryCfg,
+      now: () => Date.now(),
+      schedule: (run, ms) => {
+        const timer = setTimeout(run, ms);
+        timer.unref?.();
+        return () => clearTimeout(timer);
+      },
+      log: {
+        info: (message, data) => logger.info(message, data as Record<string, unknown>),
+        warn: (message, data) => logger.warn(message, data as Record<string, unknown>),
+      },
+      newId: () => randomUUID(),
+    });
+    metaRecovery = recovery;
+    onGithubCredentialChanged = () => recovery?.credentialsChanged();
     const warming = pool.start().catch((error: unknown) => {
       logger.error('Warm ACP pool failed to start; using cold path', {
         error: error instanceof Error ? error.message : String(error),
@@ -3315,6 +3414,8 @@ async function main(): Promise<void> {
       purpose: GENERAL_PURPOSE,
       providerId,
       defaultModel: () => metaSettings.get().model,
+      onCliFailure: (message, generation) => recovery?.observeFailure(message, {
+        generation: generation ?? pool.stats().generation ?? 0, aborted: false, purpose: 'cli-reply' }),
     });
     const warmPool: WarmPool = {
       stats: () => pool.stats(),
@@ -3344,6 +3445,10 @@ async function main(): Promise<void> {
       defaultTimeoutMs: metaConfig.timeoutMs,
       demand: warmDemand,
       supportsWarm,
+      // While recovery runs (or waits for the user) ordinary work goes cold;
+      // reviews wait for recovery instead (see metaAi below).
+      bypass: (request) => !request.requireWarm && recovery !== undefined &&
+        (recovery.health().state === 'recovering' || recovery.health().state === 'needs-action'),
       onFallback: (error) =>
         logger.warn('Warm turn failed; using cold path', {
           error: error instanceof Error ? error.message : String(error),
@@ -3399,6 +3504,7 @@ async function main(): Promise<void> {
           if (request.requireWarm) {
             await warmStartup;
             if (rawMetaAi === coldMetaRunner) throw new ValidationError('The warm pool is unavailable. Check CLI authentication, MCP policy and worker capacity before retrying the review.');
+            await metaRecovery?.awaitUsable(metaRecoveryCfg.waitForRecoveryMs, request.signal);
           }
           return rawMetaAi.run(request);
         },
@@ -3406,6 +3512,7 @@ async function main(): Promise<void> {
           if (request.requireWarm) {
             await warmStartup;
             if (rawMetaAi === coldMetaRunner) throw new ValidationError('The warm pool is unavailable. Check CLI authentication, MCP policy and worker capacity before retrying the review.');
+            await metaRecovery?.awaitUsable(metaRecoveryCfg.waitForRecoveryMs, request.signal);
           }
           return rawMetaAi.runDetailed(request);
         },
@@ -4900,6 +5007,17 @@ async function main(): Promise<void> {
     }
   };
 
+  // One snapshot for Settings, the status bar and the Review Board: capacity,
+  // capacity history and the self-healing state.
+  const metaPoolsView = (status = metaPoolsStatusFn()) => ({
+    ...describeMetaPools(status), history: capacityHistory.snapshot(),
+    ...(metaRecovery ? { health: metaRecovery.health() } : {}),
+  });
+  const findMetaSession = (sessionId: string, act: (pool: MetaSessionPool) => boolean, action: string) => {
+    if (![...allWarmPools].some(act)) throw new NotFoundError(`Unknown metasession: ${sessionId}`);
+    logger.info(`Metasession ${action} by the user`, { sessionId });
+    return metaPoolsView();
+  };
   mountRoutes(
     router, guardDatabaseRoutes(ownApplicationRoutes(createApiRoutes({
       textAttachments,
@@ -4943,6 +5061,7 @@ async function main(): Promise<void> {
             taskCheckoutId === undefined ? undefined : async () => taskCheckoutId),
         });
       },
+      terminalPermissions,
       providers,
       executionPolicy,
       isProviderEligible,
@@ -4953,6 +5072,8 @@ async function main(): Promise<void> {
         drainTerminals: (timeoutMs) => terminalManager!.drainForProviderSwitch(timeoutMs),
         drainWarmWorkers: (timeoutMs) => [...allWarmPools].map((pool) => pool.closeAndWait(timeoutMs)),
         onDrained: () => {
+          metaRecovery?.dispose();
+          metaRecovery = null;
           allWarmPools.clear();
           rawMetaAi = coldMetaRunner;
           warmInlinePrompts = false;
@@ -5061,15 +5182,43 @@ async function main(): Promise<void> {
       selfHeal: selfHealService,
       systemHealth: healthReportService,
       configSchema: () => describeNamespaces(registry),
-      metaPools: () => ({ ...describeMetaPools(metaPoolsStatusFn()), history: capacityHistory.snapshot() }),
+      metaPools: () => metaPoolsView(),
       metaOperations: { operations: metaOperationRepo, config: metaOperationsConfig },
       promptUsage: promptUsageRepo,
       metaPoolsProcessAdmission: () => ({
         ...processAdmission.stats(),
         ...processAdmission.limits(),
       }),
-      resizeMetaPool: (size) => ({ ...describeMetaPools(resizeMetaPoolFn(size)), history: capacityHistory.snapshot() }),
-      metaSettings: () => ({
+      resizeMetaPool: (size) => metaPoolsView(resizeMetaPoolFn(size)),
+      metaPoolControl: {
+        recover: () => {
+          logger.info('Metasession recovery requested by the user', {});
+          if (metaRecovery) void metaRecovery.recover('manual');
+          else startWarmPool();
+          return metaPoolsView();
+        },
+        restart: () => {
+          logger.info('Metasession pool restart requested by the user', {});
+          if (allWarmPools.size === 0) startWarmPool();
+          // A pool waiting on credentials is re-verified, not just restarted.
+          else if (metaRecovery && metaRecovery.health().state !== 'healthy') void metaRecovery.recover('manual');
+          else for (const pool of allWarmPools) pool.restart('Restarted by the user.');
+          return metaPoolsView();
+        },
+        recycleSession: (sessionId) => findMetaSession(sessionId, (pool) => pool.recycleSession(sessionId), 'recycled'),
+        stopSession: (sessionId) => findMetaSession(sessionId, (pool) => pool.stopSession(sessionId), 'stopped'),
+        setCredentialSource: (source) => {
+          metaRecoveryCfg.credentialSource = source;
+          metaCredentialActive.clear();
+          metaCredentialVersion += 1;
+          persistMetaRecovery();
+          logger.info('Metasession credential source set by the user', { source });
+          if (metaRecovery) void metaRecovery.recover('manual');
+          return metaPoolsView();
+        },
+        usage: (hours) => aggregateMetaUsage(
+          metaOperationRepo.usageRowsSince(new Date(Date.now() - hours * 3_600_000).toISOString(), 20_000), hours),
+      },      metaSettings: () => ({
         ...exposedMetaSettings.get(),
         warmPoolEnabled: metaPoolsStatusFn().enabled,
       }),
@@ -5739,6 +5888,8 @@ async function main(): Promise<void> {
       if (stopped.some((confirmed) => !confirmed)) {
         throw new ConflictError('Background CLI termination is not yet confirmed. Switching remains blocked.');
       }
+      metaRecovery?.dispose();
+      metaRecovery = null;
       allWarmPools.clear();
       rawMetaAi = coldMetaRunner;
       metaPoolsStatusFn = () => metaPoolsStatus(false);
@@ -6036,6 +6187,7 @@ async function main(): Promise<void> {
     headless: launcher,
     owner: {
       abort: () => {
+        terminalPermissions.dispose();
         nativeAuthenticationJobs.close();
         shutdownOwner.abort();
         metaOperationShutdown.abort();

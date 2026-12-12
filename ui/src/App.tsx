@@ -25,6 +25,8 @@ import { UpdateBanner } from './features/updates/update-banner.js';
 import { OperationNoticeBanner } from './components/operation-notice-banner.js';
 import { Toaster } from './components/toaster.js';
 import { notify } from './lib/toasts.js';
+import { useMetasessionHealthAlerts } from './hooks/use-metasession-health.js';
+import { OPEN_METASESSIONS_EVENT } from './lib/metasession-view.js';
 import { FeatureDeletionStatus } from './features/workspace/feature-deletion-status.js';
 import { AgencyUpdatePopup } from './features/updates/agency-update-popup.js';
 import { OPEN_PROMPT_SETTINGS_EVENT } from './features/settings/prompts-nav.js';
@@ -264,6 +266,17 @@ export function App() {
   // the OS clipboard (the app's non-secure localhost origin disables the web
   // Clipboard API). See use-global-clipboard.
   const clipboardError = useGlobalClipboard();
+  // Metasessions are what every AI feature runs on: say when they need the
+  // user, and let the alert's Fix action open their Settings page.
+  useMetasessionHealthAlerts();
+  useEffect(() => {
+    const open = () => {
+      setCapacityRequest((previous) => (previous ?? 0) + 1);
+      setView('settings');
+    };
+    window.addEventListener(OPEN_METASESSIONS_EVENT, open);
+    return () => window.removeEventListener(OPEN_METASESSIONS_EVENT, open);
+  }, [setView]);
   useEffect(() => {
     if (clipboardError) notify({ kind: 'error', title: 'Copy failed', message: clipboardError, key: 'clipboard' });
   }, [clipboardError]);

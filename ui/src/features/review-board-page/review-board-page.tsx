@@ -1,3 +1,4 @@
+import { MetasessionHealthBanner } from '../settings/metasession-health.js';
 import { useEffect, useMemo, useRef, useState, useCallback, useSyncExternalStore } from 'react';
 import { ReviewDuration } from './review-duration.js';
 import { ReviewContextSummary } from './review-context-summary.js';
@@ -924,6 +925,8 @@ export function ReviewBoardPage({
 
   return (
     <div className="rb-page">
+      {/* Reviews run on metasessions; when they need the user, say so here with the fix. */}
+      <MetasessionHealthBanner />
       <header className="rb-header">
         <div className="rb-header-main">
           <h2 className="rb-title">

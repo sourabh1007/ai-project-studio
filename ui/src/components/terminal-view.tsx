@@ -58,6 +58,7 @@ import { resolveTerminalScheme, terminalTheme } from '../lib/terminal-schemes.js
 import { resizeWithoutReflow } from '../lib/terminal-reflow.js';
 import { CURSOR_SETTLED_SHOW, createCursorSettleGate } from '../lib/terminal-cursor.js';
 import { clearControlRow } from '../lib/terminal-prompt-anchor.js';
+import { TerminalPermissions } from './terminal-permissions.js';
 
 type ThemeMode = 'light' | 'dark';
 /** Minimum gap between interaction-driven re-sends of the console size. */
@@ -1517,6 +1518,7 @@ export function TerminalView({
   }, [sessionId, connectionAttempt, inputTrace]);
 
   return <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <TerminalPermissions sessionId={sessionId} onChanged={() => setConnectionAttempt((value) => value + 1)} />
     {worktreeSelection && <Modal title="Choose a task worktree" onClose={() => worktreeSelection.respond(null)} size="md">
       <p>This feature has multiple task checkouts. Choose one for this session. The choice is saved for future reconnects.</p>
       {worktreeSelection.choices.map((choice) => <p key={choice.id}>

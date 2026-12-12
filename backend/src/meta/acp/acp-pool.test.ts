@@ -79,6 +79,7 @@ describe('warm session retirement', () => {
     let breakNext = false;
     const pool = new MetaSessionPool({
       size: 1,
+      turnFailureHoldMs: 0,
       onRetire: (retirement) => { retired.push(retirement); throw new Error('reporting broke'); },
       onTurnFailure: (message) => { turnFailures.push(message); throw new Error('reporting broke'); },
       createClient: () => {
@@ -1414,6 +1415,8 @@ describe('MetaSessionPool', () => {
       ready: false,
       served: 0,
       sessions: [],
+      generation: 0,
+      held: false,
     });
     await pool.start();
     expect(pool.ready).toBe(true);

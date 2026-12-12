@@ -34,6 +34,13 @@ export interface AgencyAdapterDeps {
   importStore: CliSessionStore;
   mcpPolicy?: HeadlessMcpPolicy;
   nativeCopilot?: () => string | null;
+  /**
+   * Adjusts the environment of headless metasessions (warm and cold), e.g. to
+   * choose which credential the CLI signs in with.
+   */
+  metaEnv?: (env: Record<string, string>) => Record<string, string>;
+  /** Restores native console authentication without changing headless policy. */
+  interactiveEnv?: (env: Record<string, string>) => Record<string, string>;
 }
 
 /** Agency CLI provider. Wraps the Copilot CLI via `agency copilot -- ...`. */
@@ -41,6 +48,8 @@ export function createAgencyProvider(
   config: AgencyConfig,
   deps: AgencyAdapterDeps,
 ): IAIProvider {
+  const metaEnv = (spec: SessionSpec, env: Record<string, string>) =>
+    spec.kind === 'meta' && deps.metaEnv ? deps.metaEnv(env) : env;
   return {
     id: AGENCY_NAMESPACE,
     capabilities: { warmTransport: 'acp', planUsage: 'aic-panel' },
@@ -50,7 +59,7 @@ export function createAgencyProvider(
       }
       return { command: config.executable,
         args: [config.subcommand, '--', ...buildCopilotWarmArgs(spec, config, extraArgs, disabledMcpServers, 'native')],
-        env: { ...buildAgencyEnv(spec, deps.baseEnv, deps.nativeCopilot?.()), STUDIO_PROVIDER_ID: AGENCY_NAMESPACE } };
+        env: metaEnv(spec, { ...buildAgencyEnv(spec, deps.baseEnv, deps.nativeCopilot?.()), STUDIO_PROVIDER_ID: AGENCY_NAMESPACE }) };
     },
     async listModels() {
       return listAgencyModels(config);
@@ -60,12 +69,13 @@ export function createAgencyProvider(
         throw new ValidationError('Agency cannot guarantee zero-MCP startup in isolated mode. Choose native MCP policy in Settings for normal Agency execution, or use a provider with verifiable isolation. Native administrator and trust policies remain enforced.');
       }
       const { command, args } = buildAgencyCommand(spec, config, [], deps.mcpPolicy ?? 'native');
-      const env = { ...buildAgencyEnv(spec, deps.baseEnv, deps.nativeCopilot?.()), STUDIO_PROVIDER_ID: AGENCY_NAMESPACE };
+      const env = metaEnv(spec, { ...buildAgencyEnv(spec, deps.baseEnv, deps.nativeCopilot?.()), STUDIO_PROVIDER_ID: AGENCY_NAMESPACE });
       const handle = deps.spawner.spawn({ command, args, env, cwd: spec.cwd,
         ...(spec.noTools ? { input: spec.prompt } : {}) });
       return toRunningSession(spec.sessionId, handle);
     },
     buildInteractiveCommand(spec: SessionSpec): InteractiveCommand {
+      const env = { ...buildAgencyEnv(spec, deps.baseEnv, deps.nativeCopilot?.()), STUDIO_PROVIDER_ID: AGENCY_NAMESPACE };
       return {
         command: config.executable,
         args: [
@@ -73,7 +83,7 @@ export function createAgencyProvider(
           '--',
           ...buildCopilotInteractiveArgs(spec, config),
         ],
-        env: { ...buildAgencyEnv(spec, deps.baseEnv, deps.nativeCopilot?.()), STUDIO_PROVIDER_ID: AGENCY_NAMESPACE },
+        env: deps.interactiveEnv ? deps.interactiveEnv(env) : env,
       };
     },
     createOutputScanner(ctx: SessionOutputScannerContext): SessionOutputScanner {

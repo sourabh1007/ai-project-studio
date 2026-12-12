@@ -8597,6 +8597,19 @@ body.is-resizing .history-pane {
   min-width: 0;
   background: var(--panel-editor);
 }
+.terminal-permission-control {
+  align-self: flex-end;
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--text-muted);
+  background: var(--panel-editor);
+  border: 0;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.terminal-permission-control:hover,
+.terminal-permission-control:focus-visible { color: var(--text); }
 .terminal-viewport > .terminal-host { min-width: 0; overflow: hidden; }
 /* Sits inside the console at the right end of the CLI's input line (placed by
    TerminalView), clear of the scrollbar, like a text field's clear button. */

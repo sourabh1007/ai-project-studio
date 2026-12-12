@@ -5,6 +5,8 @@
  */
 
 export interface PtySpawnRequest {
+  /** Interactive-session identity; probes leave this unset. */
+  sessionId?: string;
   command: string;
   args: string[];
   env: Record<string, string>;

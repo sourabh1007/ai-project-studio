@@ -482,6 +482,19 @@ describe('createApiClient', () => {
     expect(calls[0][0]).toBe('/api/features/f9/environment');
   });
 
+  it('reads permissions and requires an explicit confirmed session permission change', async () => {
+    const state = { mode: 'standard', supported: true, reason: null, switching: false, needsConsent: false };
+    const { fetchImpl, calls } = mockFetch(jsonResponse(state));
+    const client = createApiClient({ fetchImpl });
+    expect(await client.getTerminalPermission('s/1')).toEqual(state);
+    await client.setTerminalPermission('s/1', 'administrator');
+    expect(calls.map(([url]) => url)).toEqual([
+      '/api/sessions/s%2F1/terminal-permission', '/api/sessions/s%2F1/terminal-permission',
+    ]);
+    expect(calls[1][1]?.body).toBe(JSON.stringify({ mode: 'administrator', confirmed: true }));
+    expect(calls[1][1]?.method).toBe('POST');
+  });
+
   it('relaunches a session terminal with a POST', async () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse({ id: 's1' }));
     const client = createApiClient({ fetchImpl });
@@ -1514,6 +1527,23 @@ describe('createApiClient', () => {
     expect(init?.body).toBe(JSON.stringify(input));
   });
 
+  it('drives metasession recovery, per-session controls, the credential source and usage', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({ enabled: true }));
+    const client = createApiClient({ fetchImpl });
+    await client.recoverMetaPool();
+    await client.restartMetaPool();
+    await client.recycleMetaSession('s 1');
+    await client.stopMetaSession('s2');
+    await client.setMetaCredentialSource('provider-default');
+    await client.getMetaUsage();
+    await client.getMetaUsage(168);
+    expect(calls.map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual([
+      'POST /api/meta/pools/recover', 'POST /api/meta/pools/restart', 'POST /api/meta/pools/sessions/s%201/recycle',
+      'POST /api/meta/pools/sessions/s2/stop', 'PUT /api/meta/pools/credential-source',
+      'GET /api/meta/pools/usage?hours=24', 'GET /api/meta/pools/usage?hours=168',
+    ]);
+    expect(calls[4][1]?.body).toBe(JSON.stringify({ source: 'provider-default' }));
+  });
   it('starts and polls background repository clones', async () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse({ id: 'job 1' }));
     const client = createApiClient({ fetchImpl });

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, act, fireEvent } from '@testing-library/react';
+vi.mock('./terminal-permissions.js', () => ({ TerminalPermissions: () => null }));
 
 // Shared holder captured across the hoisted vi.mock factory and the test body.
 const h = vi.hoisted(() => ({

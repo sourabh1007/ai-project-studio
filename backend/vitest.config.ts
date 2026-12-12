@@ -49,6 +49,7 @@ export default defineConfig({
         'src/resources/resources-node-adapter.ts',
         'src/text-attachments/text-attachments-fs-adapter.ts',
         'src/terminal/node-pty-spawner.ts',
+        'src/terminal/windows-elevation-adapter.ts',
         'src/terminal/bootstrap-instructions-file-adapter.ts',
         'src/plan-usage/pty-plan-usage-probe.ts',
         'src/meta/model-catalog/acp-model-catalog-probe.ts',

@@ -25,6 +25,12 @@ describe('createMetaPoolsRoutes', () => {
     return createMetaPoolsRoutes({
       status: () => status,
       resize: () => status,
+      recover: () => status,
+      restart: () => status,
+      recycleSession: () => status,
+      stopSession: () => status,
+      setCredentialSource: () => status,
+      usage: (hours) => ({ hours, services: [], totals: { turns: 0, failed: 0, running: 0, warm: 0, cold: 0, inputTokens: 0, outputTokens: 0, credits: 0 } }),
       ...overrides,
     });
   }
@@ -59,10 +65,16 @@ describe('createMetaPoolsRoutes', () => {
     expect(calls).toEqual([3]);
   });
 
-  it('exposes only the status and resize routes', () => {
-    expect(routesWith().map((r) => r.path)).toEqual([
-      '/meta/pools',
-      '/meta/pools/resize',
+  it('exposes status, resize and the recovery controls', () => {
+    expect(routesWith().map((r) => `${r.method} ${r.path}`)).toEqual([
+      'get /meta/pools',
+      'post /meta/pools/resize',
+      'post /meta/pools/recover',
+      'post /meta/pools/restart',
+      'post /meta/pools/sessions/:id/recycle',
+      'post /meta/pools/sessions/:id/stop',
+      'put /meta/pools/credential-source',
+      'get /meta/pools/usage',
     ]);
   });
 
@@ -147,5 +159,32 @@ describe('createMetaPoolsRoutes', () => {
       const result = route.handler({} as never) as { body: MetaPoolsStatus };
       expect(result.body.processAdmission).toEqual(admission);
     });
+  });
+
+  it('exposes recovery, restart, per-session controls, credential source and usage', () => {
+    const calls: string[] = [];
+    const routes = routesWith({
+      recover: () => { calls.push('recover'); return status; },
+      restart: () => { calls.push('restart'); return status; },
+      recycleSession: (id) => { calls.push(`recycle:${id}`); return status; },
+      stopSession: (id) => { calls.push(`stop:${id}`); return status; },
+      setCredentialSource: (source) => { calls.push(`source:${source}`); return status; },
+    });
+    const call = (method: string, path: string, req: object = {}) =>
+      routes.find((route) => route.method === method && route.path === path)!.handler({ params: {}, query: {}, body: undefined, ...req } as never);
+    expect(call('post', '/meta/pools/recover')).toEqual({ status: 200, body: status });
+    call('post', '/meta/pools/restart');
+    call('post', '/meta/pools/sessions/:id/recycle', { params: { id: 's2' } });
+    call('post', '/meta/pools/sessions/:id/stop', { params: { id: 's3' } });
+    call('put', '/meta/pools/credential-source', { body: { source: 'provider-default' } });
+    expect(calls).toEqual(['recover', 'restart', 'recycle:s2', 'stop:s3', 'source:provider-default']);
+    for (const body of [null, {}, { source: 'gh' }]) {
+      expect(() => call('put', '/meta/pools/credential-source', { body })).toThrow(ValidationError);
+    }
+    expect(call('get', '/meta/pools/usage')).toMatchObject({ status: 200, body: { hours: 24 } });
+    expect(call('get', '/meta/pools/usage', { query: { hours: '168' } })).toMatchObject({ body: { hours: 168 } });
+    for (const hours of ['0', '1.5', 'x', '721']) {
+      expect(() => call('get', '/meta/pools/usage', { query: { hours } })).toThrow('hours must be a whole number from 1 to 720');
+    }
   });
 });

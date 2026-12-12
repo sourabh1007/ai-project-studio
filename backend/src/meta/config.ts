@@ -59,6 +59,32 @@ export const metaConfigSchema = z.object({
     /** How many warm sessions the pool keeps ready. */
     size: z.number().int().positive(),
   }),
+  /**
+   * Self-healing for the warm pool (meta/meta-recovery.ts). When sessions fail
+   * on credentials, recovery holds new work, refreshes credentials and tries
+   * each credential source with one small verification turn; the source that
+   * works is remembered per provider so new metasessions start with it.
+   */
+  recovery: z.object({
+    /**
+     * Credential the metasession CLI uses: `ide-token` injects the IDE's
+     * GitHub (`gh`) token; `provider-default` lets the CLI use its own sign-in
+     * (no IDE-injected token); `auto` starts with the remembered source and
+     * tries the other before asking the user.
+     */
+    credentialSource: z.enum(['auto', 'ide-token', 'provider-default']),
+    /** Source that last worked, per provider id (the remembered remedy). */
+    rememberedSources: z.record(z.string(), z.enum(['ide-token', 'provider-default'])),
+    /** Budget for one verification turn (includes waiting for a fresh session). */
+    probeTimeoutMs: z.number().int().positive(),
+    /** Longest a review waits for an in-progress recovery before failing. */
+    waitForRecoveryMs: z.number().int().nonnegative(),
+    /** While waiting for the user, recovery is retried automatically this often. */
+    retryNeedsActionMs: z.number().int().positive(),
+  }).default({
+    credentialSource: 'auto', rememberedSources: {}, probeTimeoutMs: 120_000,
+    waitForRecoveryMs: 180_000, retryNeedsActionMs: 600_000,
+  }),
 });
 
 export type MetaConfig = z.infer<typeof metaConfigSchema>;
@@ -90,5 +116,15 @@ export const metaDefaults: MetaConfig = {
     maxSuggestedSize: 12,
     // One shared pool of 5 warm sessions serving every AI feature.
     size: 5,
+  },
+  recovery: {
+    credentialSource: 'auto',
+    rememberedSources: {},
+    // Covers booting a fresh session (MCP proxies + auth) plus one tiny turn.
+    probeTimeoutMs: 120_000,
+    // A review waits for recovery in progress rather than failing at once.
+    waitForRecoveryMs: 180_000,
+    // While the user hasn't acted, try again every 10 minutes on its own.
+    retryNeedsActionMs: 600_000,
   },
 };

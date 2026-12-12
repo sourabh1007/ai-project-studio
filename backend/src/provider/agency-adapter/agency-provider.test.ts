@@ -8,6 +8,7 @@ import type {
 } from '../process-kernel/process-spawner.js';
 import type { SessionSpec, ImportableSession } from '../provider-contract.js';
 import type { CliSessionStore } from '../cli-store/cli-session-store.js';
+import { buildGithubCredentialEnv, metaCredentialEnv, userCredentialValues } from '../../github-auth/github-credential-env.js';
 
 function fakeSpawner() {
   const requests: SpawnRequest[] = [];
@@ -58,6 +59,57 @@ const spec: SessionSpec = {
 };
 
 describe('agency-provider', () => {
+  it('uses native Agency login in interactive consoles without IDE token or git-helper interference', () => {
+    const { spawner, requests } = fakeSpawner();
+    const original = {
+      PATH: 'C:\\cli', USERPROFILE: 'C:\\Users\\native',
+      AGENCY_GITHUB_TOKEN: 'explicit-agency-token', GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'native',
+    };
+    const baseEnv: Record<string, string> = { ...original, ...buildGithubCredentialEnv('ide-personal-token') };
+    const provider = createAgencyProvider(agencyDefaults, {
+      spawner, baseEnv, importStore: fakeStore(),
+      interactiveEnv: (env) => metaCredentialEnv(env, 'provider-default', userCredentialValues(original)),
+      metaEnv: (env) => ({ ...env, META: '1' }),
+    });
+    for (const kind of ['dev', 'meta'] as const) {
+      const interactive = provider.buildInteractiveCommand({ ...spec, kind }).env;
+      expect(interactive.GH_TOKEN).toBeUndefined();
+      expect(interactive.GITHUB_TOKEN).toBeUndefined();
+      expect(interactive.GIT_TERMINAL_PROMPT).toBeUndefined();
+      expect(interactive.GIT_CONFIG_KEY_1).toBeUndefined();
+      expect(interactive).toMatchObject({
+        ...original, STUDIO_PROVIDER_ID: 'agency', STUDIO_SESSION_ID: spec.sessionId,
+        COPILOT_OTEL_FILE_EXPORTER_PATH: spec.otelFilePath,
+      });
+      expect(interactive.META).toBeUndefined();
+    }
+    expect(baseEnv.GH_TOKEN).toBe('ide-personal-token');
+    expect(provider.buildWarmCommand!({ ...spec, kind: 'meta' }, [], []).env.GH_TOKEN).toBe('ide-personal-token');
+    provider.startSession({ ...spec, kind: 'meta' });
+    expect(requests[0].env.GH_TOKEN).toBe('ide-personal-token');
+    expect(requests[0].env.META).toBe('1');
+  });
+
+  it('preserves explicit user GitHub credentials in interactive Agency sessions', () => {
+    const { spawner } = fakeSpawner();
+    const original = { GH_TOKEN: 'user-token', GITHUB_TOKEN: 'user-other-token' };
+    const provider = createAgencyProvider(agencyDefaults, {
+      spawner, baseEnv: buildGithubCredentialEnv('ide-token'), importStore: fakeStore(),
+      interactiveEnv: (env) => metaCredentialEnv(env, 'provider-default', userCredentialValues(original)),
+    });
+    expect(provider.buildInteractiveCommand(spec).env).toMatchObject(original);
+  });
+  it('applies the metasession env hook only to headless metasessions', () => {
+    const { spawner, requests } = fakeSpawner();
+    const metaEnv = (env: Record<string, string>) => ({ ...env, META: '1' });
+    const provider = createAgencyProvider(agencyDefaults, { spawner, baseEnv: { GH_TOKEN: 'ide' }, metaEnv, importStore: fakeStore() });
+    expect(provider.buildWarmCommand!({ ...spec, kind: 'meta', noTools: true }, [], []).env.META).toBe('1');
+    provider.startSession({ ...spec, kind: 'meta', noTools: true });
+    provider.startSession({ ...spec, kind: 'dev' });
+    expect(requests.map((request) => request.env?.META)).toEqual(['1', undefined]);
+    expect(provider.buildInteractiveCommand({ ...spec, kind: 'meta' }).env.META).toBeUndefined();
+  });
   it('builds real persistent Agency ACP workers without bypassing native MCP or changing provider', () => {
     const { spawner } = fakeSpawner();
     const provider = createAgencyProvider(agencyDefaults, {

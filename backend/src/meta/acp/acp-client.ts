@@ -99,6 +99,8 @@ export interface AcpTurnResult {
    * turn ran on the session's own model instead (null when that model is unknown).
    */
   modelFallback?: { requested: string; used: string | null };
+  /** Pool generation of the session that served the turn (set by the warm pool). */
+  poolGeneration?: number;
 }
 
 /** The CLI rejected a model id for this session (it is not in the session's model list). */

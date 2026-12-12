@@ -35,6 +35,20 @@ describe('durable meta operation repository', () => {
     expect(createMetaUsageRepo(db).get('last')).toMatchObject({ capturedAt: expected, credits: 2 });
   });
 
+  it('returns compact usage rows since a time, newest first, with the correlating agent', () => {
+    const usageRepo = createMetaOperationRepo(db);
+    usageRepo.create(operation('old', { createdAt: '2026-12-08T00:00:00.000Z' }));
+    usageRepo.create(operation('a', { createdAt: '2026-12-09T01:00:00.000Z', label: 'Review board · security', correlation: { runId: 'r', agentId: 'review-board' },
+      usage: { inputTokens: 5, outputTokens: 1, nanoAiu: 1, credits: 0.5 }, state: 'completed', finishedAt: 'f' }));
+    usageRepo.create(operation('b', { createdAt: '2026-12-09T02:00:00.000Z', purpose: 'self-heal' }));
+    expect(usageRepo.usageRowsSince('2026-12-09T00:00:00.000Z', 10)).toEqual([
+      { purpose: 'self-heal', label: null, agentId: null, state: 'running', transport: 'warm-acp',
+        inputTokens: 0, outputTokens: 0, credits: 0, startedAt: 't', finishedAt: null },
+      { purpose: null, label: 'Review board · security', agentId: 'review-board', state: 'completed', transport: 'warm-acp',
+        inputTokens: 5, outputTokens: 1, credits: 0.5, startedAt: 't', finishedAt: 'f' },
+    ]);
+    expect(usageRepo.usageRowsSince('2026-12-09T00:00:00.000Z', 1)).toHaveLength(1);
+  });
   it('round-trips complete output and explicit usage while metadata pages exclude all result text', () => {
     const first = operation('1'); const second = operation('2', { featureId: 'g' });
     repo.create(first); repo.create(second);

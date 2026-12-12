@@ -31,8 +31,9 @@ export interface PooledMetaRunnerDeps {
    * runs on the cold {@link fallback}. Used to honor a runtime model override:
    * warm ACP sessions are pinned to the CLI's default model, so a request that
    * needs a specific model must take the cold path where the model is applied.
+   * Also lets ordinary work skip a pool that is recovering.
    */
-  bypass?: () => boolean;
+  bypass?: (request: MetaRequest) => boolean;
   /** True when the warm ACP path can honor this request's exact constraints. */
   supportsWarm?: (request: MetaRequest) => boolean;
   /**
@@ -81,7 +82,7 @@ export function createPooledMetaRunner(deps: PooledMetaRunnerDeps): MetaRunner {
       timeoutMs,
       deadlineAt: request.deadlineAt ?? Date.now() + timeoutMs,
     };
-    const bypass = deps.bypass?.() ?? false;
+    const bypass = deps.bypass?.(bounded) ?? false;
     if (bounded.requireWarm && (bypass || bounded.forceCold)) {
       throw new Error('A warm-only review cannot be routed to a cold launch.');
     }
@@ -132,6 +133,8 @@ export interface MetaPoolsStatus {
     message: string;
   };
   history?: { samples: import('./capacity-history.js').CapacityPoint[]; error: string | null };
+  /** Self-healing state: incidents, attempts and the actions the user can take. */
+  health?: import('./meta-recovery.js').MetaHealth;
   /** Shared native headless reservations; interactive PTYs and descendants are excluded. */
   processAdmission?: {
     processes: number;

@@ -31,6 +31,7 @@ import type {
   MetaSessionState,
   MetaSettings,
   MetaPoolsStatus,
+  MetaHealth,
   ModelInfo,
   ProviderInfo,
 } from '../../lib/types.js';
@@ -57,6 +58,8 @@ const EXIT_MS = 320;
 
 
 import { desktopBridge } from '../../lib/desktop-bridge.js';
+import { MetasessionCapacityChart, MetasessionHealthPanel, MetasessionPoolMap, MetasessionUsagePanel } from './metasession-health.js';
+import { refreshMetasessionHealth } from '../../hooks/use-metasession-health.js';
 
 const STATE_LABEL: Record<MetaSessionState, string> = {
   warming: 'Warming',
@@ -143,12 +146,29 @@ function SessionDetailsModal({
   model,
   now,
   onClose,
+  onControl,
 }: {
   info: MetaSessionInfo;
   model: string | undefined;
   now: number;
   onClose: () => void;
+  /** Replaces the session (recycle) or cancels its turn and replaces it (stop). */
+  onControl?: (action: 'recycle' | 'stop') => Promise<void>;
 }) {
+  const [controlling, setControlling] = useState<'recycle' | 'stop' | null>(null);
+  const [controlError, setControlError] = useState<string | null>(null);
+  const control = async (action: 'recycle' | 'stop') => {
+    if (!onControl || controlling) return;
+    setControlling(action);
+    setControlError(null);
+    try {
+      await onControl(action);
+    } catch (error) {
+      setControlError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setControlling(null);
+    }
+  };
   const [showHistory, setShowHistory] = useState(true);
   const [openTurn, setOpenTurn] = useState<number | null>(null);
   const [observations, setObservations] = useState<HistoryPoint[]>([]);
@@ -181,6 +201,19 @@ function SessionDetailsModal({
         <p className="metasession-readiness-note">
           {STATE_READINESS[info.state].note}
         </p>
+        {onControl && !info.retiring && (
+          <div className="metasession-controls">
+            <Button variant="ghost" loading={controlling === 'recycle'} disabled={controlling !== null}
+              title={info.state === 'busy' ? 'Replace this session after its current turn' : 'Replace this session with a fresh one now'}
+              onClick={() => void control('recycle')}>Recycle session</Button>
+            {info.state === 'busy' && (
+              <Button variant="danger" loading={controlling === 'stop'} disabled={controlling !== null}
+                title="Cancel the running turn and replace the session" onClick={() => void control('stop')}>Stop turn</Button>
+            )}
+            <ErrorText error={controlError} />
+          </div>
+        )}
+        {info.retiring && <p className="metasession-readiness-note">Being replaced — a fresh session takes its place.</p>}
         <dl className="metasession-detail-grid">
           <dt>Session id</dt>
           <dd>{info.id}</dd>
@@ -442,11 +475,16 @@ function PoolStatus({
   model,
   draftSize,
   onApplySuggestion,
+  health,
+  onControl,
 }: {
   pool: MetaPoolStat;
   model: string | undefined;
   draftSize: number;
   onApplySuggestion: (size: number) => void;
+  health?: MetaHealth;
+  /** Recycles or stops one session, then refreshes the status. */
+  onControl?: (sessionId: string, action: 'recycle' | 'stop') => Promise<void>;
 }) {
   const rendered = useAnimatedSessions(pool.sessions);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -603,6 +641,10 @@ function PoolStatus({
         )}
       </span>
 
+      {pool.sessions.length > 0 && (
+        <MetasessionPoolMap pool={pool} health={health} onSelect={setDetailId} />
+      )}
+
       {(rendered.length > 0 || ghostCount > 0) && (
         <div className="metapool-sessions" role="list">
           {rendered.map(({ info, exiting }) => {
@@ -715,6 +757,7 @@ function PoolStatus({
           model={model}
           now={now}
           onClose={() => setDetailId(null)}
+          onControl={onControl ? (action) => onControl(detail.id, action) : undefined}
         />
       )}
     </div>
@@ -1181,6 +1224,11 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
         <EmptyState message="Warm pool configuration is unavailable." />
       )}
 
+      {status.data?.health && (
+        <MetasessionHealthPanel health={status.data.health} providerId={status.data.availability?.providerId}
+          onChanged={() => { status.reload(); void refreshMetasessionHealth(); }} />
+      )}
+
       {status.data?.processAdmission && (
         <p className="metapool-pending" role="status">
           Headless process budget: {status.data.processAdmission.processes}/{status.data.processAdmission.maxProcesses} processes,
@@ -1233,6 +1281,11 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
                   <PoolStatus
                     pool={live}
                     model={status.data?.model}
+                    health={status.data?.health}
+                    onControl={async (sessionId, action) => {
+                      await (action === 'stop' ? api.stopMetaSession(sessionId) : api.recycleMetaSession(sessionId));
+                      status.reload();
+                    }}
                     draftSize={Number(size)}
                     onApplySuggestion={(next) => {
                       setSize(String(next));
@@ -1280,6 +1333,9 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
           </div>
         </div>
       )}
+
+      {status.data?.pool && <MetasessionCapacityChart history={status.data.history} />}
+      {savedWarmPool && <MetasessionUsagePanel />}
 
       <details className="metapool-model-settings">
         <summary>Provider and model</summary>

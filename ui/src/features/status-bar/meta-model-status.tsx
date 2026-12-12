@@ -1,3 +1,5 @@
+import { useMetasessionHealth } from '../../hooks/use-metasession-health.js';
+import '../settings/metasession-health.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { useMicrosoftSignedIn } from '../../hooks/use-microsoft-identity.js';
@@ -19,6 +21,7 @@ import type {
  */
 export function MetaModelStatus(): JSX.Element | null {
   const api = useApi();
+  const { health } = useMetasessionHealth();
   // The exposed metasession provider tracks the live default (Agency once a
   // Microsoft identity is signed in, Copilot otherwise). Re-read the settings
   // whenever that identity flips so the label never sticks on the pre-sign-in
@@ -140,6 +143,7 @@ export function MetaModelStatus(): JSX.Element | null {
       ? models
       : [{ id: draftModel, label: draftModel }];
 
+  const attention = health && health.state !== 'healthy' ? health : null;
   const warmEnabled = pools?.enabled ?? false;
   const warmLive = warmEnabled ? (pools?.pool?.live ?? 0) : 0;
   const warmSize = warmEnabled ? (pools?.pool?.size ?? 0) : 0;
@@ -152,9 +156,13 @@ export function MetaModelStatus(): JSX.Element | null {
         onClick={() => (open ? setOpen(false) : openPicker())}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="AI model powering the IDE's metasessions — click to change (applies to new metasessions)"
+        title={attention
+          ? `Metasessions: ${attention.message}`
+          : "AI model powering the IDE's metasessions — click to change (applies to new metasessions)"}
       >
-        <span className="statusbar-meta-dot" aria-hidden="true" />
+        {attention
+          ? <span className={`mh-status-dot is-${attention.state}`} role="img" aria-label={`Metasessions ${attention.state}`} />
+          : <span className="statusbar-meta-dot" aria-hidden="true" />}
         {metaModelLabel(settings)}
       </button>
       {open && (

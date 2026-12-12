@@ -1,3 +1,4 @@
+import type { MetaUsageRow } from '../meta/meta-usage-by-service.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { MetaOperation, MetaOperationRepo, MetaOperationSummary } from '../meta/meta-operation-contract.js';
 import { createMetaUsageRepo } from './meta-usage-repo.js';
@@ -76,7 +77,13 @@ function pageLimit(limit: number): void {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('Invalid meta operation page limit');
 }
 
-export function createMetaOperationRepo(db: DatabaseSync): MetaOperationRepo & MetaUsageCaptureRepo {
+/** Operation rows for usage-by-service aggregation (meta/meta-usage-by-service.ts). */
+export interface MetaUsageSource {
+  /** Operations created at or after `fromIso`, newest first, capped at `limit`. */
+  usageRowsSince(fromIso: string, limit: number): MetaUsageRow[];
+}
+
+export function createMetaOperationRepo(db: DatabaseSync): MetaOperationRepo & MetaUsageCaptureRepo & MetaUsageSource {
   const usage = createMetaUsageRepo(db);
   const insert = db.prepare(`INSERT INTO meta_operations(operation_id, ${fields.join(',')})
     VALUES (${['operation_id', ...fields].map(() => '?').join(',')})`);
@@ -210,5 +217,21 @@ export function createMetaOperationRepo(db: DatabaseSync): MetaOperationRepo & M
     deleteByFeature(featureId) { deleteFeature.run(featureId); },
     deleteBySession(sessionId) { deleteSession.run(sessionId); },
     deleteByAutomation(automationId) { deleteAutomation.run(automationId); },
+    usageRowsSince(fromIso, limit) {
+      const rows = db.prepare(`SELECT purpose, label, json_extract(correlation_json, '$.agentId') AS agent_id,
+          state, transport, usage_json, started_at, finished_at FROM meta_operations
+          WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?`).all(fromIso, limit) as unknown as Array<{
+        purpose: string | null; label: string | null; agent_id: string | null; state: MetaUsageRow['state'];
+        transport: MetaUsageRow['transport']; usage_json: string | null; started_at: string | null; finished_at: string | null;
+      }>;
+      return rows.map((row) => {
+        const used = row.usage_json ? JSON.parse(row.usage_json) as { inputTokens?: number; outputTokens?: number; credits?: number } : {};
+        return {
+          purpose: row.purpose, label: row.label, agentId: row.agent_id, state: row.state, transport: row.transport,
+          inputTokens: used.inputTokens ?? 0, outputTokens: used.outputTokens ?? 0, credits: used.credits ?? 0,
+          startedAt: row.started_at, finishedAt: row.finished_at,
+        };
+      });
+    },
   };
 }

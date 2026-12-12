@@ -26,7 +26,6 @@ const RECOVERABLE_SESSION_SIGNALS: readonly string[] = [
   'maximum context length',
   'too many tokens',
   'taking longer than expected to connect',
-  'mcp server',
   'failed to connect to mcp',
   'connection closed',
   'session is corrupted',
@@ -40,6 +39,9 @@ const RECOVERABLE_SESSION_SIGNALS: readonly string[] = [
  * Used only for interactive dev sessions the IDE can safely re-drive.
  */
 export function isRecoverableSessionError(line: string): boolean {
+  if (/auth(?:entication)? (?:fail(?:ure|ed)|unavailable|required)|no .*github emu account|(?:sign[ -]?in|log[ -]?in)/i.test(line)) {
+    return false;
+  }
   if (isTransientProviderFailure(line)) {
     return true;
   }

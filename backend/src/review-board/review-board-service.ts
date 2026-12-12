@@ -1,3 +1,4 @@
+import { MetaSessionsUnavailableError } from '../meta/meta-recovery.js';
 /**
  * Application service backing the Project Review Board page.
  *
@@ -414,6 +415,9 @@ export function createReviewBoardService(
         return parse(await runPromptAttempt(review, attemptPrompt, hooks, signal));
       } catch (error) {
         if (signal?.aborted) throw error;
+        // Metasessions need the user (e.g. to sign in): retrying cannot help,
+        // and the error carries the actions the UI shows.
+        if (error instanceof MetaSessionsUnavailableError) throw error;
         lastError = error;
         attemptPrompt = `${prompt}\n\nYour previous response was rejected: ${errorMessage(error)}\nCorrect that specific error. Return only the requested JSON object. Use exact supplied identities and captured code paths; leave unsupported requirements not-assessed.`;
         if (error instanceof MetaAbortError && error.kind === 'timed_out' && !deps.requireWarm?.()) {
@@ -425,7 +429,7 @@ export function createReviewBoardService(
     try {
       return parse(await runPromptAttempt(review, attemptPrompt, hooks, signal, !deps.requireWarm?.()));
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted || error instanceof MetaSessionsUnavailableError) throw error;
       const cause = errorMessage(error) || errorMessage(lastError);
       throw new ProviderError(
         `The review model could not complete this analysis: ${cause}`,

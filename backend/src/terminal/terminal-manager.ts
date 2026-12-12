@@ -286,6 +286,7 @@ export function createTerminalManager(
       assertLaunchable(session.id);
       deps.executionPolicy?.assertActive(session.provider);
       pty = deps.spawner.spawn({
+        sessionId: session.id,
         command: command.command,
         args: command.args,
         env: spawnEnv,

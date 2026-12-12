@@ -49,4 +49,17 @@ describe('isRecoverableSessionError', () => {
     expect(isRecoverableSessionError('file not found: foo.ts')).toBe(false);
     expect(isRecoverableSessionError('')).toBe(false);
   });
+
+  it('does not call normal MCP startup or missing credentials a recoverable provider failure', () => {
+    for (const line of [
+      'Loaded 10 MCP server(s) from mcp-config.json',
+      'MCP server ready',
+      'Plugin agency-review skipped (authentication unavailable)',
+      'Skipping plugin due to auth failure: run gh auth login',
+      'No Microsoft GitHub EMU account found.',
+      'Begin GitHub sign-in?',
+      'Failed to connect to MCP server: authentication required',
+      'HTTP 503 during sign-in',
+    ]) expect(isRecoverableSessionError(line)).toBe(false);
+  });
 });

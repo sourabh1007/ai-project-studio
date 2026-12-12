@@ -2326,6 +2326,8 @@ export interface MetaSessionLiveTurn {
 
 /** Live status of one warm metasession, for per-session status surfaces. */
 export interface MetaSessionInfo {
+  /** Being replaced; still finishing its turn or exiting. */
+  retiring?: boolean;
   /** Stable id within the pool's lifetime (e.g. `s1`, `s2`). */
   id: string;
   /** What the session is doing right now. */
@@ -2367,6 +2369,12 @@ export interface MetaPoolStat {
   bootFailure?: { sessionId: string; message: string; at: number; consecutive: number; retryInMs: number };
   /** The most recent running session the pool had to replace, and why. */
   lastRetirement?: { sessionId: string; reason: string; at: number };
+  /** Bumped by every restart; recovery uses it to ignore replaced sessions. */
+  generation?: number;
+  /** New work waits while recovery verifies sessions. */
+  held?: boolean;
+  /** Failing sessions are not replaced before this epoch ms (backoff). */
+  replaceHoldUntil?: number;
 }
 
 /** Aggregate warm metasession pool status for the Settings page. */
@@ -2394,6 +2402,67 @@ export interface MetaPoolsStatus {
   model?: string;
   /** The shared warm pool; absent when warm sessions are disabled. */
   pool?: MetaPoolStat;
+  /** Self-healing state; absent until the warm pool has started. */
+  health?: MetaHealth;
+}
+
+export type MetaHealthState = 'healthy' | 'recovering' | 'needs-action' | 'degraded';
+export type MetaRecoveryAction = 'sign-in-github' | 'open-cli-login' | 'retry' | 'restart';
+export type MetaCredentialSource = 'ide-token' | 'provider-default';
+export type MetaFailureKind = 'auth' | 'access' | 'quota' | 'model' | 'timeout' | 'process' | 'unknown';
+
+export interface MetaRecoveryAttempt {
+  source: MetaCredentialSource;
+  at: number;
+  ok: boolean;
+  kind?: MetaFailureKind;
+  summary?: string;
+}
+
+export interface MetaIncident {
+  id: string;
+  kind: MetaFailureKind;
+  summary: string;
+  trigger: 'auto' | 'manual' | 'credential-change' | 'scheduled';
+  openedAt: number;
+  resolvedAt?: number;
+  resolution?: string;
+  attempts: MetaRecoveryAttempt[];
+}
+
+/** How the metasession pool is doing and what (if anything) the user should do. */
+export interface MetaHealth {
+  state: MetaHealthState;
+  since: number;
+  message: string;
+  actions: MetaRecoveryAction[];
+  activeSource: MetaCredentialSource;
+  pinnedSource: 'auto' | MetaCredentialSource;
+  rememberedSource: MetaCredentialSource | null;
+  lastFailure?: { kind: MetaFailureKind; summary: string; at: number };
+  lastSuccessAt?: number;
+  incident?: MetaIncident;
+  incidents: MetaIncident[];
+}
+
+export interface MetaServiceUsage {
+  service: string;
+  turns: number;
+  failed: number;
+  running: number;
+  warm: number;
+  cold: number;
+  inputTokens: number;
+  outputTokens: number;
+  credits: number;
+  avgDurationMs: number | null;
+}
+
+/** Metasession usage grouped by IDE service over a window. */
+export interface MetaUsageSummary {
+  hours: number;
+  services: MetaServiceUsage[];
+  totals: Omit<MetaServiceUsage, 'service' | 'avgDurationMs'>;
 }
 
 /** Runtime meta AI provider/model powering new metasessions (status bar). */

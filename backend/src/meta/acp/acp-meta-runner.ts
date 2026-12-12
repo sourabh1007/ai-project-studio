@@ -7,6 +7,11 @@ const MAX_ACTIVITY_CHARS = 160;
 /** A turn whose whole reply is the CLI's own error line, e.g. "Error: Execution failed: …". */
 const CLI_FAILURE = /^Error: Execution failed: ([^\n]{1,2000})$/;
 
+/** The CLI's own error when a turn's whole reply is one, e.g. `Error: Execution failed: 401`. */
+export function cliFailureMessage(text: string): string | null {
+  return CLI_FAILURE.exec(text.trim())?.[1]?.trim() ?? null;
+}
+
 function clip(value: string): string {
   const text = value.replace(/\s+/g, ' ').trim();
   return text.length <= MAX_ACTIVITY_CHARS
@@ -37,6 +42,11 @@ export interface AcpTurnPool {
 
 export interface AcpMetaRunnerDeps {
   pool: AcpTurnPool;
+  /**
+   * Reports a failure the CLI returned as its reply (`Error: Execution failed: …`)
+   * — the turn completed, so the pool never saw it fail.
+   */
+  onCliFailure?: (message: string, generation: number | undefined) => void;
   /**
    * Mints the session id reported to callers for a warm turn. The ACP path does
    * not write the normal per-session usage file keyed by session id, so this id
@@ -118,10 +128,11 @@ export function createAcpMetaRunner(
       // The CLI reports its own failures (for example "Auto couldn't pick a
       // model") as the turn's reply. Raise them as provider errors so callers
       // show the real cause instead of failing to parse the text as an answer.
-      const cliFailure = CLI_FAILURE.exec(result.text.trim());
-      if (cliFailure) {
+      const message = cliFailureMessage(result.text);
+      if (message !== null) {
         phase?.('failed');
-        throw new ProviderError(`The AI CLI failed: ${cliFailure[1].trim()}`);
+        try { deps.onCliFailure?.(message, result.poolGeneration); } catch { /* reporting must not change the error */ }
+        throw new ProviderError(`The AI CLI failed: ${message}`);
       }
       phase?.('returned');
 
