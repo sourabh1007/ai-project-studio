@@ -179,7 +179,7 @@ import {
   createGithubAuth,
   type GhRunner,
 } from './github-auth/github-auth-service.js';
-import { buildGithubCredentialEnv, metaCredentialEnv, userCredentialValues, type MetaCredentialSource } from './github-auth/github-credential-env.js';
+import { buildGithubCredentialEnv, metaCredentialEnv, userCredentialValues, withGithubAccount, type MetaCredentialSource } from './github-auth/github-credential-env.js';
 import { createMetaRecovery, HEALTH_PROBE_PURPOSE, type MetaRecovery } from './meta/meta-recovery.js';
 import { classifyMetaFailure } from './meta/meta-failure.js';
 import { aggregateMetaUsage } from './meta/meta-usage-by-service.js';
@@ -1447,10 +1447,8 @@ async function main(): Promise<void> {
   // works, external logouts are detected) while sessions still inherit the token
   // from process.env.
   const ghEnvWithoutToken = (): NodeJS.ProcessEnv => {
-    const env = { ...process.env };
-    delete env.GH_TOKEN;
-    delete env.GITHUB_TOKEN;
-    return env;
+    return Object.fromEntries(Object.entries(process.env)
+      .filter(([key]) => !['GH_TOKEN', 'GITHUB_TOKEN'].includes(key.toUpperCase())));
   };
   const ghRun: GhRunner = (args) =>
     new Promise((resolve) => {
@@ -1607,13 +1605,16 @@ async function main(): Promise<void> {
     }
     return result;
   };
-  // Sign out via `gh auth logout`, then immediately clear the propagated
-  // credential from sessions rather than waiting for the hourly refresh.
-  const githubSignOut = async () => {
+  // Clear credentials during sign-out, then restore any remaining default
+  // account without waiting for the background refresh.
+  const githubSignOut = async (login?: string) => {
     const resume = await githubCredentialRefresh.suspend(null);
     try {
-      return await githubAuth.signOut();
-    } finally { resume(); }
+      return await githubAuth.signOut(login);
+    } finally {
+      resume();
+      await refreshGithubCredentialEnv().catch(() => logger.warn('GitHub credential refresh after sign-out failed', {}));
+    }
   };
 
   // Azure DevOps auth, handled the way Visual Studio / Git Credential Manager
@@ -2723,6 +2724,8 @@ async function main(): Promise<void> {
   // reusing the same usage-capture pipeline via session.started/ended events.
   terminalManager = createTerminalManager({
     executionPolicy,
+    environment: (session, env) => withGithubAccount(env, session.githubAccount,
+      (login) => githubCredentialRefresh.run(() => githubAuth.readToken(login))),
     logger,
     spawner: terminalPermissions,
     providers,
@@ -5266,6 +5269,10 @@ async function main(): Promise<void> {
         return agencyBootstrapper.status();
       },
       githubStatus: () => readAccountStatus(githubCredentialRefresh, () => githubAuth.status()),
+      githubAccounts: () => githubCredentialRefresh.run(() => githubAuth.accounts()),
+      validateGithubAccount: async (login) => {
+        await withGithubAccount({}, login, (account) => githubCredentialRefresh.run(() => githubAuth.readToken(account)));
+      },
       githubSignInStart: () => githubCredentialRefresh.run(() => githubDeviceAuth.start()),
       githubSignInPoll,
       githubSignOut,

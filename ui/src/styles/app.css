@@ -8610,6 +8610,12 @@ body.is-resizing .history-pane {
 }
 .terminal-permission-control:hover,
 .terminal-permission-control:focus-visible { color: var(--text); }
+.session-administrator-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--warning);
+}
 .terminal-viewport > .terminal-host { min-width: 0; overflow: hidden; }
 /* Sits inside the console at the right end of the CLI's input line (placed by
    TerminalView), clear of the scrollbar, like a text field's clear button. */
@@ -11757,8 +11763,32 @@ body.is-resizing .history-pane {
 
 .gh-status-wrap {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.gh-accounts {
+  flex: 0 0 100%;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.gh-accounts p {
+  margin: 0;
+}
+
+.gh-account-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gh-account-row > span {
+  flex: 1;
+  overflow-wrap: anywhere;
 }
 
 /* Push the trailing Sign in / Sign out action to the right edge of the row so

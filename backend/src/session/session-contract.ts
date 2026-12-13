@@ -23,6 +23,8 @@ export interface Session {
   /** User-editable display name; null falls back to the ordinal label. */
   name: string | null;
   provider: string;
+  /** Saved github.com login for this session; credentials stay in the native keyring. */
+  githubAccount?: string | null;
   /** Model requested by the user (may be 'auto'). */
   requestedModel: string;
   /** Model actually used, discovered from usage telemetry; null until known. */

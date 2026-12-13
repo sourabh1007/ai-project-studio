@@ -369,6 +369,7 @@ describe('createApiRoutes', () => {
       'get /meta/settings',
       'put /meta/settings',
       'get /agency/status',
+      'get /github/accounts',
       'get /github/status',
       'post /github/signin/start',
       'post /github/signin/poll',

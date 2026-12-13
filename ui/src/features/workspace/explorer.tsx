@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useApi } from '../../app/api-context.js';
+import { SessionPermissionIcon, TerminalPermissions } from '../../components/terminal-permissions.js';
 import { reviewBoardRunStore } from '../review-board-page/review-board-run-store.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { usePersistentState } from '../../hooks/use-persistent-state.js';
@@ -67,6 +68,7 @@ import {
   UsageIcon,
   WarningIcon,
   RefreshIcon,
+  AdministratorIcon,
 } from '../../components/icons.js';
 import { AgentIcon } from '../../agent-host/agent-icon.js';
 import {
@@ -195,6 +197,7 @@ function SessionRow({
   onRename: (name: string) => void | Promise<void>;
   onDelete: () => void;
 }) {
+  const api = useApi();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -204,6 +207,7 @@ function SessionRow({
   );
   const [managingSkills, setManagingSkills] = useState(false);
   const [viewingUsage, setViewingUsage] = useState(false);
+  const [reopeningAdministrator, setReopeningAdministrator] = useState(false);
   const [skillSignal, setSkillSignal] = useState(0);
 
   const dot = sessionDotClass(session.status);
@@ -312,6 +316,7 @@ function SessionRow({
             </span>
           </span>
           <span className="session-name">{name}</span>
+          <SessionPermissionIcon sessionId={session.id} sessionStatus={session.status} client={api} />
         </button>
         <button
           type="button"
@@ -351,6 +356,11 @@ function SessionRow({
             label={`Actions for ${name}`}
             actions={[
               {
+                label: 'Reopen as administrator',
+                icon: <AdministratorIcon />,
+                onSelect: () => setReopeningAdministrator(true),
+              },
+              {
                 label: 'Rename',
                 icon: <PencilIcon />,
                 onSelect: startEditing,
@@ -370,6 +380,9 @@ function SessionRow({
           />
         )}
       </div>
+
+      {reopeningAdministrator && <TerminalPermissions sessionId={session.id} client={api} dialogOnly
+        onClose={() => setReopeningAdministrator(false)} onChanged={onOpen} />}
 
       {managingSkills && (
         <Modal title={`Skills · ${name}`} onClose={() => setManagingSkills(false)}>

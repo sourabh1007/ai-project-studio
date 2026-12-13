@@ -9,9 +9,8 @@ import type { GithubStatus } from '../../lib/types.js';
 import { GithubSignInModal } from './github-signin.js';
 
 /**
- * Sidebar badge showing the IDE's single GitHub login. Authentication is done
- * once (via `gh`/agency) and every spawned session inherits it automatically,
- * so this is a live status indicator rather than a per-session control.
+ * Sidebar badge for the app's default GitHub identity, with management of
+ * independently saved native accounts. Sessions can pin a different account.
  *
  * The status is re-checked on an interval and whenever the window regains
  * focus, so a login/logout that happens outside the IDE is reflected without a
@@ -22,35 +21,39 @@ export function GithubStatusBadge() {
   const [signInOpen, setSignInOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  const accounts = useAsync(() => accountsOpen ? api.listGithubAccounts() : Promise.resolve([]), [accountsOpen]);
   const { data, loading, error, reload } = useAsync<GithubStatus>(
     () => api.getGithubStatus(),
     [],
   );
 
   useEffect(() => {
-    const interval = window.setInterval(reload, 30_000);
-    window.addEventListener('focus', reload);
+    const refresh = () => { reload(); accounts.reload(); };
+    const interval = window.setInterval(refresh, 30_000);
+    window.addEventListener('focus', refresh);
+    window.addEventListener(GITHUB_AUTH_CHANGED_EVENT, refresh);
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener('focus', reload);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener(GITHUB_AUTH_CHANGED_EVENT, refresh);
     };
-  }, [reload]);
+  }, [reload, accounts.reload]);
 
   const authenticated = data?.authenticated ?? false;
   const state = data ? (authenticated ? 'on' : 'off') : loading ? 'checking' : 'off';
 
-  const signOut = async () => {
+  const signOut = async (login: string) => {
     if (signingOut) return;
     setSigningOut(true);
     setSignOutError(null);
     try {
-      const result = await api.githubSignOut();
-      if (result.authenticated) setSignOutError('GitHub sign-out did not complete. Retry signing out.');
+      const result = await api.githubSignOut(login);
+      if (result.authenticated && result.login === login) setSignOutError('GitHub sign-out did not complete. Retry signing out.');
     } catch (err) {
       setSignOutError(err instanceof Error ? err.message : 'GitHub sign-out failed.');
     } finally {
       setSigningOut(false);
-      reload();
       window.dispatchEvent(new Event(GITHUB_AUTH_CHANGED_EVENT));
     }
   };
@@ -75,7 +78,7 @@ export function GithubStatusBadge() {
           error
             ? 'GitHub status could not be checked. Click to retry; existing account state was preserved.'
             : authenticated
-            ? 'Signed in to GitHub. New sessions inherit the current credential; existing sessions may need restarting. Click to re-check.'
+            ? 'Default GitHub account for Studio. Sessions can choose another saved account. Click to re-check.'
             : 'Not signed in. Click “Sign in” to authorize this device, or re-check if you signed in elsewhere.'
         }
       >
@@ -90,13 +93,13 @@ export function GithubStatusBadge() {
         )}
         <span className="gh-status-label">{label}</span>
       </button>
-      {authenticated && (
+      {authenticated && data?.login && (
         <button
           type="button"
           className="az-signin-btn gh-signout-btn"
-          onClick={signOut}
+          onClick={() => void signOut(data.login!)}
           disabled={signingOut}
-          title="Sign out of GitHub on this device"
+          title={`Sign out only ${data.login}. Other accounts remain saved; running processes may retain this account's token until restarted.`}
         >
           {signingOut ? (
             <Spinner size={12} label="Signing out" />
@@ -105,6 +108,25 @@ export function GithubStatusBadge() {
           )}
         </button>
       )}
+      {authenticated && <button type="button" className="az-signin-btn gh-signin-btn"
+        disabled={signingOut} onClick={() => setSignInOpen(true)}>
+        <SignInIcon size={12} /> Add account
+      </button>}
+      <button type="button" className="az-signin-btn" aria-expanded={accountsOpen}
+        onClick={() => setAccountsOpen((open) => !open)}>Manage GitHub accounts</button>
+      {accountsOpen && <section className="gh-accounts" aria-label="Saved GitHub accounts">
+        <p>Choose an account separately in New session. Adding an account may update gh's default, but explicitly selected sessions retain their account.</p>
+        {accounts.loading && <Spinner size={12} label="Checking GitHub accounts" />}
+        {accounts.data?.map((account) => <div className="gh-account-row" key={account.login}>
+          <span>{account.login}{account.active ? ' (gh default)' : ''}</span>
+          <button type="button" className="az-signin-btn" disabled={signingOut}
+            title="Removes only this saved account. Its sessions require signing in again before restarting."
+            onClick={() => void signOut(account.login)}>Sign out {account.login}</button>
+        </div>)}
+        {!accounts.loading && !accounts.error && accounts.data?.length === 0 && <p>No saved GitHub accounts.</p>}
+        {accounts.error && <p role="alert">{accounts.error}</p>}
+        <button type="button" className="az-signin-btn" disabled={accounts.loading} onClick={accounts.reload}>Refresh accounts</button>
+      </section>}
       {!authenticated && !error && state !== 'checking' && (
         <button
           type="button"
@@ -120,7 +142,6 @@ export function GithubStatusBadge() {
           onClose={() => setSignInOpen(false)}
           onAuthenticated={() => {
             setSignInOpen(false);
-            reload();
             window.dispatchEvent(new Event(GITHUB_AUTH_CHANGED_EVENT));
           }}
         />

@@ -1,15 +1,42 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TerminalPermissions } from './terminal-permissions.js';
+import { announceTerminalPermission, SessionPermissionIcon, TerminalPermissions } from './terminal-permissions.js';
 
 const h = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }));
 vi.mock('../lib/api.js', () => ({
   createApiClient: () => ({ getTerminalPermission: h.get, setTerminalPermission: h.set }),
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
-const standard = { mode: 'standard', supported: true, reason: null, switching: false, needsConsent: false };
+const standard = { mode: 'standard' as const, supported: true, reason: null, switching: false, needsConsent: false };
+const client = { getTerminalPermission: h.get, setTerminalPermission: h.set };
 
 describe('terminal permission controls', () => {
+  it('confirms reopening the existing session and announces successful elevation only', async () => {
+    h.get.mockResolvedValue(standard);
+    h.set.mockResolvedValue({ ...standard, mode: 'administrator' });
+    const changed = vi.fn();
+    const closed = vi.fn();
+    render(<><SessionPermissionIcon sessionId="existing" sessionStatus="running" client={client} />
+      <TerminalPermissions sessionId="existing" client={client} dialogOnly onChanged={changed} onClose={closed} /></>);
+    const confirm = screen.getByRole('button', { name: 'Reopen as administrator' });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    expect(h.set).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    expect(await screen.findByRole('img', { name: 'Administrator session' })).toBeInTheDocument();
+    expect(h.set).toHaveBeenCalledWith('existing', 'administrator');
+    expect(changed).toHaveBeenCalledOnce();
+    expect(closed).toHaveBeenCalledOnce();
+  });
+  it('cancels a reopen confirmation without requesting UAC or opening the session', async () => {
+    h.get.mockResolvedValue(standard);
+    const changed = vi.fn();
+    const closed = vi.fn();
+    render(<TerminalPermissions sessionId="existing" client={client} dialogOnly onChanged={changed} onClose={closed} />);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' })));
+    expect(h.set).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    expect(closed).toHaveBeenCalledOnce();
+  });
   it('never requests elevation on mount or opening/cancelling the confirmation dialog', async () => {
     h.get.mockResolvedValue(standard);
     render(<TerminalPermissions sessionId="s1" onChanged={vi.fn()} />);
@@ -19,6 +46,39 @@ describe('terminal permission controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(h.get).toHaveBeenCalledTimes(3));
     expect(h.set).not.toHaveBeenCalled();
+  });
+
+  describe('administrator session indicators', () => {
+    it('shares a permission read between tab and Explorer and updates only the changed session', async () => {
+      h.get.mockResolvedValue({ ...standard, mode: 'administrator' });
+      render(<><SessionPermissionIcon sessionId="s1" sessionStatus="running" client={client} />
+        <SessionPermissionIcon sessionId="s1" sessionStatus="running" client={client} /></>);
+      await waitFor(() => expect(screen.getAllByRole('img', { name: 'Administrator session' })).toHaveLength(2));
+      expect(h.get).toHaveBeenCalledOnce();
+      act(() => announceTerminalPermission('s2', standard));
+      expect(screen.getAllByRole('img', { name: 'Administrator session' })).toHaveLength(2);
+      act(() => announceTerminalPermission('s1', standard));
+      expect(screen.queryByRole('img', { name: 'Administrator session' })).not.toBeInTheDocument();
+    });
+    it('does not overwrite successful elevation with an older permission check', async () => {
+      let finish!: (value: unknown) => void;
+      h.get.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+      render(<SessionPermissionIcon sessionId="s1" sessionStatus="running" client={client} />);
+      await waitFor(() => expect(finish).toBeTypeOf('function'));
+      act(() => announceTerminalPermission('s1', { ...standard, mode: 'administrator' }));
+      await act(async () => finish(standard));
+      expect(screen.getByRole('img', { name: 'Administrator session' })).toBeInTheDocument();
+    });
+    it.each(['expired', 'switching', 'unavailable'])('removes a stale administrator indicator when permissions become %s', async (result) => {
+      h.get.mockResolvedValue({ ...standard, mode: 'administrator' });
+      render(<SessionPermissionIcon sessionId="s1" sessionStatus="running" client={client} />);
+      await screen.findByRole('img', { name: 'Administrator session' });
+      if (result === 'expired') h.get.mockResolvedValue({ ...standard, mode: 'administrator', needsConsent: true });
+      else if (result === 'switching') h.get.mockResolvedValue({ ...standard, mode: 'administrator', switching: true });
+      else h.get.mockRejectedValue(new Error('Backend restarted'));
+      fireEvent(window, new Event('focus'));
+      await waitFor(() => expect(screen.queryByRole('img', { name: 'Administrator session' })).not.toBeInTheDocument());
+    });
   });
   it('requests administrator permission once on explicit confirmation and reconnects only on success', async () => {
     h.get.mockResolvedValue(standard);

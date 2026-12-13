@@ -14,6 +14,7 @@ import { CUSTOM_INSTRUCTIONS_DIRS_ENV } from './bootstrap-instructions.js';
 import { ConflictError } from '../kernel/error-types.js';
 import type { StartupAnswer } from './startup-answers.js';
 import { createActiveProviderPolicy, type ProviderExecutionPolicy } from '../provider/active-provider.js';
+import { withGithubAccount } from '../github-auth/github-credential-env.js';
 
 function fakePtyEnv() {
   const requests: PtySpawnRequest[] = [];
@@ -183,6 +184,7 @@ function makeManager(
   isTransientFailure?: (line: string) => boolean,
   extra: {
     executionPolicy?: ProviderExecutionPolicy;
+    environment?: (session: Session, env: Record<string, string>) => Promise<Record<string, string>>;
     selfRecovery?: {
       enabled: boolean;
       useMetaAnalysis: boolean;
@@ -239,6 +241,7 @@ function makeManager(
   const logger = { error: vi.fn(), warn: vi.fn(), ...(extra.infoLog ? { info: vi.fn() } : {}) };
   const manager = createTerminalManager({
     executionPolicy: extra.executionPolicy,
+    environment: extra.environment,
     startupAnswers: extra.startupAnswers,
     logger,
     spawner: extra.spawner ?? env.spawner,
@@ -299,6 +302,65 @@ function makeManager(
 }
 
 describe('createTerminalManager', () => {
+  it('launches concurrent sessions with their own saved GitHub accounts without changing the app environment', async () => {
+    const original = process.env.GH_TOKEN;
+    const read = vi.fn(async (login: string) => ({ state: 'ready' as const, token: `${login}-token` }));
+    const h = makeManager('', false, undefined, {}, undefined, {
+      environment: (session, env) => withGithubAccount(env, session.githubAccount, read),
+    });
+    await Promise.all([
+      h.manager.getOrLaunch({ ...sampleSession(), githubAccount: 'personal' }),
+      h.manager.getOrLaunch({ ...sampleSession(), id: 'sess-work', githubAccount: 'work_company' }),
+    ]);
+    expect(h.env.requests.map((request) => request.env.GH_TOKEN)).toEqual(['personal-token', 'work_company-token']);
+    expect(h.env.requests.every((request) => request.env.OTEL === sampleSession().usageFilePath)).toBe(true);
+    expect(h.started.map((session) => session.githubAccount)).toEqual(['personal', 'work_company']);
+    expect(process.env.GH_TOKEN).toBe(original);
+  });
+
+  it('re-reads the same pinned account after token rotation when restarting a terminal', async () => {
+    let token = 'original-selected-token';
+    const read = vi.fn(async (_login: string) => ({ state: 'ready' as const, token }));
+    const h = makeManager('', false, undefined, {}, undefined, {
+      environment: (session, env) => withGithubAccount(env, session.githubAccount, read),
+    });
+    const session = { ...sampleSession(), githubAccount: 'work_company' };
+    await h.manager.getOrLaunch(session);
+    token = 'rotated-selected-token';
+    const restarted = h.manager.relaunch(session);
+    h.env.emitExit(0);
+    await restarted;
+    expect(read.mock.calls).toEqual([['work_company'], ['work_company']]);
+    expect(h.env.requests.map((request) => request.env.GH_TOKEN))
+      .toEqual(['original-selected-token', 'rotated-selected-token']);
+    h.env.emitExit(0);
+    expect(await h.manager.waitForIdle(100)).toBe(true);
+  });
+
+  it('refuses to spawn or claim a started session when the selected account is no longer saved', async () => {
+    const h = makeManager('', false, undefined, {}, undefined, {
+      environment: (session, env) => withGithubAccount(env, session.githubAccount, async () => ({ state: 'signed-out' })),
+    });
+    await expect(h.manager.getOrLaunch({ ...sampleSession(), githubAccount: 'work_company' }))
+      .rejects.toMatchObject({ kind: 'auth_required' });
+    expect(h.env.requests).toEqual([]);
+    expect(h.started).toEqual([]);
+  });
+
+  it('does not resurrect a session closed while its account is being resolved', async () => {
+    let finish!: (env: Record<string, string>) => void;
+    const h = makeManager('', false, undefined, {}, undefined, {
+      environment: () => new Promise((resolve) => { finish = resolve; }),
+    });
+    const pending = h.manager.getOrLaunch({ ...sampleSession(), githubAccount: 'work_company' });
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    h.manager.close('sess-1');
+    finish({ GH_TOKEN: 'work-token' });
+    await expect(pending).rejects.toThrow();
+    expect(h.env.requests).toEqual([]);
+    expect(h.started).toEqual([]);
+  });
+
   it('awaits provider-native readiness while retaining exclusive admission and releases failed preparation', async () => {
     let ready!: () => void;
     const policy = createActiveProviderPolicy({

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createTerminalRoutes } from './terminal-controller.js';
 import { createProviderResolver } from '../provider/provider-resolver.js';
 import { createProviderRegistry } from '../provider/provider-registry.js';
@@ -46,7 +46,8 @@ function req(overrides: Partial<HttpRequest> = {}): HttpRequest {
   return { params: {}, query: {}, body: undefined, ...overrides };
 }
 
-function harness(ready = true, persisted?: Session | null, executionPolicy?: ProviderExecutionPolicy, bootstrapReady?: Promise<void>) {
+function harness(ready = true, persisted?: Session | null, executionPolicy?: ProviderExecutionPolicy, bootstrapReady?: Promise<void>,
+  validateGithubAccount?: (login: string) => Promise<void>) {
   const registry = createProviderRegistry();
   registry.register(provider());
   const resolver = createProviderResolver(registry, {
@@ -79,11 +80,45 @@ function harness(ready = true, persisted?: Session | null, executionPolicy?: Pro
     },
     executionPolicy,
     operations,
+    validateGithubAccount,
   });
   return { routes, saved };
 }
 
 describe('terminal-controller', () => {
+  it('pins the explicitly selected personal or enterprise account before persisting a session', async () => {
+    const validate = vi.fn(async () => {});
+    const h = harness(true, undefined, undefined, undefined, validate);
+    const result = await pick(h.routes, 'post', '/features/:featureId/terminal-sessions')(
+      req({ params: { featureId: 'feat-1' }, body: { githubAccount: 'work_company' } }),
+    );
+    expect(result.status).toBe(201);
+    expect(validate).toHaveBeenCalledWith('work_company');
+    expect(h.saved[0].githubAccount).toBe('work_company');
+  });
+
+  it('does not save a session if the selected account cannot be checked or was removed', async () => {
+    const validate = vi.fn(async () => { throw new Error('Account signed out'); });
+    const h = harness(true, undefined, undefined, undefined, validate);
+    const create = pick(h.routes, 'post', '/features/:featureId/terminal-sessions');
+    await expect(create(req({ params: { featureId: 'feat-1' }, body: { githubAccount: 'work_company' } })))
+      .rejects.toThrow('Account signed out');
+    expect(h.saved).toEqual([]);
+    const unsupported = harness();
+    await expect(pick(unsupported.routes, 'post', '/features/:featureId/terminal-sessions')(
+      req({ params: { featureId: 'feat-1' }, body: { githubAccount: 'work_company' } }),
+    )).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(unsupported.saved).toEqual([]);
+  });
+
+  it.each(['', '--user', 'name@example.com', 'user\nother', 'x'.repeat(101)])('rejects invalid account selectors (%s)', async (githubAccount) => {
+    const h = harness();
+    await expect(pick(h.routes, 'post', '/features/:featureId/terminal-sessions')(
+      req({ params: { featureId: 'feat-1' }, body: { githubAccount } }),
+    )).rejects.toMatchObject({ kind: 'validation' });
+    expect(h.saved).toEqual([]);
+  });
+
   const policy = () => createActiveProviderPolicy({
     enabledProviderIds: () => ['copilot', 'claude'],
     isEligible: () => true,

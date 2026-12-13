@@ -233,6 +233,21 @@ describe('feature-repo', () => {
 });
 
 describe('session-repo', () => {
+  it('migrates legacy sessions and persists account selection without storing credentials', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    const repo = createSessionRepo(db);
+    repo.save(session());
+    db.exec('ALTER TABLE sessions DROP COLUMN github_account');
+    applySchema(db);
+    expect(repo.get('s1')).not.toHaveProperty('githubAccount');
+    repo.save(session({ id: 'personal', githubAccount: 'personal' }));
+    repo.save(session({ id: 'work', githubAccount: 'work_company' }));
+    expect(repo.get('work')?.githubAccount).toBe('work_company');
+    expect(repo.listByFeature('f1').map((s) => s.githubAccount)).toEqual(['personal', undefined, 'work_company']);
+    repo.save({ ...repo.get('work')!, status: 'running' });
+    expect(repo.get('work')?.githubAccount).toBe('work_company');
+    db.close();
+  });
   it('upserts, reads and lists by feature', () => {
     const db = createDatabase({ databasePath: ':memory:' });
     const repo = createSessionRepo(db);

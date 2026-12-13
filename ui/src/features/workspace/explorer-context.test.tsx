@@ -78,6 +78,45 @@ const callbacks = {
   onCollapse: vi.fn(),
 };
 
+describe('administrator session actions', () => {
+  beforeEach(() => localStorage.clear());
+  it.each([false, true])('reopens the same session only after administrator approval (cancelled: %s)', async (cancelled) => {
+    const session: Session = {
+      id: 'admin-target', featureId: feature.id, name: 'Admin target', provider: 'agency',
+      requestedModel: '', resolvedModel: null, status: 'running', kind: 'dev', prompt: '',
+      usageFilePath: '', createdAt: feature.createdAt, startedAt: null, endedAt: null, exitCode: null,
+    };
+    const standard = { mode: 'standard' as const, supported: true, reason: null, switching: false, needsConsent: false };
+    const client = { ...api(context('ready', 't')),
+      listSessions: vi.fn().mockResolvedValue([session]), listGroups: vi.fn().mockResolvedValue([]),
+      getFeatureUsage: vi.fn().mockResolvedValue(null),
+      getTerminalPermission: vi.fn().mockResolvedValue(standard),
+      setTerminalPermission: cancelled ? vi.fn().mockRejectedValue(new Error('UAC cancelled'))
+        : vi.fn().mockResolvedValue({ ...standard, mode: 'administrator' }),
+    };
+    const opened = vi.fn();
+    render(<ApiProvider value={client}><Explorer live={initialLiveState} activeSessionId={null} names={{}}
+      {...callbacks} onOpenSession={opened} /></ApiProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: `Expand ${feature.name}` }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Admin target' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reopen as administrator' }));
+    const confirm = screen.getByRole('button', { name: 'Reopen as administrator' });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    expect(client.setTerminalPermission).not.toHaveBeenCalled();
+    expect(opened).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    if (cancelled) {
+      expect(await screen.findByRole('alert')).toHaveTextContent('UAC cancelled');
+      expect(opened).not.toHaveBeenCalled();
+      expect(screen.queryByRole('img', { name: 'Administrator session' })).not.toBeInTheDocument();
+    } else {
+      await screen.findByRole('img', { name: 'Administrator session' });
+      expect(opened).toHaveBeenCalledWith(session, 'Admin target');
+    }
+    expect(client.setTerminalPermission).toHaveBeenCalledWith(session.id, 'administrator');
+  });
+});
+
 describe('locating the active workspace tab', () => {
   it('shows an animated loader without a partial repository tree until both requests finish', async () => {
     let finish!: (features: Feature[]) => void;

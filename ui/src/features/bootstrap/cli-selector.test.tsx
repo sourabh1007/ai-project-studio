@@ -10,13 +10,13 @@ const info: ProviderSelectionInfo = {
   providers: [{ id: 'copilot', installed: true }, { id: 'claude', installed: true }, { id: 'missing', installed: false }],
   blockers: [{ kind: 'terminal', id: 'session', label: 'Interactive terminal' }],
 };
-function mount(initial = info) {
+function mount(initial = info, resumeSession = true) {
   const api = {
     getProviderBootstrap: vi.fn().mockResolvedValue(initial),
     switchProvider: vi.fn().mockResolvedValue({ ...initial, defaultProvider: 'claude', revision: 4 }),
   };
   const close = vi.fn();
-  const view = render(<ApiProvider value={api as unknown as ApiClient}><CliSelector onClose={close} /></ApiProvider>);
+  const view = render(<ApiProvider value={api as unknown as ApiClient}><CliSelector onClose={close} resumeSession={resumeSession} /></ApiProvider>);
   return { api, close, ...view };
 }
 afterEach(cleanup);
@@ -48,6 +48,23 @@ describe('CLI switch confirmation', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Native exit is not confirmed');
     expect(h.close).not.toHaveBeenCalled();
     expect(h.api.getProviderBootstrap).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets a pending session form retain control of when its terminal opens', async () => {
+    const changed = vi.fn();
+    window.addEventListener(PROVIDER_CHANGED, changed);
+    try {
+      const h = mount(info, false);
+      fireEvent.click(await screen.findByRole('button', { name: 'Use Claude Code' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Stop CLI work and switch' }));
+      await waitFor(() => expect(h.close).toHaveBeenCalledTimes(1));
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect((changed.mock.calls[0][0] as CustomEvent).detail).toMatchObject({
+        defaultProvider: 'claude', resumeSession: false,
+      });
+    } finally {
+      window.removeEventListener(PROVIDER_CHANGED, changed);
+    }
   });
 
   it('rejects an unconfirmed response and coalesces repeated confirmation clicks', async () => {

@@ -245,7 +245,7 @@ it('reveals collapsed review siblings during keyboard navigation and preserves t
   await waitFor(() => expect(within(strip).getByRole('tab', { selected: true })).toHaveFocus());
 });
 
-function mount(state: WorkspaceTabsState, client = createClient(), providerSwitch: { providerId: string; nonce: number } | null = null) {
+function mount(state: WorkspaceTabsState, client = createClient(), providerSwitch: { providerId: string; nonce: number; resumeSession?: boolean } | null = null) {
   window.localStorage.setItem('cw-workspace-tabs', JSON.stringify(state));
   const view = render(
     <ApiProvider value={client as unknown as ApiClient}>
@@ -282,6 +282,17 @@ it('creates an empty compatible session when no matching native conversation exi
   );
   expect(client.createTerminalSession).toHaveBeenCalledTimes(1);
   expect(client.deleteSession).not.toHaveBeenCalled();
+});
+
+it('does not open a terminal when CLI selection is owned by a pending new-session form', async () => {
+  const client = createClient();
+  mount({ tabs: [featureTab(leaf)], activeId: `feature:${leaf.id}`, splitId: null }, client, {
+    providerId: 'claude', nonce: 2, resumeSession: false,
+  });
+  await act(async () => {});
+  expect(client.createTerminalSession).not.toHaveBeenCalled();
+  expect(stored().activeId).toBe(`feature:${leaf.id}`);
+  expect(screen.queryByText('Terminal new-compatible')).not.toBeInTheDocument();
 });
 
 it('defers session creation without a current feature and preserves inactive provider tabs as history', async () => {
@@ -329,6 +340,39 @@ it('shows recorded session details on demand without inventing model or exit inf
   expect(details).toHaveTextContent('Not reported');
   expect(details).toHaveTextContent('copilot');
   expect(details).toHaveTextContent('Recorded status');
+  expect(details).toHaveTextContent('CLI/default credentials');
+});
+
+it('shows administrator icons and reopens the existing tab only after explicit permission confirmation', async () => {
+  const standard = { mode: 'standard' as const, supported: true, reason: null, switching: false, needsConsent: false };
+  const client = { ...createClient(),
+    getTerminalPermission: vi.fn(async () => standard),
+    setTerminalPermission: vi.fn(async () => ({ ...standard, mode: 'administrator' as const })),
+  };
+  mount({ tabs: [sessionTab], activeId: sessionTab.id, splitId: null }, client);
+  await screen.findByText('Terminal session');
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Child session' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Reopen as administrator' }));
+  const confirm = screen.getByRole('button', { name: 'Reopen as administrator' });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  expect(client.setTerminalPermission).not.toHaveBeenCalled();
+  fireEvent.click(confirm);
+  expect(await screen.findByRole('img', { name: 'Administrator session' })).toBeInTheDocument();
+  expect(client.setTerminalPermission).toHaveBeenCalledWith(childSession.id, 'administrator');
+  expect(client.createTerminalSession).not.toHaveBeenCalled();
+  expect(stored().tabs).toHaveLength(1);
+  expect(stored().activeId).toBe(sessionTab.id);
+});
+
+it('shows the pinned account rather than the app default in recorded session details', async () => {
+  const selected = { ...childSession, githubAccount: 'work_company' };
+  const client = createClient();
+  client.listSessions.mockResolvedValue([selected]);
+  mount({ tabs: [{ ...sessionTab, session: selected }], activeId: sessionTab.id, splitId: null }, client);
+  await screen.findByText('Terminal session');
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Child session' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Session details' }));
+  expect(screen.getByRole('dialog', { name: 'Session details' })).toHaveTextContent('work_company');
 });
 
 it('opens the PR preview beside the console from the right panel, keeping the console active', async () => {

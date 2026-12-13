@@ -19,6 +19,7 @@ function makeClient(overrides: Partial<ApiClient>): ApiClient {
       .fn<() => Promise<GithubStatus>>()
       .mockResolvedValue({ authenticated: false } as GithubStatus),
     githubSignOut: vi.fn().mockResolvedValue({ authenticated: false }),
+    listGithubAccounts: vi.fn().mockResolvedValue([]),
     githubSignInStart: vi.fn().mockResolvedValue(startCode),
     githubSignInPoll: vi.fn().mockResolvedValue({ status: 'pending' }),
     ...overrides,
@@ -43,6 +44,7 @@ describe('GithubStatusBadge', () => {
     renderBadge(client);
     expect(await screen.findByText('GitHub · octocat')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add account' })).toBeEnabled();
   });
 
   it('signs out and re-checks status', async () => {
@@ -55,26 +57,48 @@ describe('GithubStatusBadge', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(githubSignOut).toHaveBeenCalledTimes(1));
+    expect(githubSignOut).toHaveBeenCalledWith('octocat');
     // Reload re-queries the status after signing out.
     await waitFor(() =>
       expect(getGithubStatus.mock.calls.length).toBeGreaterThan(1),
     );
   });
 
-  it('shows a sign-in prompt and opens the device-code modal', async () => {
+  it('manages both saved accounts and signs out only the selected account', async () => {
+    const listGithubAccounts = vi.fn().mockResolvedValue([
+      { login: 'personal', active: true }, { login: 'work_company', active: false },
+    ]);
+    const githubSignOut = vi.fn(async () => {
+      listGithubAccounts.mockResolvedValue([{ login: 'personal', active: true }]);
+      return { authenticated: true, login: 'personal' };
+    });
+    renderBadge(makeClient({
+      getGithubStatus: vi.fn().mockResolvedValue({ authenticated: true, login: 'personal' }),
+      listGithubAccounts, githubSignOut,
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Manage GitHub accounts' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out work_company' }));
+    await waitFor(() => expect(githubSignOut).toHaveBeenCalledWith('work_company'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Sign out work_company' })).toBeNull());
+    expect(screen.getByRole('button', { name: 'Sign out personal' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([false, true])('opens the device-code flow without requiring logout (already signed in: %s)', async (authenticated) => {
     const client = makeClient({
       getGithubStatus: vi
         .fn<() => Promise<GithubStatus>>()
-        .mockResolvedValue({ authenticated: false } as GithubStatus),
+        .mockResolvedValue({ authenticated, login: authenticated ? 'personal' : null }),
     });
     vi.spyOn(window, 'open').mockReturnValue(null);
     renderBadge(client);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
+    fireEvent.click(await screen.findByRole('button', { name: authenticated ? 'Add account' : 'Sign in' }));
     expect(
       await screen.findByRole('heading', { name: 'Sign in to GitHub' }),
     ).toBeTruthy();
     expect(client.githubSignInStart).toHaveBeenCalledTimes(1);
+    expect(client.githubSignOut).not.toHaveBeenCalled();
     vi.restoreAllMocks();
   });
 

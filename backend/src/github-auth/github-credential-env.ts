@@ -1,3 +1,6 @@
+import { credentialFromRead, type CredentialRead } from '../kernel/credential-read.js';
+import { AuthRequiredError, ConfigError } from '../kernel/error-types.js';
+
 /**
  * Builds the environment that lets non-interactive `git` operations against
  * github.com authenticate with a single GitHub token — with no credential
@@ -30,6 +33,39 @@ export function buildGithubCredentialEnv(
     GIT_CONFIG_KEY_1: 'credential.https://github.com.helper',
     GIT_CONFIG_VALUE_1:
       '!f() { echo username=x-access-token; echo "password=${GITHUB_TOKEN}"; }; f',
+  };
+}
+
+/** An explicit account overrides only this child's GitHub credentials. */
+export async function withGithubAccount(
+  env: Record<string, string>,
+  login: string | null | undefined,
+  readToken: (login: string) => Promise<CredentialRead>,
+): Promise<Record<string, string>> {
+  if (!login) return env;
+  const token = credentialFromRead(await readToken(login));
+  if (!token) {
+    throw new AuthRequiredError(`GitHub account '${login}' is signed out. Add that account again before opening this session.`, 'github',
+      { code: 'github_account_signed_out' });
+  }
+  const inheritedCount = Object.entries(env).find(([key]) => key.toUpperCase() === 'GIT_CONFIG_COUNT')?.[1];
+  const count = Number(inheritedCount ?? 0);
+  if (!Number.isSafeInteger(count) || count < 0 || count > 1024) {
+    throw new ConfigError('Inherited Git configuration is invalid; the selected GitHub account was not applied.');
+  }
+  const overridden = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST', 'GIT_CONFIG_COUNT', 'GIT_TERMINAL_PROMPT'];
+  const next = Object.fromEntries(Object.entries(env).filter(([key]) => !overridden.includes(key.toUpperCase())));
+  return {
+    ...next,
+    GH_TOKEN: token,
+    GITHUB_TOKEN: token,
+    GH_HOST: 'github.com',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_COUNT: String(count + 2),
+    [`GIT_CONFIG_KEY_${count}`]: 'credential.https://github.com.helper',
+    [`GIT_CONFIG_VALUE_${count}`]: '',
+    [`GIT_CONFIG_KEY_${count + 1}`]: 'credential.https://github.com.helper',
+    [`GIT_CONFIG_VALUE_${count + 1}`]: buildGithubCredentialEnv(token).GIT_CONFIG_VALUE_1,
   };
 }
 

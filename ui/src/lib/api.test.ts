@@ -2118,6 +2118,21 @@ describe('createApiClient', () => {
     expect(calls[0][1]?.method).toBe('POST');
   });
 
+  it('lists saved GitHub accounts and targets sign-out without replacing the other account', async () => {
+    const accounts = [{ login: 'personal', active: true }, { login: 'work_company', active: false }];
+    const { fetchImpl, calls } = mockFetch(jsonResponse(accounts));
+    const client = createApiClient({ fetchImpl });
+    expect(await client.listGithubAccounts()).toEqual(accounts);
+    expect(calls[0][0]).toBe('/api/github/accounts');
+    await client.githubSignOut('work_company');
+    expect(calls[1][1]?.body).toBe(JSON.stringify({ login: 'work_company' }));
+  });
+
+  it('reports an invalid account-list response instead of crashing the account picker', async () => {
+    const { fetchImpl } = mockFetch(jsonResponse({}));
+    await expect(createApiClient({ fetchImpl }).listGithubAccounts()).rejects.toThrow('unexpected response');
+  });
+
   it('surfaces the server error message on ApiError', async () => {
     const { fetchImpl } = mockFetch(
       jsonResponse({ error: { message: 'no access to org' } }, 403),

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SessionRepo } from '../session/session-repo-port.js';
 import type { TerminalPermissions } from '../terminal/terminal-permissions.js';
+import type { ProviderExecutionPolicy } from '../provider/active-provider.js';
 import type { Route } from './http-contract.js';
 import { parseInput } from './request-validation.js';
 
@@ -12,6 +13,7 @@ const switchSchema = z.object({
 export function createTerminalPermissionRoutes(deps: {
   sessions: SessionRepo;
   permissions?: TerminalPermissions;
+  executionPolicy?: ProviderExecutionPolicy;
 }): Route[] {
   return [
     {
@@ -42,7 +44,14 @@ export function createTerminalPermissionRoutes(deps: {
         if (!deps.permissions || session.scope === 'internal') {
           return { status: 409, body: { error: { kind: 'conflict', message: 'Only interactive user sessions can switch permissions.' } } };
         }
-        return { status: 200, body: await deps.permissions.switch(session.id, input.mode, req.signal) };
+        const permit = deps.executionPolicy?.acquire(session.provider, {
+          kind: 'terminal-permission', id: session.id, label: 'Changing session permissions',
+        });
+        try {
+          return { status: 200, body: await deps.permissions.switch(session.id, input.mode, req.signal) };
+        } finally {
+          permit?.release();
+        }
       },
     },
   ];

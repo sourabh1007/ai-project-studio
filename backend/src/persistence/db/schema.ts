@@ -185,6 +185,7 @@ const CORE_TABLES: readonly TableSchema[] = [
     id TEXT PRIMARY KEY,
     feature_id TEXT NOT NULL,
     provider TEXT NOT NULL,
+    github_account TEXT,
     requested_model TEXT NOT NULL,
     resolved_model TEXT,
     status TEXT NOT NULL,
@@ -1048,6 +1049,7 @@ const ADDED_COLUMNS: readonly {
 }[] = [
   { table: 'retained_usage', column: 'usd_estimate', schema: 'usage', ddl: 'ALTER TABLE usage.retained_usage ADD COLUMN usd_estimate REAL' },
   { table: 'sessions', column: 'name', ddl: 'ALTER TABLE sessions ADD COLUMN name TEXT' },
+  { table: 'sessions', column: 'github_account', ddl: 'ALTER TABLE sessions ADD COLUMN github_account TEXT' },
   {
     table: 'sessions',
     column: 'group_id',

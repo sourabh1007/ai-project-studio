@@ -7,6 +7,7 @@ import { withOperationKey } from '../../lib/operation-keys.js';
 import { createSessionNameStore } from '../../lib/session-names.js';
 import { featureColor } from '../../lib/feature-color.js';
 import { PaneResizer } from '../../components/pane-resizer.js';
+import { SessionPermissionIcon, TerminalPermissions } from '../../components/terminal-permissions.js';
 import { formatDateTime } from '../../lib/format.js';
 import { ApiProvider, useApi } from '../../app/api-context.js';
 import { useStartupPending } from '../../app/desktop-lifecycle.js';
@@ -151,7 +152,7 @@ export function WorkspaceView({
   reopen?: { tab: PoppableTab; label: string; nonce: number } | null;
   launch?: { intent: WorkspaceLaunchIntent; nonce: number } | null;
   onLaunchConsumed?: () => void;
-  providerSwitch?: { providerId: string; nonce: number } | null;
+  providerSwitch?: { providerId: string; nonce: number; resumeSession?: boolean } | null;
   onMonitoringOrigin?: (restore: () => void, key: string) => void;
 }) {
   const nameStore = useMemo(
@@ -193,6 +194,7 @@ export function WorkspaceView({
   // Full screen normally shows one tab; a split full screen keeps the console and its session view side by side.
   const [fullscreenSplit, setFullscreenSplit] = useState(false);
   const [sessionDetailsId, setSessionDetailsId] = useState<string | null>(null);
+  const [administratorSession, setAdministratorSession] = useState<Session | null>(null);
   const [terminalDiagnosticsId, setTerminalDiagnosticsId] = useState<string | null>(null);
   const detailsTab = tabs.find((tab) => tab.id === sessionDetailsId);
   const explorerOpen = fullscreen ? fullscreenLeftOpen : sidebarOpen;
@@ -256,7 +258,7 @@ export function WorkspaceView({
   const pendingSessions = useRef(new Map<string, Session>());
   const recentConsoles = useRef<string[]>([]);
   useEffect(() => {
-    if (!providerSwitch) return;
+    if (!providerSwitch || providerSwitch.resumeSession === false) return;
     let cancelled = false;
     setSwitchError(null);
     if (switchWork.current?.nonce !== providerSwitch.nonce) {
@@ -1101,10 +1103,20 @@ export function WorkspaceView({
       </div>}
       {switchError && <p role="alert">{switchError}</p>}
       {fullscreenError && <p role="alert" className="workspace-fullscreen-error">{fullscreenError}</p>}
+      {administratorSession && <TerminalPermissions sessionId={administratorSession.id} client={api} dialogOnly
+        onClose={() => setAdministratorSession(null)}
+        onChanged={() => setTabState((state) => {
+          const existing = state.tabs.find((tab) => tab.kind === 'session' && tab.session.id === administratorSession.id);
+          return existing ? activateWorkspaceTab(state, existing.id) : openWorkspaceTab(state, {
+            kind: 'session', id: administratorSession.id, session: administratorSession,
+            label: administratorSession.name ?? 'Session',
+          });
+        })} />}
       {detailsTab?.kind === 'session' && <Modal title="Session details" onClose={() => setSessionDetailsId(null)}>
         <dl className="clarity-details-grid">
           <dt>Session ID</dt><dd>{detailsTab.session.id}</dd>
           <dt>Provider</dt><dd>{detailsTab.session.provider}</dd>
+          <dt>GitHub account</dt><dd>{detailsTab.session.githubAccount ?? 'CLI/default credentials'}</dd>
           <dt>Recorded status</dt><dd>{detailsTab.session.status}</dd>
           <dt>Requested model</dt><dd>{detailsTab.session.requestedModel || 'Provider default'}</dd>
           <dt>Resolved model</dt><dd>{detailsTab.session.resolvedModel || 'Not reported'}</dd>
@@ -1213,6 +1225,8 @@ export function WorkspaceView({
                     className={`tab-dot tab-dot-${tab.kind}`}
                     aria-hidden="true"
                   />
+                  {tab.kind === 'session' && <SessionPermissionIcon sessionId={tab.session.id}
+                    sessionStatus={tab.session.status} client={api} />}
                   <span className="tab-label-text">
                     {tabDisplayLabel(tab)}
                   </span>
@@ -1337,6 +1351,11 @@ export function WorkspaceView({
                 </button>
                 {orderedTabs[index]?.kind === 'session' && <>
                   <button type="button" role="menuitem" className="tab-context-item" onClick={() => {
+                    const tab = orderedTabs[index];
+                    if (tab?.kind === 'session') setAdministratorSession(tab.session);
+                    setTabMenu(null);
+                  }}>Reopen as administrator</button>
+                  <button type="button" role="menuitem" className="tab-context-item" onClick={() => {
                     tabButtons.current.get(menuTabId)?.focus();
                     setSessionDetailsId(menuTabId); setTabMenu(null);
                   }}>Session details</button>
@@ -1408,6 +1427,8 @@ export function WorkspaceView({
                 <span className="pane-header-label">
                   {tabDisplayLabel(active)}
                 </span>
+                {active.kind === 'session' && <SessionPermissionIcon sessionId={active.session.id}
+                  sessionStatus={active.session.status} client={api} />}
               </div>
             )}
             <div className="pane-content">
@@ -1468,6 +1489,8 @@ export function WorkspaceView({
                 <span className="pane-header-label">
                   {tabDisplayLabel(splitTab)}
                 </span>
+                {splitTab.kind === 'session' && <SessionPermissionIcon sessionId={splitTab.session.id}
+                  sessionStatus={splitTab.session.status} client={api} />}
                 <button
                   type="button"
                   className="pane-header-close"

@@ -85,6 +85,7 @@ import {
   Search,
   Send,
   Settings2,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -149,6 +150,7 @@ export const PlusIcon = makeIcon(Plus);
 export const LocateIcon = makeIcon(LocateFixed);
 export const TrashIcon = makeIcon(Trash2);
 export const WarningIcon = makeIcon(AlertTriangle);
+export const AdministratorIcon = makeIcon(ShieldCheck);
 export const ImportIcon = makeIcon(Download);
 export const CheckIcon = makeIcon(Check);
 export const CloseIcon = makeIcon(X);

@@ -17,6 +17,7 @@ export interface SessionFactoryDeps {
 export interface BuildSessionInput {
   featureId: string;
   provider: string;
+  githubAccount?: string;
   requestedModel: string;
   kind: SessionKind;
   scope?: SessionScope;
@@ -39,6 +40,7 @@ export function createSessionFactory(
         featureId: input.featureId,
         name: null,
         provider: input.provider,
+        ...(input.githubAccount ? { githubAccount: input.githubAccount } : {}),
         requestedModel: input.requestedModel,
         resolvedModel: null,
         status: 'created',

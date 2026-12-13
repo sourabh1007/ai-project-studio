@@ -35,7 +35,7 @@ import { OPEN_TOOL_OWNER_EVENT } from './features/settings/tools-section.js';
 import { ViewSkeleton } from './components/view-skeleton.js';
 import { useMicrosoftIdentitySync } from './hooks/use-microsoft-identity.js';
 import { CliSelector } from './features/bootstrap/cli-selector.js';
-import { CLI_SHORTCUT_CHANGED, CLI_SHORTCUT_KEY, PROVIDER_CHANGED, PROVIDER_PREFERENCES_CHANGED, cliShortcutBinding, cliShortcutLabel, isCliShortcut, ownsCliShortcut, type CliShortcut } from './lib/provider-selection.js';
+import { CLI_SHORTCUT_CHANGED, CLI_SHORTCUT_KEY, PROVIDER_CHANGED, PROVIDER_PREFERENCES_CHANGED, cliShortcutBinding, cliShortcutLabel, isCliShortcut, ownsCliShortcut, type CliShortcut, type ProviderSelectionChange } from './lib/provider-selection.js';
 import type { ProviderSelectionInfo } from './lib/api.js';
 
 // Heavy views are code-split so the initial bundle stays small. Each view is
@@ -170,12 +170,14 @@ export function App() {
   const [networkOpen, setNetworkOpen] = useState(false);
   const [cliOpen, setCliOpen] = useState(false);
   const [cliShortcut, setCliShortcut] = usePersistentState<CliShortcut>(CLI_SHORTCUT_KEY, 'l', { validate: isCliShortcut });
-  const [providerSwitch, setProviderSwitch] = useState<{ providerId: string; nonce: number } | null>(null);
+  const [providerSwitch, setProviderSwitch] = useState<{ providerId: string; nonce: number; resumeSession?: boolean } | null>(null);
   const shortcutBindings = useMemo(() => [...SHORTCUT_BINDINGS, ...cliShortcutBinding(cliShortcut)], [cliShortcut]);
   useEffect(() => {
     const changed = (event: Event) => {
-      const info = (event as CustomEvent<ProviderSelectionInfo>).detail;
-      setProviderSwitch((previous) => ({ providerId: info.defaultProvider, nonce: (previous?.nonce ?? 0) + 1 }));
+      const info = (event as CustomEvent<ProviderSelectionChange>).detail;
+      setProviderSwitch((previous) => ({
+        providerId: info.defaultProvider, nonce: (previous?.nonce ?? 0) + 1, resumeSession: info.resumeSession,
+      }));
       setView('workspace');
     };
     const shortcutChanged = (event: Event) => {

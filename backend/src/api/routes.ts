@@ -56,7 +56,7 @@ import type {
   DeviceCodeStart,
   DevicePollResult,
 } from '../github-auth/github-device-auth.js';
-import { createGithubRoutes } from './github-controller.js';
+import { createGithubRoutes, type GithubControllerDeps } from './github-controller.js';
 import type {
   AzureDevOpsStatus,
   AzureTarget,
@@ -159,6 +159,7 @@ import type { FeatureGroupsRepo } from '../feature-tree/feature-groups-repo-port
 export interface ApiRoutesDeps {
   /** Durable client operation keys making feature/session/agent creates idempotent. */
   operations: ClientOperations;
+  validateGithubAccount?: (login: string) => Promise<void>;
   resources?: HealthControllerDeps['resources'];
   appResources?: ResourcesService;
   /** Optional read-only active-session debugger supplied by the composition root. */
@@ -277,12 +278,13 @@ export interface ApiRoutesDeps {
   agencyStatus: () => AgencyStatus;
   /** Reports the IDE's current GitHub authentication status. */
   githubStatus: () => Promise<GithubAuthStatus>;
+  githubAccounts?: GithubControllerDeps['githubAccounts'];
   /** Begins an in-app GitHub device-flow sign-in. */
   githubSignInStart: () => Promise<DeviceCodeStart>;
   /** Polls an in-app GitHub device-flow sign-in for completion. */
   githubSignInPoll: (deviceCode: string) => Promise<DevicePollResult>;
   /** Logs the IDE's GitHub account out and returns the resulting status. */
-  githubSignOut: () => Promise<GithubAuthStatus>;
+  githubSignOut: (login?: string) => Promise<GithubAuthStatus>;
   /** Reports whether GCM has a cached Azure DevOps credential for a target. */
   azureStatus: (target: AzureTarget) => Promise<AzureDevOpsStatus>;
   /** Triggers an interactive Azure DevOps sign-in and caches the credential. */
@@ -384,8 +386,11 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
       config: deps.sessionConfig,
       bootstrap: deps.sessionBootstrap,
       operations: deps.operations,
+      validateGithubAccount: deps.validateGithubAccount,
     }),
-    ...createTerminalPermissionRoutes({ sessions: deps.sessions, permissions: deps.terminalPermissions }),
+    ...createTerminalPermissionRoutes({
+      sessions: deps.sessions, permissions: deps.terminalPermissions, executionPolicy: deps.executionPolicy,
+    }),
     ...createProviderRoutes({
       registry: deps.providers, bootstrapInfo: deps.providerBootstrapInfo,
       microsoftSignedIn: deps.microsoftSignedIn,
@@ -494,6 +499,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
     ...createAgencyRoutes({ agencyStatus: deps.agencyStatus }),
     ...createGithubRoutes({
       githubStatus: deps.githubStatus,
+      githubAccounts: deps.githubAccounts,
       githubSignInStart: deps.githubSignInStart,
       githubSignInPoll: deps.githubSignInPoll,
       githubSignOut: deps.githubSignOut,

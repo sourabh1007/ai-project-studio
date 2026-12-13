@@ -157,6 +157,11 @@ export interface GithubStatus {
   login: string | null;
 }
 
+export interface GithubAccount {
+  login: string;
+  active: boolean;
+}
+
 export interface AzureDevOpsStatus {
   authenticated: boolean;
   account: string | null;
@@ -1449,6 +1454,7 @@ export interface Session {
   featureId: string;
   name: string | null;
   provider: string;
+  githubAccount?: string | null;
   requestedModel: string;
   resolvedModel: string | null;
   status: SessionStatus;
@@ -2495,6 +2501,7 @@ export interface StartSessionInput {
 
 export interface StartTerminalSessionInput {
   providerId?: string;
+  githubAccount?: string;
   model?: string;
   kind?: SessionKind;
   /** Optional task prompt auto-sent when the terminal is first opened. */

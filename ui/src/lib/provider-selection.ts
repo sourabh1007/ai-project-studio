@@ -20,7 +20,11 @@ export function cliShortcutLabel(key: CliShortcut, platform: string): string {
   return key === 'off' ? 'Shortcut disabled' : `${/mac/i.test(platform) ? 'Cmd' : 'Ctrl'}+Shift+${key.toUpperCase()}`;
 }
 
-export function announceProvider(info: ProviderSelectionInfo): void {
+export interface ProviderSelectionChange extends ProviderSelectionInfo {
+  resumeSession?: boolean;
+}
+
+export function announceProvider(info: ProviderSelectionChange): void {
   window.dispatchEvent(new CustomEvent(PROVIDER_CHANGED, { detail: info }));
 }
 

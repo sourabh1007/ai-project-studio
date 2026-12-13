@@ -35,7 +35,8 @@ export const CREDENTIAL_STORES: readonly CredentialStore[] = [
     backing: 'GitHub CLI keyring (OS credential store)',
     description:
       'Tokens are issued and held by the `gh` CLI in the OS keyring. The app ' +
-      'reads a token on demand for API calls and never writes it to its own storage.',
+      'reads tokens on demand for API calls or an explicitly selected session account. ' +
+      'Only account usernames, never tokens, are persisted with sessions.',
     managedByApp: false,
   },
   {
@@ -52,8 +53,8 @@ export const CREDENTIAL_STORES: readonly CredentialStore[] = [
     name: 'GitHub Copilot',
     backing: 'Copilot CLI',
     description:
-      'Authentication is handled entirely by the Copilot CLI using its own ' +
-      'credential storage; the app does not see or store the credential.',
+      'The Copilot CLI owns native sign-in and credential storage. Studio can pass ' +
+      'a selected gh account token to a session but never persists native Copilot credentials.',
     managedByApp: false,
   },
   {

@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, cleanup, act, fireEvent } from '@testing-library/react';
-vi.mock('./terminal-permissions.js', () => ({ TerminalPermissions: () => null }));
+import { render, cleanup, act, fireEvent, waitFor } from '@testing-library/react';
+vi.mock('./terminal-permissions.js', () => ({
+  TerminalPermissions: () => null,
+  TERMINAL_PERMISSION_CHANGED: 'studio:terminal-permission-changed',
+}));
 
 // Shared holder captured across the hoisted vi.mock factory and the test body.
 const h = vi.hoisted(() => ({
@@ -241,6 +244,20 @@ describe('TerminalView scrollback repaint', () => {
     const input = () => ws.send.mock.calls.map(([raw]) => JSON.parse(raw)).filter((frame) => frame.type === 'input');
     return { view, term, ws, paste, input };
   }
+
+  it('reconnects only its own terminal after a confirmed permission change from session actions', async () => {
+    render(<TerminalView sessionId="s1" />);
+    const original = h.ws! as MockWebSocket;
+    act(() => window.dispatchEvent(new CustomEvent('studio:terminal-permission-changed', {
+      detail: { sessionId: 'another-session' },
+    })));
+    expect(h.ws).toBe(original);
+    act(() => window.dispatchEvent(new CustomEvent('studio:terminal-permission-changed', {
+      detail: { sessionId: 's1' },
+    })));
+    await waitFor(() => expect(h.ws).not.toBe(original));
+    expect(original.close).toHaveBeenCalledOnce();
+  });
 
   it('uses one clear-input icon without a toolbar or connected-status row, sending no interrupt or submission', () => {
     const view = render(<TerminalView sessionId="s1" />);

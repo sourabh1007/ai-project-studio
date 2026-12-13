@@ -1,16 +1,14 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import { ApiError, createApiClient } from '../../lib/api.js';
 import type { Session } from '../../lib/types.js';
 import { NewSessionForm } from './new-session-form.js';
+import { announceProvider } from '../../lib/provider-selection.js';
 
 function mount(selectionRequired = false, unavailable = false) {
   const api = createApiClient();
-  vi.spyOn(api, 'listProviders').mockResolvedValue([
-    { id: 'copilot', installed: true },
-    { id: 'claude', installed: true },
-  ]);
+  vi.spyOn(api, 'listGithubAccounts').mockResolvedValue([]);
   const bootstrap = vi.spyOn(api, 'getProviderBootstrap').mockResolvedValue({
     defaultProvider: 'copilot', selectionRequired,
     providers: [{ id: 'copilot', installed: true }, { id: 'claude', installed: true }],
@@ -18,7 +16,7 @@ function mount(selectionRequired = false, unavailable = false) {
   if (unavailable) bootstrap.mockRejectedValue(new Error('CLI status unavailable'));
   const create = vi.spyOn(api, 'createTerminalSession').mockRejectedValue(new Error('Blocked by active CLI policy.'));
   render(<ApiProvider value={api}><NewSessionForm featureId="feature" onCreated={vi.fn()} onCancel={vi.fn()} /></ApiProvider>);
-  return { bootstrap, create };
+  return { api, bootstrap, create };
 }
 
 afterEach(cleanup);
@@ -46,11 +44,112 @@ describe('New session active CLI', () => {
     expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled();
     expect(h.create).not.toHaveBeenCalled();
   });
+
+  it('rechecks selection before creating a session and preserves the draft and administrator choice', async () => {
+    const h = mount();
+    await ready();
+    fireEvent.change(promptBox(), { target: { value: 'keep my task' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Run as administrator/ }));
+    h.bootstrap.mockResolvedValue({
+      defaultProvider: 'copilot', selectionRequired: true,
+      providers: [{ id: 'copilot', installed: true }],
+    });
+    const permission = vi.spyOn(h.api, 'setTerminalPermission');
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose an active CLI provider');
+    expect(h.create).not.toHaveBeenCalled();
+    expect(permission).not.toHaveBeenCalled();
+    expect(promptBox()).toHaveValue('keep my task');
+    expect(screen.getByRole('checkbox', { name: /Run as administrator/ })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Choose active CLI' })).toBeEnabled();
+  });
+
+  it('recovers missing selection through explicit CLI confirmation without submitting the draft', async () => {
+    const h = mount(true);
+    await screen.findByText(/Select and install an active CLI/);
+    fireEvent.change(promptBox(), { target: { value: 'keep my task' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Run as administrator/ }));
+    const selected = {
+      defaultProvider: 'agency', selectionRequired: false, revision: 1,
+      providers: [{ id: 'agency', installed: true }],
+    };
+    h.bootstrap.mockResolvedValue({ ...selected, selectionRequired: true, revision: 0 });
+    const switchProvider = vi.spyOn(h.api, 'switchProvider').mockImplementation(async () => {
+      h.bootstrap.mockResolvedValue(selected);
+      return selected;
+    });
+    h.create.mockResolvedValue({ ...made, provider: 'agency' });
+    const permission = vi.spyOn(h.api, 'setTerminalPermission').mockResolvedValue({
+      mode: 'administrator', supported: true, reason: null, switching: false, needsConsent: false,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Choose active CLI' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Use Agency' }));
+    expect(switchProvider).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Stop CLI work and switch' }), { key: 'Enter', ctrlKey: true });
+    expect(h.create).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop CLI work and switch' }));
+    await ready();
+    expect(switchProvider).toHaveBeenCalledWith({ providerId: 'agency', remember: false, expectedRevision: 0 });
+    expect(h.create).not.toHaveBeenCalled();
+    expect(permission).not.toHaveBeenCalled();
+    expect(promptBox()).toHaveValue('keep my task');
+    expect(screen.getByRole('checkbox', { name: /Run as administrator/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    await waitFor(() => expect(h.create).toHaveBeenCalledWith('feature',
+      { providerId: 'agency', kind: 'dev', prompt: 'keep my task' }, expect.any(Object)));
+    await waitFor(() => expect(permission).toHaveBeenCalledWith('s1', 'administrator'));
+  });
+
+  it('refreshes a stale selection after a concurrent backend rejection', async () => {
+    const h = mount();
+    await ready();
+    h.create.mockImplementation(async () => {
+      h.bootstrap.mockResolvedValue({
+        defaultProvider: 'copilot', selectionRequired: true, providers: [{ id: 'copilot', installed: true }],
+      });
+      throw new ApiError(409, 'Choose an active CLI provider before starting work', 'provider_selection_required');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose an active CLI provider');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled());
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires review rather than silently creating with a different CLI selected during launch', async () => {
+    const h = mount();
+    await ready();
+    h.bootstrap.mockResolvedValue({
+      defaultProvider: 'claude', selectionRequired: false, providers: [{ id: 'claude', installed: true }],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The active CLI changed');
+    expect(h.create).not.toHaveBeenCalled();
+    await ready();
+    h.create.mockResolvedValue(made);
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    await waitFor(() => expect(h.create).toHaveBeenCalledWith('feature',
+      { providerId: 'claude', kind: 'dev' }, expect.any(Object)));
+  });
+
+  it.each(['focus', 'selection'])('refreshes eligibility after %s changes and blocks an unavailable provider', async (event) => {
+    const h = mount();
+    await ready();
+    const info = {
+      defaultProvider: 'copilot', selectionRequired: false, providers: [{ id: 'copilot', installed: false }],
+    };
+    h.bootstrap.mockResolvedValue(info);
+    if (event === 'selection') act(() => announceProvider(info));
+    else fireEvent(window, new Event('focus'));
+    await screen.findByText(/Select and install an active CLI/);
+    expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled();
+    expect(h.create).not.toHaveBeenCalled();
+  });
 });
 
 function mountForm(over: { onCreated?: (s: Session) => void; onCancel?: () => void } = {}) {
   const api = createApiClient();
-  vi.spyOn(api, 'listProviders').mockResolvedValue([{ id: 'copilot', installed: true }]);
+  vi.spyOn(api, 'listGithubAccounts').mockResolvedValue([]);
   vi.spyOn(api, 'getProviderBootstrap').mockResolvedValue({
     defaultProvider: 'copilot', selectionRequired: false, providers: [{ id: 'copilot', installed: true }],
   });
@@ -60,9 +159,69 @@ function mountForm(over: { onCreated?: (s: Session) => void; onCancel?: () => vo
   const view = render(<ApiProvider value={api}><NewSessionForm featureId="feature" onCreated={onCreated} onCancel={onCancel} /></ApiProvider>);
   return { api, create, onCreated, onCancel, view };
 }
-const made = { id: 's1' } as Session;
+const made = { id: 's1', provider: 'copilot' } as Session;
 const promptBox = () => screen.getByRole('textbox', { name: /Initial prompt/ });
 const ready = () => waitFor(() => expect(screen.getByRole('button', { name: 'Open session' })).not.toBeDisabled());
+
+describe('New session GitHub accounts', () => {
+  const saved = [{ login: 'personal', active: true }, { login: 'work_company', active: false }];
+  const picker = () => screen.getByRole('combobox', { name: 'GitHub account for this session' });
+  async function loadAccounts(h: ReturnType<typeof mountForm>) {
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh GitHub accounts' })).toBeEnabled());
+    vi.mocked(h.api.listGithubAccounts).mockResolvedValue(saved);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh GitHub accounts' }));
+    await screen.findByRole('option', { name: 'work_company' });
+  }
+
+  it.each(['personal', 'work_company'])('pins %s explicitly without signing out or changing the native default', async (login) => {
+    const h = mountForm();
+    await loadAccounts(h);
+    const signOut = vi.spyOn(h.api, 'githubSignOut');
+    expect(picker()).toHaveValue('');
+    fireEvent.change(picker(), { target: { value: login } });
+    h.create.mockResolvedValue({ ...made, githubAccount: login });
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    await waitFor(() => expect(h.onCreated).toHaveBeenCalledWith({ ...made, githubAccount: login }));
+    expect(h.create).toHaveBeenCalledWith('feature',
+      { providerId: 'copilot', githubAccount: login, kind: 'dev' }, expect.any(Object));
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it('retains the selected account across administrator consent failure and reuses the same session', async () => {
+    const h = mountForm();
+    await loadAccounts(h);
+    fireEvent.change(picker(), { target: { value: 'work_company' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Run as administrator/ }));
+    h.create.mockResolvedValue({ ...made, githubAccount: 'work_company' });
+    const permission = vi.spyOn(h.api, 'setTerminalPermission')
+      .mockRejectedValueOnce(new Error('UAC cancelled'))
+      .mockResolvedValue({ mode: 'administrator', supported: true, reason: null, switching: false, needsConsent: false });
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    await screen.findByRole('alert');
+    expect(picker()).toHaveValue('work_company');
+    expect(picker()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    await waitFor(() => expect(h.onCreated).toHaveBeenCalledTimes(1));
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(permission).toHaveBeenCalledTimes(2);
+  });
+
+  it('never silently substitutes the personal account when the selected enterprise account disappears', async () => {
+    const h = mountForm();
+    await loadAccounts(h);
+    fireEvent.change(picker(), { target: { value: 'work_company' } });
+    vi.mocked(h.api.listGithubAccounts).mockResolvedValue([saved[0]]);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh GitHub accounts' }));
+    await screen.findByText(/Add or recheck work_company/);
+    expect(picker()).toHaveValue('work_company');
+    expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled();
+    expect(h.create).not.toHaveBeenCalled();
+    fireEvent.change(picker(), { target: { value: '' } });
+    await ready();
+  });
+});
 
 describe('New session administrator consent', () => {
   it('starts as administrator only when explicitly selected and does not open the terminal until consent succeeds', async () => {
@@ -93,8 +252,39 @@ describe('New session administrator consent', () => {
     expect(screen.getByText(/Retry reuses that session/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
     await waitFor(() => expect(permission).toHaveBeenCalledTimes(2));
-    expect(h.create).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(1));
     expect(h.onCreated).not.toHaveBeenCalled();
+  });
+
+  it('pins a created session to its original CLI while provider selection is repaired', async () => {
+    const h = mountForm();
+    h.create.mockResolvedValue(made);
+    const permission = vi.spyOn(h.api, 'setTerminalPermission')
+      .mockRejectedValueOnce(new Error('UAC cancelled'))
+      .mockResolvedValue({ mode: 'administrator', supported: true, reason: null, switching: false, needsConsent: false });
+    await ready();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Run as administrator/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    await screen.findByRole('alert');
+    const other = {
+      defaultProvider: 'claude', selectionRequired: false, providers: [{ id: 'claude', installed: true }],
+    };
+    vi.mocked(h.api.getProviderBootstrap).mockResolvedValue(other);
+    act(() => announceProvider(other));
+    await screen.findByText(/This session belongs to copilot/);
+    expect(screen.getByRole('combobox', { name: 'Provider' })).toHaveValue('copilot');
+    expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled();
+    expect(permission).toHaveBeenCalledTimes(1);
+    const restored = {
+      defaultProvider: 'copilot', selectionRequired: false, providers: [{ id: 'copilot', installed: true }],
+    };
+    vi.mocked(h.api.getProviderBootstrap).mockResolvedValue(restored);
+    act(() => announceProvider(restored));
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    await waitFor(() => expect(h.onCreated).toHaveBeenCalledWith(made));
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(permission).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -124,7 +314,7 @@ describe('New session prompt and keyboard UX', () => {
     fireEvent.keyDown(promptBox(), { key: 'Enter', metaKey: true });
     fireEvent.keyDown(promptBox(), { key: 'Enter', ctrlKey: true });
     fireEvent.keyDown(promptBox(), { key: 'Enter', ctrlKey: true, repeat: true });
-    expect(h.create).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(1));
     expect(h.create).toHaveBeenCalledWith('feature', { providerId: 'copilot', kind: 'dev' }, { operationKey: expect.stringMatching(/^op-/) });
     expect(promptBox()).toHaveAttribute('readonly');
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
@@ -167,6 +357,7 @@ describe('New session prompt and keyboard UX', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
     fireEvent.keyDown(promptBox(), { key: 'Escape' });
     expect(h.onCancel).not.toHaveBeenCalled();
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(1));
     h.view.unmount();
     resolve(made);
     await waitFor(() => expect(h.onCreated).toHaveBeenCalledWith(made));
@@ -178,9 +369,24 @@ describe('New session prompt and keyboard UX', () => {
     h.create.mockReturnValue(new Promise<Session>((_, r) => { reject = r; }));
     await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(1));
     h.view.unmount();
     reject(new Error('late'));
     await new Promise((r) => setTimeout(r, 0));
+    expect(h.onCreated).not.toHaveBeenCalled();
+  });
+
+  it('does not create a session if the form closes during the provider recheck', async () => {
+    const h = mountForm();
+    await ready();
+    let resolve!: (value: Awaited<ReturnType<typeof h.api.getProviderBootstrap>>) => void;
+    vi.mocked(h.api.getProviderBootstrap).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    h.view.unmount();
+    await act(async () => resolve({
+      defaultProvider: 'copilot', selectionRequired: false, providers: [{ id: 'copilot', installed: true }],
+    }));
+    expect(h.create).not.toHaveBeenCalled();
     expect(h.onCreated).not.toHaveBeenCalled();
   });
 });

@@ -1,16 +1,84 @@
 import { useEffect, useRef, useState } from 'react';
-import { createApiClient } from '../lib/api.js';
+import { createApiClient, type ApiClient } from '../lib/api.js';
 import { Button, ErrorText, Modal } from './ui.js';
+import { AdministratorIcon } from './icons.js';
 
 type Status = Awaited<ReturnType<ReturnType<typeof createApiClient>['getTerminalPermission']>>;
+type PermissionClient = Pick<ApiClient, 'getTerminalPermission' | 'setTerminalPermission'>;
+export const TERMINAL_PERMISSION_CHANGED = 'studio:terminal-permission-changed';
+type PermissionChange = { sessionId: string; status: Status };
+const permissionReads = new WeakMap<PermissionClient, Map<string, Promise<Status>>>();
 
-export function TerminalPermissions({ sessionId, onChanged }: {
+export function announceTerminalPermission(sessionId: string, status: Status): void {
+  window.dispatchEvent(new CustomEvent<PermissionChange>(TERMINAL_PERMISSION_CHANGED, { detail: { sessionId, status } }));
+}
+
+function readPermission(client: PermissionClient, sessionId: string): Promise<Status> {
+  let reads = permissionReads.get(client);
+  if (!reads) { reads = new Map(); permissionReads.set(client, reads); }
+  const existing = reads.get(sessionId);
+  if (existing) return existing;
+  const requests = reads;
+  const request = Promise.resolve().then(() => client.getTerminalPermission(sessionId)).finally(() => {
+    if (requests.get(sessionId) === request) requests.delete(sessionId);
+  });
+  reads.set(sessionId, request);
+  return request;
+}
+
+export function SessionPermissionIcon({ sessionId, sessionStatus, client }: {
+  sessionId: string;
+  sessionStatus: string;
+  client: PermissionClient;
+}) {
+  const [status, setStatus] = useState<Status | null>(null);
+  useEffect(() => {
+    let active = true;
+    let revision = 0;
+    setStatus(null);
+    const refresh = () => {
+      const expected = ++revision;
+      void readPermission(client, sessionId).then(
+        (value) => { if (active && expected === revision) setStatus(value); },
+        () => { if (active && expected === revision) setStatus(null); },
+      );
+    };
+    const changed = (event: Event) => {
+      const { detail } = event as CustomEvent<PermissionChange>;
+      if (detail?.sessionId !== sessionId) return;
+      revision++;
+      permissionReads.get(client)?.delete(sessionId);
+      setStatus(detail.status);
+    };
+    refresh();
+    const timer = sessionStatus === 'running' || sessionStatus === 'created'
+      ? window.setInterval(refresh, 30_000) : undefined;
+    window.addEventListener('focus', refresh);
+    window.addEventListener(TERMINAL_PERMISSION_CHANGED, changed);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener(TERMINAL_PERMISSION_CHANGED, changed);
+    };
+  }, [client, sessionId, sessionStatus]);
+  if (status?.mode !== 'administrator' || status.needsConsent || status.switching) return null;
+  return <span className="session-administrator-icon" role="img" aria-label="Administrator session"
+    title="Administrator session: this terminal and its tools have administrator access">
+    <AdministratorIcon size={14} />
+  </span>;
+}
+
+export function TerminalPermissions({ sessionId, onChanged, client, dialogOnly = false, onClose }: {
   sessionId: string;
   onChanged(): void;
+  client?: PermissionClient;
+  dialogOnly?: boolean;
+  onClose?(): void;
 }) {
-  const [api] = useState(() => createApiClient());
+  const [api] = useState(() => client ?? createApiClient());
   const [status, setStatus] = useState<Status | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(dialogOnly);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -25,6 +93,11 @@ export function TerminalPermissions({ sessionId, onChanged }: {
     return () => { active = false; };
   }, [api, sessionId, open]);
   const administrator = status?.mode === 'administrator';
+  function close() {
+    if (pendingRef.current) return;
+    setOpen(false);
+    onClose?.();
+  }
   async function change(mode: 'standard' | 'administrator') {
     if (pendingRef.current || !status?.supported) return;
     pendingRef.current = true;
@@ -33,7 +106,9 @@ export function TerminalPermissions({ sessionId, onChanged }: {
     try {
       const next = await api.setTerminalPermission(sessionId, mode);
       setStatus(next);
+      announceTerminalPermission(sessionId, next);
       setOpen(false);
+      onClose?.();
       onChanged();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -43,12 +118,12 @@ export function TerminalPermissions({ sessionId, onChanged }: {
     }
   }
   return <>
-    <button type="button" className="terminal-permission-control"
+    {!dialogOnly && <button type="button" className="terminal-permission-control"
       title={administrator ? 'This session has administrator access' : 'Change OS permissions for this session only'}
       onClick={() => setOpen(true)}>
       {administrator ? 'Administrator session' : 'Session permissions'}
-    </button>
-    {open && <Modal title="Session permissions" onClose={() => { if (!pending) setOpen(false); }} size="md">
+    </button>}
+    {open && <Modal title="Session permissions" onClose={close} size="md">
       <p>Current permission: <strong>{administrator ? 'Administrator' : status ? 'Standard' : 'Checking...'}</strong>.</p>
       <p>Changing permissions restarts only this session&apos;s CLI. Running commands are interrupted and unsent input is not replayed. The app and other sessions are not elevated.</p>
       <p>Administrator access lets this session and its tools change protected system files and settings. Windows will ask for UAC approval. Studio never collects your Windows password.</p>
@@ -57,7 +132,9 @@ export function TerminalPermissions({ sessionId, onChanged }: {
       {pending && <p role="status">Waiting for Windows approval and session restart. Cancelling UAC keeps the current terminal.</p>}
       <ErrorText error={error} />
       <div className="modal-actions">
-        <Button variant="secondary" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button>
+        <Button variant="secondary" disabled={pending} onClick={close}>Cancel</Button>
+        {dialogOnly ? <Button disabled={!status?.supported || pending || status.switching}
+          onClick={() => void change('administrator')}>Reopen as administrator</Button> : <>
         {administrator && status?.needsConsent && <Button
           disabled={!status.supported || pending || status.switching} onClick={() => void change('administrator')}>
           Run this session as administrator
@@ -66,6 +143,7 @@ export function TerminalPermissions({ sessionId, onChanged }: {
           onClick={() => void change(administrator ? 'standard' : 'administrator')}>
           {administrator ? 'Switch to standard permissions' : 'Run this session as administrator'}
         </Button>
+        </>}
       </div>
     </Modal>}
   </>;

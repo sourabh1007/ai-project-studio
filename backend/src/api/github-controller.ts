@@ -1,4 +1,6 @@
-import type { GithubAuthStatus } from '../github-auth/github-auth-service.js';
+import { GITHUB_LOGIN_PATTERN, type GithubAccount, type GithubAuthStatus } from '../github-auth/github-auth-service.js';
+import { z } from 'zod';
+import { parseInput } from './request-validation.js';
 import type {
   DeviceCodeStart,
   DevicePollResult,
@@ -7,12 +9,13 @@ import type { Route } from './http-contract.js';
 
 export interface GithubControllerDeps {
   githubStatus: () => Promise<GithubAuthStatus>;
+  githubAccounts?: () => Promise<GithubAccount[]>;
   /** Begins a device-flow sign-in and returns the code to show the user. */
   githubSignInStart: () => Promise<DeviceCodeStart>;
   /** Polls once for device-flow completion. */
   githubSignInPoll: (deviceCode: string) => Promise<DevicePollResult>;
   /** Logs the IDE's GitHub account out and returns the resulting status. */
-  githubSignOut: () => Promise<GithubAuthStatus>;
+  githubSignOut: (login?: string) => Promise<GithubAuthStatus>;
 }
 
 /**
@@ -22,6 +25,13 @@ export interface GithubControllerDeps {
  */
 export function createGithubRoutes(deps: GithubControllerDeps): Route[] {
   return [
+    {
+      method: 'get',
+      path: '/github/accounts',
+      handler: async () => deps.githubAccounts
+        ? { status: 200, body: await deps.githubAccounts() }
+        : { status: 503, body: { error: { kind: 'unavailable', message: 'Saved GitHub accounts are unavailable.' } } },
+    },
     {
       method: 'get',
       path: '/github/status',
@@ -56,10 +66,10 @@ export function createGithubRoutes(deps: GithubControllerDeps): Route[] {
     {
       method: 'post',
       path: '/github/signout',
-      handler: async () => ({
-        status: 200,
-        body: await deps.githubSignOut(),
-      }),
+      handler: async (req) => {
+        const input = parseInput(z.object({ login: z.string().trim().regex(GITHUB_LOGIN_PATTERN).optional() }), req.body ?? {});
+        return { status: 200, body: await deps.githubSignOut(input.login) };
+      },
     },
   ];
 }

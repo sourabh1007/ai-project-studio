@@ -12,6 +12,7 @@ interface SessionRow {
   id: string;
   feature_id: string;
   provider: string;
+  github_account: string | null;
   requested_model: string;
   resolved_model: string | null;
   status: string;
@@ -37,6 +38,7 @@ function mapSession(row: SessionRow): Session {
     featureId: row.feature_id,
     name: row.name,
     provider: row.provider,
+    ...(row.github_account ? { githubAccount: row.github_account } : {}),
     requestedModel: row.requested_model,
     resolvedModel: row.resolved_model,
     status: row.status as SessionStatus,
@@ -69,7 +71,7 @@ function intOrNull(value: number | null | undefined): number | null {
 }
 
 /** Session columns, with `prompt` resolved to the full text kept in `session_prompts` when it was too long to store inline. */
-const FULL_COLUMNS = `s.id, s.feature_id, s.provider, s.requested_model, s.resolved_model, s.status, s.kind, s.scope,
+const FULL_COLUMNS = `s.id, s.feature_id, s.provider, s.github_account, s.requested_model, s.resolved_model, s.status, s.kind, s.scope,
   COALESCE(p.prompt, s.prompt) AS prompt, s.usage_file_path, s.created_at, s.started_at, s.ended_at, s.exit_code, s.name,
   s.group_id, s.order_index, s.seq, s.worktree_path, s.branch`;
 
@@ -79,14 +81,15 @@ export function createSessionRepo(db: DatabaseSync): SessionRepo {
     `INSERT INTO sessions
       (id, feature_id, provider, requested_model, resolved_model, status, kind,
        scope, prompt, usage_file_path, created_at, started_at, ended_at, exit_code, name,
-       group_id, order_index, worktree_path, branch, seq)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+       group_id, order_index, worktree_path, branch, github_account, seq)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
        CASE WHEN ? = 'feature'
          THEN (SELECT COALESCE(MAX(seq), 0) + 1 FROM sessions WHERE scope = 'feature')
          ELSE NULL END)
      ON CONFLICT(id) DO UPDATE SET
        feature_id = excluded.feature_id,
        provider = excluded.provider,
+       github_account = excluded.github_account,
        requested_model = excluded.requested_model,
        resolved_model = excluded.resolved_model,
        status = excluded.status,
@@ -158,6 +161,7 @@ export function createSessionRepo(db: DatabaseSync): SessionRepo {
         intOrNull(session.orderIndex) ?? 0,
         textOrNull(session.worktreePath),
         textOrNull(session.branch),
+        textOrNull(session.githubAccount),
         // Scope again for the seq CASE: hidden (internal) sessions get a NULL
         // ordinal so they never consume a user-visible "Session #N"; only
         // feature-scoped sessions advance the displayed sequence.

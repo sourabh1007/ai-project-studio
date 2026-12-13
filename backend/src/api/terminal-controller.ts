@@ -8,9 +8,12 @@ import { parseInput } from './request-validation.js';
 import type { SessionBootstrap } from '../session-bootstrap/session-bootstrap.js';
 import type { ProviderExecutionPolicy } from '../provider/active-provider.js';
 import type { ClientOperations } from '../client-operations/client-operations-contract.js';
+import { AppError } from '../kernel/error-types.js';
+import { GITHUB_LOGIN_PATTERN } from '../github-auth/github-auth-service.js';
 
 const createTerminalSessionSchema = z.object({
   providerId: z.string().min(1).optional(),
+  githubAccount: z.string().trim().regex(GITHUB_LOGIN_PATTERN).optional(),
   model: z.string().min(1).optional(),
   kind: z.enum(['dev', 'meta']).optional(),
   /**
@@ -30,6 +33,7 @@ export interface TerminalControllerDeps {
   bootstrap: Pick<SessionBootstrap, 'assertFeatureReady'>;
   executionPolicy?: ProviderExecutionPolicy;
   operations: ClientOperations;
+  validateGithubAccount?: (login: string) => Promise<void>;
 }
 
 /**
@@ -54,6 +58,10 @@ export function createTerminalRoutes(deps: TerminalControllerDeps): Route[] {
               kind: 'session', id: `preparing:${featureId}`, label: 'Preparing an interactive session',
             });
             try {
+              if (input.githubAccount) {
+                if (!deps.validateGithubAccount) throw new AppError('unavailable', 'Per-session GitHub accounts are unavailable.');
+                await deps.validateGithubAccount(input.githubAccount);
+              }
               const kind = input.kind ?? deps.config.defaultKind;
               if (kind === 'dev') {
                 await deps.bootstrap.assertFeatureReady(featureId);
@@ -65,6 +73,7 @@ export function createTerminalRoutes(deps: TerminalControllerDeps): Route[] {
               const session = deps.factory.build({
                 featureId,
                 provider: selection.provider.id,
+                githubAccount: input.githubAccount,
                 requestedModel: selection.model,
                 kind,
                 prompt: input.prompt ?? '',

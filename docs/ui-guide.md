@@ -14,6 +14,14 @@ not the desktop or backend. Tools spawned by that session inherit administrator
 rights. Switching back to standard permissions restarts only that CLI; running
 commands are interrupted and unsent input is never replayed.
 
+Elevated sessions show a shield icon beside their name in Explorer, workspace
+tabs and split-pane headers. Its tooltip says **Administrator session**. The
+indicator follows current permissions, disappears after switching to standard
+or losing the administrator host, and does not mark other sessions elevated.
+Use the session's **Actions → Reopen as administrator** in Explorer or its tab
+actions to reopen the existing session with confirmation and UAC, without
+creating another session. Cancel keeps its existing permissions and terminal.
+
 UAC cancellation, denial and timeout leave an existing terminal running. An
 authenticated, bounded named pipe carries the terminal's environment, input,
 output and resize events; provider credentials are not placed in process arguments.
@@ -24,7 +32,15 @@ request; reconnects, recovery and app restarts never silently open UAC. App
 restart resets the choice to standard. A cancelled new-session launch retains
 its session record, and Retry reuses it rather than creating a duplicate.
 
-Interactive Agency sessions remove the IDE-injected GitHub token and Git helper
+New session rechecks the active CLI before creating a record or requesting UAC.
+If selection is missing or unavailable, **Choose active CLI** opens the existing
+confirmed selector without discarding the prompt or administrator choice.
+CLI changes and window focus refresh stale form state; no provider is silently
+activated or substituted during launch.
+Choosing a CLI from this form does not automatically open another console:
+**Open session** retains control of the prompt and requested permissions.
+
+By default, interactive Agency sessions remove the IDE-injected GitHub token and Git helper
 overrides while retaining user-supplied values, native Agency credentials,
 profile paths and telemetry. Headless credential-source settings are unchanged.
 Agency company plugins can require an enterprise managed GitHub account distinct
@@ -32,6 +48,37 @@ from the personal account used by Studio. If that account is not saved locally,
 complete Agency's native sign-in prompt; passing a personal token cannot grant
 company access. Authentication failures and ordinary MCP startup messages are not
 classified as temporary provider failures.
+
+## Multiple GitHub accounts
+
+Use **Add account** or **Manage GitHub accounts** beside the GitHub identity,
+or **Add GitHub account** in New session, to keep personal and enterprise managed
+accounts signed in together. Device sign-in saves another native `gh` account;
+it does not sign out the existing accounts. Verify the account shown on GitHub's
+browser approval page. Adding an account may change `gh`'s default account,
+which remains Studio's account for repository/PR APIs and background work.
+
+In **New session → GitHub account for this session**, explicitly choose a saved
+login. Its username, never its token, is persisted with the session and shown in
+**Session details**. Each terminal obtains that account's token using
+`gh auth token --user`; concurrent sessions never switch `gh`'s default or
+overwrite one another's credential environment. The choice survives reconnects,
+recovery and permission restarts, including administrator sessions. A failed
+UAC attempt retains both the account choice and the original session record.
+
+**CLI/default credentials** preserves the previous provider-native behavior.
+An explicit account instead supplies that session's GitHub tools and Git with
+its selected token; CLI-specific authentication, billing identity, company SSO
+and organization authorization may still require native sign-in. Account
+selection does not change Git commit author configuration or grant additional
+repository permissions.
+
+Sign-out targets one account, leaving the others saved. Removing or losing an
+explicitly selected account prevents its session from launching again; Studio
+never substitutes another login. Running processes can retain credentials until
+they exit, and native `gh` logout may revoke their token. Sign the same account
+back in before reopening its sessions, or create a new session with another
+account. Studio does not modify the identity of an already-created session.
 
 ## Desktop startup
 

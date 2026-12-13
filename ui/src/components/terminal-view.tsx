@@ -58,7 +58,7 @@ import { resolveTerminalScheme, terminalTheme } from '../lib/terminal-schemes.js
 import { resizeWithoutReflow } from '../lib/terminal-reflow.js';
 import { CURSOR_SETTLED_SHOW, createCursorSettleGate } from '../lib/terminal-cursor.js';
 import { clearControlRow } from '../lib/terminal-prompt-anchor.js';
-import { TerminalPermissions } from './terminal-permissions.js';
+import { TerminalPermissions, TERMINAL_PERMISSION_CHANGED } from './terminal-permissions.js';
 
 type ThemeMode = 'light' | 'dark';
 /** Minimum gap between interaction-driven re-sends of the console size. */
@@ -226,6 +226,15 @@ export function TerminalView({
   appearanceRef.current = appearance;
   const [connectionStatus, setConnectionStatus] = useState<{ state: TerminalState; notice: string }>({ state: 'connecting', notice: '' });
   const [connectionAttempt, setConnectionAttempt] = useState(0);
+  useEffect(() => {
+    const changed = (event: Event) => {
+      if ((event as CustomEvent<{ sessionId: string }>).detail?.sessionId === sessionId) {
+        setConnectionAttempt((value) => value + 1);
+      }
+    };
+    window.addEventListener(TERMINAL_PERMISSION_CHANGED, changed);
+    return () => window.removeEventListener(TERMINAL_PERMISSION_CHANGED, changed);
+  }, [sessionId]);
   const [worktreeSelection, setWorktreeSelection] = useState<{
     choices: Extract<ServerMessage, { type: 'worktree-selection' }>['choices'];
     respond(choiceId: string | null): void;
@@ -1518,7 +1527,7 @@ export function TerminalView({
   }, [sessionId, connectionAttempt, inputTrace]);
 
   return <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-    <TerminalPermissions sessionId={sessionId} onChanged={() => setConnectionAttempt((value) => value + 1)} />
+    <TerminalPermissions sessionId={sessionId} onChanged={() => undefined} />
     {worktreeSelection && <Modal title="Choose a task worktree" onClose={() => worktreeSelection.respond(null)} size="md">
       <p>This feature has multiple task checkouts. Choose one for this session. The choice is saved for future reconnects.</p>
       {worktreeSelection.choices.map((choice) => <p key={choice.id}>

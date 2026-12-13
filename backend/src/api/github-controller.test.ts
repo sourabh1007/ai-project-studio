@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { createGithubRoutes } from './github-controller.js';
+import { describe, it, expect, vi } from 'vitest';
+import { createGithubRoutes, type GithubControllerDeps } from './github-controller.js';
 import type { HttpRequest, Route } from './http-contract.js';
 
 function pick(routes: Route[], method: string, path: string) {
@@ -14,7 +14,7 @@ function req(overrides: Partial<HttpRequest> = {}): HttpRequest {
   return { params: {}, query: {}, body: undefined, ...overrides };
 }
 
-function routes() {
+function routes(overrides: Partial<GithubControllerDeps> = {}) {
   return createGithubRoutes({
     githubStatus: () =>
       Promise.resolve({ authenticated: true, login: 'octocat' }),
@@ -34,10 +34,30 @@ function routes() {
       ),
     githubSignOut: () =>
       Promise.resolve({ authenticated: false, login: null }),
+    ...overrides,
   });
 }
 
 describe('github-controller', () => {
+  it('returns saved account metadata and reports unsupported account storage rather than an empty success', async () => {
+    const accounts = [{ login: 'personal', active: true }, { login: 'work_company', active: false }];
+    expect(await pick(routes({ githubAccounts: async () => accounts }), 'get', '/github/accounts')(req()))
+      .toEqual({ status: 200, body: accounts });
+    expect((await pick(routes(), 'get', '/github/accounts')(req())).status).toBe(503);
+  });
+
+  it('targets sign-out to the selected account while allowing another account to remain authenticated', async () => {
+    const githubSignOut = vi.fn(async () => ({ authenticated: true, login: 'personal' }));
+    expect(await pick(routes({ githubSignOut }), 'post', '/github/signout')(
+      req({ body: { login: 'work_company' } }),
+    )).toEqual({ status: 200, body: { authenticated: true, login: 'personal' } });
+    expect(githubSignOut).toHaveBeenCalledWith('work_company');
+    await expect(pick(routes({ githubSignOut }), 'post', '/github/signout')(
+      req({ body: { login: '--all' } }),
+    )).rejects.toMatchObject({ kind: 'validation' });
+    expect(githubSignOut).toHaveBeenCalledTimes(1);
+  });
+
   it('returns the current GitHub auth status', async () => {
     const result = await pick(routes(), 'get', '/github/status')(req());
     expect(result).toEqual({

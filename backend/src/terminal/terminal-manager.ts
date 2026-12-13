@@ -43,6 +43,7 @@ const READY_SCAN_BYTES = 8192;
 
 export interface TerminalManagerDeps {
   executionPolicy?: ProviderExecutionPolicy;
+  environment?: (session: Session, env: Record<string, string>) => Promise<Record<string, string>>;
   logger: Pick<Logger, 'error'> & Partial<Pick<Logger, 'warn' | 'info'>>;
   spawner: PtySpawner;
   providers: ProviderRegistry;
@@ -238,13 +239,13 @@ export function createTerminalManager(
     return deps.bootstrap.composeForSession(session);
   }
 
-  function spawnTerminal(
+  async function spawnTerminal(
     session: Session,
     options: LaunchOptions,
     bootstrap: string,
     injectionDir: string | null | undefined,
     attempt: ProviderAttempt,
-  ): TerminalSession {
+  ): Promise<TerminalSession> {
     assertLaunchable(session.id);
     const provider = deps.providers.get(session.provider);
     const commandBootstrap = provider.capabilities?.interactiveBootstrap === 'command';
@@ -268,6 +269,7 @@ export function createTerminalManager(
       exitCode: null,
     };
     const command = provider.buildInteractiveCommand(spec);
+    const env = deps.environment ? await deps.environment(session, command.env) : command.env;
     // When the bootstrap context is delivered as a discovered instructions
     // file, add its directory to the CLI's custom-instructions search path so
     // the context loads silently instead of being typed into the terminal.
@@ -275,8 +277,8 @@ export function createTerminalManager(
       typeof injectionDir === 'string' && injectionDir.length > 0;
     const injectContext = commandBootstrap || injectFile;
     const spawnEnv = injectFile
-      ? withInstructionsDir(command.env, injectionDir)
-      : command.env;
+      ? withInstructionsDir(env, injectionDir)
+      : env;
     assertLaunchable(session.id);
     const launchedGeneration = ++generation;
     generations.set(session.id, launchedGeneration);
@@ -699,7 +701,7 @@ export function createTerminalManager(
         try {
           try {
             resolve(
-              spawnTerminal(session, { ...options, replaySeed: prompt }, bootstrap, injectionDir, attempt),
+              await spawnTerminal(session, { ...options, replaySeed: prompt }, bootstrap, injectionDir, attempt),
             );
           } catch (error) {
             reject(error);

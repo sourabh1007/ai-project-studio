@@ -7,7 +7,9 @@ import { Button, ConfirmDialog, ErrorText, Modal } from '../../components/ui.js'
 import { ProviderFeatureChecklist } from '../../components/provider-feature-checklist.js';
 import { CheckIcon, ImportIcon, ProviderIcon } from '../../components/icons.js';
 
-export function CliSelector({ onClose, initialProviderId = null }: { onClose: () => void; initialProviderId?: string | null }) {
+export function CliSelector({ onClose, initialProviderId = null, resumeSession = true }: {
+  onClose: () => void; initialProviderId?: string | null; resumeSession?: boolean;
+}) {
   const api = useApi();
   const [info, setInfo] = useState<ProviderSelectionInfo | null>(null);
   const [remember, setRemember] = useState(false);
@@ -40,7 +42,7 @@ export function CliSelector({ onClose, initialProviderId = null }: { onClose: ()
       if (selected.selectionRequired || selected.defaultProvider !== target) {
         throw new Error('The server did not confirm the selected CLI.');
       }
-      announceProvider(selected);
+      announceProvider(resumeSession ? selected : { ...selected, resumeSession: false });
       if (mounted.current) onClose();
     } catch (failure: unknown) {
       if (mounted.current) {

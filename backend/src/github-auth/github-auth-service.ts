@@ -1,11 +1,11 @@
 import { credentialFromRead, type CredentialRead } from '../kernel/credential-read.js';
+import { AppError } from '../kernel/error-types.js';
 
 /**
  * Thin, testable wrapper over the GitHub CLI (`gh`) auth commands. The IDE
- * reuses the same GitHub login that agency/`gh` already established, then
- * propagates it to every spawned session (see github-credential-env.ts). The
- * actual process execution is injected so this stays pure and unit-tested; the
- * real `gh` runner is wired in main.ts.
+ * reads saved accounts from the native keyring. Explicit account token reads
+ * never change gh's active account. Process execution is injected; the real
+ * runner is wired in main.ts.
  */
 
 export interface GhCommandResult {
@@ -21,6 +21,13 @@ export interface GithubAuthStatus {
   login: string | null;
 }
 
+export interface GithubAccount {
+  login: string;
+  active: boolean;
+}
+
+export const GITHUB_LOGIN_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/;
+
 export interface GithubAuth {
   /**
    * Whether `gh` reports an authenticated account, and its login name. A
@@ -29,14 +36,15 @@ export interface GithubAuth {
    * pointless re-sign-in.
    */
   status(): Promise<GithubAuthStatus>;
+  accounts(): Promise<GithubAccount[]>;
   /** The current GitHub token, or null when unavailable / not logged in. */
-  token(): Promise<string | null>;
-  readToken(): Promise<CredentialRead>;
+  token(login?: string): Promise<string | null>;
+  readToken(login?: string): Promise<CredentialRead>;
   /**
-   * Logs the IDE's GitHub account out via `gh auth logout` and returns the
-   * resulting (unauthenticated) status. Succeeds even when already logged out.
+   * Removes only the named account, or the active account when omitted.
+   * Other saved accounts remain signed in.
    */
-  signOut(): Promise<GithubAuthStatus>;
+  signOut(login?: string): Promise<GithubAuthStatus>;
 }
 
 /**
@@ -52,7 +60,7 @@ export function parseGhLogin(output: string): string | null {
 export function createGithubAuth(deps: { run: GhRunner }): GithubAuth {
   return {
     async status() {
-      const res = await deps.run(['auth', 'status', '--hostname', 'github.com']);
+      const res = await deps.run(['auth', 'status', '--hostname', 'github.com', '--active']);
       if (res.code === 0) {
         return {
           authenticated: true,
@@ -76,19 +84,51 @@ export function createGithubAuth(deps: { run: GhRunner }): GithubAuth {
       }
       return { authenticated: false, login: null };
     },
-    async token() {
-      const read = await this.readToken();
+    async accounts() {
+      const res = await deps.run(['auth', 'status', '--hostname', 'github.com', '--json', 'hosts']);
+      const unavailable = () => new AppError('unavailable', 'Saved GitHub accounts could not be checked. Retry or update GitHub CLI.');
+      if (res.code !== 0) throw unavailable();
+      let parsed: { hosts?: Record<string, unknown> } | null;
+      try {
+        parsed = JSON.parse(res.stdout) as typeof parsed;
+      } catch {
+        throw unavailable();
+      }
+      if (!parsed || !parsed.hosts || typeof parsed.hosts !== 'object' || Array.isArray(parsed.hosts)) throw unavailable();
+      const entries = parsed.hosts['github.com'];
+      if (entries === undefined) return [];
+      if (!Array.isArray(entries)) throw unavailable();
+      const accounts: GithubAccount[] = [];
+      const seen = new Set<string>();
+      for (const entry of entries) {
+        if (!entry || typeof entry.login !== 'string' || !GITHUB_LOGIN_PATTERN.test(entry.login)
+          || typeof entry.active !== 'boolean') throw unavailable();
+        const key = entry.login.toLowerCase();
+        if (!seen.has(key)) {
+          accounts.push({ login: entry.login, active: entry.active });
+          seen.add(key);
+        }
+      }
+      return accounts;
+    },
+    async token(login) {
+      const read = await this.readToken(login);
       return read.state === 'ready' ? read.token : null;
     },
-    async readToken() {
-      const res = await deps.run(['auth', 'token', '--hostname', 'github.com']);
+    async readToken(login) {
+      const res = await deps.run(['auth', 'token', '--hostname', 'github.com', ...(login ? ['--user', login] : [])]);
       const token = res.stdout.trim();
       if (res.code === 0) return token ? { state: 'ready', token } : { state: 'signed-out' };
       return /\bno oauth token found\b|\bnot logged (?:in|into)\b/i.test(res.stderr)
         ? { state: 'signed-out' } : { state: 'unavailable' };
     },
-    async signOut() {
-      await deps.run(['auth', 'logout', '--hostname', 'github.com']);
+    async signOut(login) {
+      const account = login ?? (await this.status()).login;
+      if (!account) return this.status();
+      const res = await deps.run(['auth', 'logout', '--hostname', 'github.com', '--user', account]);
+      if (res.code !== 0) {
+        throw new AppError('unavailable', 'GitHub sign-out did not complete. Retry signing out of the selected account.');
+      }
       return this.status();
     },
   };

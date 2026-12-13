@@ -38,6 +38,7 @@ import type {
   UsageSummary,
   FeatureWorkSummary,
   GithubStatus,
+  GithubAccount,
   IdeUsage,
   IdeActivityFeed,
   UsageGranularity,
@@ -1489,6 +1490,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
     stopIdleProviderWorkers: () =>
       request<unknown>('/providers/background/stop', jsonBody({}), undefined, GET_TIMEOUT_MS),
     getGithubStatus: () => request<GithubStatus>('/github/status'),
+    listGithubAccounts: () => request<GithubAccount[]>('/github/accounts', undefined,
+      (body) => Array.isArray(body) ? null : 'Saved GitHub accounts returned an unexpected response. Retry the check.'),
     githubSignInStart: () =>
       request<DeviceCodeStart>('/github/signin/start', jsonBody({})),
     githubSignInPoll: (deviceCode: string) =>
@@ -1496,8 +1499,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
         '/github/signin/poll',
         jsonBody({ deviceCode }),
       ),
-    githubSignOut: () =>
-      request<GithubStatus>('/github/signout', jsonBody({})),
+    githubSignOut: (login?: string) =>
+      request<GithubStatus>('/github/signout', jsonBody(login ? { login } : {})),
     getAzureStatus: (url?: string) =>
       request<AzureDevOpsStatus>(
         `/azure-devops/status${url ? `?url=${encodeURIComponent(url)}` : ''}`,
