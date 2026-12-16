@@ -2,7 +2,7 @@ import { RefreshIcon } from '../../components/icons.js';
 import { useMemo, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { Button, ErrorText, Modal } from '../../components/ui.js';
-import { Spinner } from '../../components/loading.js';
+import { LoadingGlyph, Spinner } from '../../components/loading.js';
 import { formatBytes, formatDateTime } from '../../lib/format.js';
 import type { MeasuredConnectionStatus } from '../../hooks/use-connection-status.js';
 import type { AppResourceSnapshot, ResourceCleanup } from './resource-types.js';
@@ -17,10 +17,11 @@ export const resourcePercent = (value: number | null | undefined) =>
 const measuredTime = (value: number | null | undefined) =>
   value == null ? 'Not yet measured' : new Date(value).toLocaleTimeString();
 
-export function ResourcePanel({ snapshot, error, loading, now, connection, refresh, onClose, onManageWorktrees }: {
+export function ResourcePanel({ snapshot, error, loading, refreshing = false, now, connection, refresh, onClose, onManageWorktrees }: {
   snapshot: AppResourceSnapshot | null;
   error: string | null;
   loading: boolean;
+  refreshing?: boolean;
   now: number;
   connection: MeasuredConnectionStatus;
   refresh(): Promise<void>;
@@ -41,6 +42,8 @@ export function ResourcePanel({ snapshot, error, loading, now, connection, refre
   const storage = snapshot?.storage;
   const stale = !!snapshot && (now - snapshot.measuredAt >= snapshot.staleAfterMs || now < snapshot.measuredAt);
   const processStale = processData?.sampledAt == null || now - processData.sampledAt >= (snapshot?.staleAfterMs ?? 0);
+  const updating = loading || refreshing || (!error && (stale || processStale
+    || processData?.status === 'sampling' || storage?.status === 'scanning'));
   const rows = useMemo(() => {
     const query = filter.trim().toLowerCase();
     return [...(processData?.items ?? [])].filter((item) =>
@@ -125,12 +128,15 @@ export function ResourcePanel({ snapshot, error, loading, now, connection, refre
     </>;
   }
 
-  return <Modal title="App resources" size="xl" className="resource-modal" onClose={onClose}>
+  return <Modal title="App resources" size="xl" className="resource-modal" onClose={onClose}
+    headerActions={<button type="button" className="tree-action resource-refresh" aria-label="Refresh app resources"
+      aria-busy={updating} disabled={loading || refreshing} onClick={() => void refresh()}
+      title={`${updating ? 'Updating resource measurements' : 'Refresh resource measurements'} · Last snapshot: ${measuredTime(snapshot?.measuredAt)}`}>
+      {updating ? <LoadingGlyph size={14} /> : <RefreshIcon size={14} />}
+    </button>}>
     <div className="resource-panel">
-      {loading && <p role="status"><Spinner size={14} /> Loading app resources…</p>}
       <ErrorText error={error} />
       {error && <Button onClick={() => void refresh()}><RefreshIcon size={13} /> Retry resource measurements</Button>}
-      {stale && <p role="status" className="resource-warning">Measurements are stale. Last snapshot: {measuredTime(snapshot?.measuredAt)}.</p>}
       <Insights title="Resource trends">{() => <ResourceInsights snapshot={snapshot} />}</Insights>
       <section className="resource-section" aria-labelledby="resource-system-title">
         <header className="resource-section-head"><h3 id="resource-system-title">System</h3><span className="muted">Entire machine · not app usage</span></header>
@@ -168,9 +174,8 @@ export function ResourcePanel({ snapshot, error, loading, now, connection, refre
         </div>
       <section className="resource-subsection" aria-labelledby="resource-process-title">
         <div className="resource-section-head"><h3 id="resource-process-title">Processes ({processData?.items.length ?? 0})</h3>
-          <span className="muted">Sample: {measuredTime(processData?.sampledAt)}{processStale && ' · not current'}</span></div>
-        <ErrorText error={processData?.error ?? null} />
-        {processData?.status === 'sampling' && <p role="status"><Spinner size={12} /> Sampling processes…</p>}
+          <span className="muted" title={processStale ? 'Waiting for a fresh process sample' : 'Latest process sample'}>Sample: {measuredTime(processData?.sampledAt)}</span></div>
+        <ErrorText error={processData?.status === 'unavailable' ? processData.error : null} />
         <div className="resource-controls">
           <input className="input" type="search" aria-label="Filter processes" placeholder="Filter by name, role or PID" value={filter} onChange={(event) => setFilter(event.target.value)} />
           <label>Sort <select className="input" value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
@@ -189,6 +194,7 @@ export function ResourcePanel({ snapshot, error, loading, now, connection, refre
         </table></div>
         {!rows.length && !loading && <p className="muted">{filter ? 'No matching processes.' : 'No process measurements available yet.'}</p>}
         <details className="resource-notes"><summary>Measurement details</summary>
+          {processData?.status !== 'unavailable' && <ErrorText error={processData?.error ?? null} />}
           <p className="muted">CPU is a share of machine capacity; its first sample may be unavailable. Summed RAM working sets can count shared pages more than once. PIDs do not exclusively own files, so per-process disk allocation is not measured; shared app storage is listed below. Independently launched services are excluded. Hover a process name for its start time.</p>
         </details>
       </section>
@@ -197,13 +203,12 @@ export function ResourcePanel({ snapshot, error, loading, now, connection, refre
           <Button variant="secondary" disabled={scanPending || storage?.status === 'scanning'} onClick={() => void scan()}>
             {scanPending || storage?.status === 'scanning' ? <><Spinner size={12} /> Scanning storage…</> : 'Refresh disk usage'}
           </Button></div>
-        <p className="muted">Last completed scan: {measuredTime(storage?.scannedAt)}. Disk scans run in the background, less often than CPU/RAM samples.</p>
+        <p className="muted" title={storage?.stale ? 'Disk measurements are stale; use Refresh disk usage to rescan.' : undefined}>Last completed scan: {measuredTime(storage?.scannedAt)}. Disk scans run in the background, less often than CPU/RAM samples.</p>
         <Insights title="Storage growth">{() => <ResourceInsights snapshot={snapshot} storage />}</Insights>
         {storage?.progress && <p role="status">
           {storage.status === 'scanning' ? 'Scanning' : 'Last scan'}: {storage.progress.visitedEntries.toLocaleString()} entries · {formatBytes(storage.progress.scannedBytes)} measured
           {storage.status === 'scanning' && storage.progress.currentPath && <> · <code>{storage.progress.currentPath}</code></>}
         </p>}
-        {storage?.stale && <p role="status" className="resource-warning">Disk measurements are stale; refresh to rescan.</p>}
         <ErrorText error={storage?.error ?? null} />
         <div className="resource-storage-list">{storage?.categories.map((item) => <section className="resource-category" key={item.id} aria-label={item.label}>
           <details>

@@ -18,7 +18,7 @@ export const reviewBoardModule: AgentUiModule = {
     import('../../features/review-board-page/review-board-page.js').then(
       (m) => ({
         default: ({ ctx }: AgentUiProps) => (
-          <m.ReviewBoardPage featureId={ctx.feature.id} />
+          <m.ReviewBoardPage featureId={ctx.feature.id} onOpenSessionBeside={ctx.openSessionBeside} />
         ),
       }),
     ),

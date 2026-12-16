@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   changeGraphDiffFiles,
+  reviewCommitUrl,
   evidencePath,
   findingLocation,
   openFindingCount,
@@ -10,6 +11,30 @@ import {
   withResolution,
   type FindingResolutionMap,
 } from './review-format.js';
+
+describe('reviewed commit links', () => {
+  it('pins GitHub and enterprise repositories to the exact reviewed commit', () => {
+    expect(reviewCommitUrl('https://github.com/org/repo/pull/42?tab=files#top', 'a1234567'))
+      .toBe('https://github.com/org/repo/tree/a1234567');
+    expect(reviewCommitUrl('https://git.example.test/org/repo/pull/42/', 'a1234567'))
+      .toBe('https://git.example.test/org/repo/tree/a1234567');
+  });
+  it('opens Azure DevOps and legacy-host contents with an immutable GC version', () => {
+    for (const host of ['dev.azure.com/org', 'org.visualstudio.com']) {
+      expect(reviewCommitUrl(`https://${host}/Project/_git/Repo/pullrequest/2460439?path=old`, '01d83638'))
+        .toBe(`https://${host}/Project/_git/Repo?_a=contents&version=GC01d83638`);
+    }
+  });
+  it.each([
+    ['not a URL', 'a1234567'], ['javascript:alert(1)', 'a1234567'],
+    ['http://github.com/o/r/pull/1', 'a1234567'], ['https://u@github.com/o/r/pull/1', 'a1234567'],
+    ['https://u:p@github.com/o/r/pull/1', 'a1234567'], ['https://github.com/o/r/pull/1', 'main'],
+    ['https://:p@github.com/o/r/pull/1', 'a1234567'],
+    ['https://github.com/o/r/issues/1', 'a1234567'],
+  ])('does not guess or generate unsafe commit links for %s', (url, sha) => {
+    expect(reviewCommitUrl(url, sha)).toBeNull();
+  });
+});
 
 describe('splitIntoBullets', () => {
   it('returns an empty list for blank input', () => {

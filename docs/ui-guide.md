@@ -51,15 +51,18 @@ classified as temporary provider failures.
 
 ## Multiple GitHub accounts
 
-Use **Add account** or **Manage GitHub accounts** beside the GitHub identity,
-or **Add GitHub account** in New session, to keep personal and enterprise managed
+Use **Add account** or **Manage GitHub accounts** beside the GitHub identity
+in Settings to keep personal and enterprise managed
 accounts signed in together. Device sign-in saves another native `gh` account;
 it does not sign out the existing accounts. Verify the account shown on GitHub's
 browser approval page. Adding an account may change `gh`'s default account,
 which remains Studio's account for repository/PR APIs and background work.
 
-In **New session → GitHub account for this session**, explicitly choose a saved
-login. Its username, never its token, is persisted with the session and shown in
+New session stays minimal: optional prompt, administrator permission and an
+informational active-CLI label. It uses that CLI's native/default credentials;
+provider and GitHub-account controls are managed in Settings, not this form.
+Existing sessions with an explicitly saved account retain it. Its username,
+never its token, is persisted with the session and shown in
 **Session details**. Each terminal obtains that account's token using
 `gh auth token --user`; concurrent sessions never switch `gh`'s default or
 overwrite one another's credential environment. The choice survives reconnects,
@@ -1192,7 +1195,9 @@ Logs, cache and worktree actions and confirmations stay inside their category.
 The same panel shows disk capacity/free space and scoped storage categories for
 worktrees, app files, provider data, caches and logs. Expand a category to inspect
 its paths and any scan errors. Unknown measurements are not rendered as zero;
-partial storage totals and stale process readings are explicitly marked.
+partial storage totals and stale process readings are available in measurement details.
+Routine refreshes use the small animated header icon rather than replacing content
+with stale/loading messages; the table, scroll position and expanded details stay stable.
 Storage is scanned asynchronously, less frequently than processes. One
 coalesced UI read loop retrieves cached snapshots every ten seconds, or every
 one second with details open, and pauses while the window is hidden.
@@ -1210,6 +1215,16 @@ Cleanup does not delete worktrees, active logs, credentials or databases.
 **Manage worktrees** opens Settings → System and expands the
 existing Worktree list. Individual removal requests show their own progress
 and failures so other rows remain actionable.
+
+**Settings → Background jobs** groups system maintenance, usage collectors,
+planner trackers, metasessions, automations and analysis workers, with live
+status and active/queued counts. Green is running/healthy idle, red is a reported
+failure, and unknown/disconnected status is not shown as healthy. Supported jobs
+offer run/retry and pause/resume; pausing never cancels an active session or login.
+Automatic maintenance releases unused graph caches and spare idle CLI workers;
+it restores warm capacity on demand and preserves manual pool-size changes.
+Closed Studio daily logs expire before the current UTC day. Active files,
+credentials, conversations, usage records and provider-owned data are protected.
 
 Host pressure still reuses the existing health probe. A measured threshold,
 not a request timeout or full worker queue, determines pressure. Missing,
@@ -1341,11 +1356,26 @@ Repo/IDE provenance appears inside **Review skills**, distinguishing captured
 guidance from finding citations; shared context stays separate and unavailable
 references do not count as delivered guidance or executed tools.
 Problem and Solution explain different behavior, not the same review inventory.
-**Read explanation** and **View changes** show simple scenarios, diagrams and
-before/after code verified against the captured diff, without duplicate inline
-expansion controls. Summaries are not repeated there; longer legacy prose
+**Read explanation** contains the behavioral narrative, examples and recorded ASCII
+diagrams (or a labeled conceptual before/after illustration). **View changes**
+opens the actual file diffs with direct inline commenting, without repeating that
+explanation. Click the reviewed commit to browse the repository at that exact SHA.
+Only two cited guidance chips appear inline; other references remain in Details.
+Longer legacy prose
 is preserved under **Original review text**. New reviews request these separate
 examples; saved reviews do not generate missing examples merely by being opened.
+
+**Filters** slides open in place above review comments, without a modal or backdrop.
+File, severity and status are immediately available; **More filters and review
+insights** keeps perspective, skill, requirement and the analysis matrix out of
+the way until needed. Collapsing preserves selections; **Clear filters** resets
+them. The animation respects reduced-motion preferences.
+
+**Open console beside review** creates a standard-permission session with the
+selected CLI and a bounded reference snapshot of this board. The provider-agnostic
+`get_review_board` Studio MCP tool reads current saved review context for subsequent
+questions. It never silently posts comments, changes findings or reruns a review.
+Perspective chat remains under Details; there is no floating agent launcher.
 The Skills view groups 14 editable Cosmos DB review checklists separately.
 Relevant defaults join feature-tagged instructions for Cosmos reviews; explicit
 review skill selections override them. Repository skills are selected by

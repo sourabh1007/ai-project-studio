@@ -191,6 +191,7 @@ describe('registerStudioMcpTools', () => {
       request: async (input) => ({ path: input.path }),
     });
     expect([...registered.keys()]).toEqual([
+      'get_review_board',
       'create_monitor',
       'update_monitor_progress',
       'set_planned_steps',
@@ -198,6 +199,9 @@ describe('registerStudioMcpTools', () => {
       'update_subagent_progress',
       'list_automations',
     ]);
+    await expect(registered.get('get_review_board')!({ featureId: 'one/two' })).resolves.toEqual(
+      asToolResult({ path: '/features/one%2Ftwo/review-board/console-context' }));
+    await expect(registered.get('get_review_board')!({ featureId: '' })).rejects.toThrow();
     await expect(
       registered.get('create_monitor')!({
         name: 'M',

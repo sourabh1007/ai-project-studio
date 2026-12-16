@@ -24,6 +24,7 @@ export function Modal({
   size = 'md',
   className,
   dismissible = true,
+  headerActions,
 }: {
   title: string;
   onClose: () => void;
@@ -31,6 +32,7 @@ export function Modal({
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
   className?: string;
   dismissible?: boolean;
+  headerActions?: ReactNode;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const visible = useContext(PageVisibility);
@@ -105,6 +107,7 @@ export function Modal({
       >
         <div className="modal-header">
           <h2 className="modal-title" id={titleId}>{title}</h2>
+          {headerActions}
           <button
             type="button"
             className="tree-action"

@@ -19,6 +19,18 @@ function mockFetch(response: Response): { fetchImpl: FetchLike; calls: Array<[st
 }
 
 describe('createApiClient', () => {
+  it('reads live job status with cancellation, sends only explicit actions, and encodes review console feature IDs', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({ measuredAt: 1, jobs: [] }));
+    const api = createApiClient({ fetchImpl });
+    const signal = new AbortController().signal;
+    await api.getBackgroundJobs(signal);
+    await api.backgroundJobAction('system/maintenance', 'pause');
+    await api.getReviewConsoleContext('feature/one');
+    expect(calls[0]).toEqual(['/api/background-jobs', expect.objectContaining({ signal })]);
+    expect(calls[1][0]).toBe('/api/background-jobs/system%2Fmaintenance');
+    expect(calls[1][1]).toMatchObject({ method: 'POST', body: '{"action":"pause"}' });
+    expect(calls[2][0]).toBe('/api/features/feature%2Fone/review-board/console-context');
+  });
   it('encodes day-session paging without fetching unbounded workspace events', async () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse({ items: [], nextCursor: null }));
     const api = createApiClient({ fetchImpl });

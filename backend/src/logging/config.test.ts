@@ -13,12 +13,17 @@ import {
   loggingDefaults,
   MIN_LOG_FILE_BYTES,
   MIN_LOG_RECORD_BYTES,
+  logRetentionCutoff,
   resolveLoggingConfig,
   resolveLoggingFileRetentionConfig,
   rotatedDailyLogFileName,
 } from './config.js';
 
 describe('logging/config', () => {
+  it('expires closed log files before the current UTC day across month boundaries', () => {
+    expect(logRetentionCutoff(Date.parse('2026-03-01T23:59:59Z'))).toBe(Date.parse('2026-03-01T00:00:00Z'));
+    expect(logRetentionCutoff(Date.parse('2026-03-02T00:00:00Z'))).toBe(Date.parse('2026-03-02T00:00:00Z'));
+  });
   it('has a stable namespace', () => {
     expect(LOGGING_NAMESPACE).toBe('logging');
   });

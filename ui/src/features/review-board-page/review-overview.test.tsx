@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import type { ReviewBoard, ReviewFinding } from '../../lib/types.js';
@@ -51,6 +51,7 @@ function setup(value = board(), complete = true, publications: Record<string, 'p
 function openTool(name: string) {
   if (name === 'Manage review comments and history') {
     fireEvent.click(screen.getByRole('button', { name: 'Filter review comments' }));
+    fireEvent.click(screen.getByText('More filters and review insights'));
     fireEvent.click(screen.getByRole('button', { name: /Group, split or see decision history/ }));
     return;
   }
@@ -77,7 +78,60 @@ function walkthroughBoard() {
 }
 
 describe('minimal Review Board overview', () => {
-  it('expands distinct simple before/after examples and exact code without repeating the summaries', async () => {
+  it('finishes the shared slide before unmounting closed filters, but skips animation when motion is off', () => {
+    vi.useFakeTimers();
+    const root = document.documentElement;
+    root.style.setProperty('--motion-panel-duration', '220ms');
+    let view = setup();
+    try {
+      const toggle = screen.getByRole('button', { name: 'Filter review comments' });
+      const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+      fireEvent.click(toggle); fireEvent.click(toggle);
+      expect(panel).toHaveAttribute('aria-hidden', 'true');
+      expect(panel).toHaveAttribute('inert');
+      expect(panel.querySelector('select')).not.toBeNull();
+      act(() => vi.advanceTimersByTime(220));
+      expect(panel.querySelector('select')).toBeNull();
+      view.unmount();
+      root.setAttribute('data-motion', 'off');
+      view = setup();
+      const reducedToggle = screen.getByRole('button', { name: 'Filter review comments' });
+      fireEvent.click(reducedToggle); fireEvent.click(reducedToggle);
+      expect(document.getElementById(reducedToggle.getAttribute('aria-controls')!)!.querySelector('select')).toBeNull();
+    } finally {
+      view.unmount(); root.style.removeProperty('--motion-panel-duration'); root.removeAttribute('data-motion');
+      vi.useRealTimers();
+    }
+  });
+  it('slides simple filters into the board without a popup and preserves selections when collapsed', () => {
+    setup();
+    const toggle = screen.getByRole('button', { name: 'Filter review comments' });
+    const panel = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(panel).toHaveAttribute('inert');
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(panel).toHaveAttribute('data-open', 'true');
+    expect(panel).not.toHaveAttribute('inert');
+    expect(within(panel).getAllByRole('combobox')).toHaveLength(3);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: finding.title })).toBeVisible();
+    fireEvent.change(within(panel).getByLabelText('Filter severity'), { target: { value: 'low' } });
+    expect(screen.getByText('No comments match these filters.')).toBeVisible();
+    fireEvent.click(toggle);
+    expect(panel).toHaveAttribute('data-open', 'false');
+    expect(panel).toHaveAttribute('inert');
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(within(panel).getByLabelText('Filter severity')).toHaveValue('low');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(within(panel).getByLabelText('Filter severity')).toHaveValue('');
+    expect(screen.getByRole('heading', { name: finding.title })).toBeVisible();
+    fireEvent.click(within(panel).getByText('More filters and review insights'));
+    expect(within(panel).getByRole('combobox', { name: 'Filter perspective' })).toBeVisible();
+  });
+  it('explains before/after behavior with examples and an ASCII diagram, keeping code in View changes', async () => {
     const value = walkthroughBoard();
     setup(value);
     expect(screen.queryByText(/For example, retrying purchase 42/)).not.toBeInTheDocument();
@@ -85,10 +139,11 @@ describe('minimal Review Board overview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
     const dialog = screen.getByRole('dialog');
     expect(await screen.findByText(/For example, retrying purchase 42/)).toBeVisible();
-    expect(screen.getByText('charge(newKey());')).toBeVisible();
+    expect(within(dialog).queryByText('charge(newKey());')).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Before and after review diagram')).toHaveTextContent('BEFORE');
     expect(within(dialog).getAllByText(value.problem!)).toHaveLength(1);
     expect(await screen.findByText(/For the same purchase 42/)).toBeVisible();
-    expect(screen.getByText('charge(operationKey);')).toBeVisible();
+    expect(within(dialog).queryByText('charge(operationKey);')).not.toBeInTheDocument();
     expect(within(dialog).getAllByText(value.solution!)).toHaveLength(1);
   });
   it.each(['charge(attackerKey());', 'charge(operationKey);\nrelease();'])(
@@ -100,7 +155,8 @@ describe('minimal Review Board overview', () => {
     setup(value);
     fireEvent.click(screen.getByRole('button', { name: 'Solution and changed code' }));
     const dialog = screen.getByRole('dialog');
-    const excerpt = within(dialog).getByText('charge(operationKey);');
+    fireEvent.click(within(dialog).getByText('Captured code and revision'));
+    const excerpt = within(dialog).getByText('+charge(operationKey);');
     expect(excerpt).toBeVisible();
     expect(excerpt).not.toHaveTextContent('release()');
     expect(within(dialog).queryByText('charge(operationKey); release();')).not.toBeInTheDocument();
@@ -142,7 +198,8 @@ describe('minimal Review Board overview', () => {
     expect(screen.queryByLabelText('Review skill provenance')).not.toBeInTheDocument();
     const tags = screen.getByRole('group', { name: 'Skills guiding this review' });
     expect(within(tags).getByRole('button', { name: /Cosmos guidance/ })).toHaveClass('rb-skill-ide');
-    expect(within(tags).getByRole('button', { name: /Layered context/ })).toHaveClass('rb-skill-shared');
+    expect(within(tags).queryByRole('button', { name: /Layered context/ })).not.toBeInTheDocument();
+    expect(within(tags).getByRole('button', { name: 'Skills and related comments' })).toHaveTextContent('+2 more');
     fireEvent.click(within(tags).getByRole('button', { name: /Cosmos guidance/ }));
     expect(within(tags).getByRole('button', { name: /Cosmos guidance/ })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(within(tags).getByRole('button', { name: /Cosmos guidance/ }));
@@ -363,8 +420,7 @@ describe('minimal Review Board overview', () => {
     const dialog = screen.getByRole('dialog', { name: 'Solution and changed code' });
     expect(within(dialog).getByText(value.pull.headSha!)).not.toBeVisible();
     fireEvent.click(within(dialog).getByText('Captured code and revision'));
-    expect(dialog.querySelectorAll('.rb-context-markdown li')).toHaveLength(2);
-    expect(within(dialog).getByText(path).tagName).toBe('CODE');
+    expect(within(dialog).queryByText(path)).not.toBeInTheDocument();
     expect(within(dialog).getByText(value.pull.headSha!)).toBeVisible();
     expect(within(dialog).getByText('Changed files').nextElementSibling).toHaveTextContent('2');
     const evidence = dialog.querySelector('.rb-context-evidence')!;
@@ -386,7 +442,7 @@ describe('minimal Review Board overview', () => {
     setup(value, false);
     fireEvent.click(screen.getByRole('button', { name: 'Solution and changed code' }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'How the change addresses it' })).toBeVisible();
+    expect(within(dialog).queryByRole('heading', { name: 'How the change addresses it' })).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByText('Captured code and revision'));
     expect(within(dialog).getByText('Reuse the operation key before charging.')).toBeVisible();
     expect(dialog.querySelector('.rb-code-added')).toHaveTextContent('+charge(operationKey);');
@@ -454,8 +510,8 @@ describe('minimal Review Board overview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter review comments' }));
     fireEvent.change(screen.getByLabelText('Filter file'), { target: { value: 'src/receipt.ts' } });
     fireEvent.change(screen.getByLabelText('Filter disposition'), { target: { value: 'ignored' } });
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Filter review comments' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Receipt is lost' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: finding.title })).not.toBeInTheDocument();
     expect(value.uniqueFindings![0].observations).toHaveLength(2);
@@ -605,15 +661,16 @@ describe('minimal Review Board overview', () => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Filter review comments' }));
     fireEvent.change(screen.getByLabelText('Filter severity'), { target: { value: 'low' } });
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter review comments' }));
     await screen.findByText('No comments match these filters.');
     expect(screen.queryByText(/No issues found/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByRole('heading', { name: finding.title })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Filter review comments' }));
+    fireEvent.click(screen.getByText('More filters and review insights'));
     fireEvent.click(screen.getByLabelText('All observations (without grouping)'));
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Filter review comments' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getAllByRole('heading', { name: finding.title })).toHaveLength(2);
   });
 

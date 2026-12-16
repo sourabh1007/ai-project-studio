@@ -1021,6 +1021,11 @@ export function WorkspaceView({
                 attachmentId: tab.attachmentId,
                 agentId: tab.agentId,
                 openSession,
+                openSessionBeside: (session, label) => {
+                  if (fullscreen) setFullscreenSplit(true);
+                  setTabState((prev) => prev.tabs.some((existing) => existing.id === tab.id)
+                    ? openWorkspaceTabBeside(prev, { kind: 'session', id: session.id, label, session }, tab) : prev);
+                },
               }}
             />
           </Suspense>

@@ -11638,6 +11638,22 @@ body.is-resizing .history-pane {
   box-sizing: border-box;
 }
 .resource-modal .modal-header { margin-bottom: 12px; }
+.resource-modal .modal-title { margin-right: auto; }
+.resource-modal .resource-refresh { flex-shrink: 0; width: 28px; height: 28px; }
+.background-jobs { display: grid; gap: 12px; min-width: 0; }
+.background-jobs-header, .background-jobs-filters, .background-job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.background-jobs-header { justify-content: space-between; }
+.background-jobs-header h2, .background-job p { margin: 0; }
+.background-jobs-filters .input { flex: 1 1 200px; }
+.background-job { display: grid; gap: 8px; margin-top: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.background-job-times { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 0; font-size: 12px; }
+.background-job-times dt { color: var(--text-muted); }
+.background-job-times dd { margin: 0; font-variant-numeric: tabular-nums; }
+.background-job-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; text-transform: capitalize; color: var(--text-muted); }
+.background-job-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.background-job-state--running, .background-job-state--idle { color: var(--success); }
+.background-job-state--error, .background-job-error { color: var(--danger); }
+.background-job-state--queued { color: var(--warning); }
 .resource-modal .modal-body { display: block; overflow-x: hidden; min-width: 0; }
 .resource-panel { display: grid; gap: 14px; width: 100%; min-width: 0; }
 .resource-panel *, .resource-panel *::before, .resource-panel *::after { box-sizing: border-box; }
@@ -15164,7 +15180,15 @@ body.is-resizing .history-pane {
 }
 .rb-overview-summary h3 { justify-content: space-between; }
 .rb-overview-summary.is-single { grid-template-columns: minmax(0, 1fr); }
-.rb-skill-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: var(--space-3); }
+.rb-skill-tags { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; margin-top: var(--space-2); overflow: hidden; min-width: 0; }
+.rb-skill-tags .rb-skill-tags-label, .rb-skill-tags .is-more { flex-shrink: 0; }
+.rb-skill-tags > .rb-skill-tag:not(.is-more) { min-width: 0; max-width: 180px; }
+.rb-inline-filters-inner { min-height: 0; overflow: hidden; }
+.rb-simple-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; padding: 8px 0; }
+.rb-simple-filters label { display: grid; gap: 4px; min-width: 0; color: var(--text-muted); font-size: 12px; }
+.rb-simple-filters select { width: 100%; min-width: 0; }
+.rb-advanced-filters > summary { cursor: pointer; color: var(--text-muted); font-size: 12px; padding: 6px 0; }
+.rb-advanced-filters > div { min-width: 0; max-width: 100%; overflow-x: auto; }
 .rb-skill-tags-label { margin-right: 2px; color: var(--text-muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .rb-finding-skills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .rb-skill-tag {
@@ -16413,30 +16437,6 @@ body.is-resizing .history-pane {
 .rb-body[data-focus='canvas'] > :not(.rb-canvas),
 .rb-body[data-focus='agent'] > :not(.rb-agent) {
   display: none;
-}
-/* Review agent: minimised launcher pill + slide-over drawer. */
-.rb-agent-launcher {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  z-index: 6;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 14px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-contrast, #fff);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.28);
-  transition: filter var(--transition-fast, 0.15s) ease;
-}
-.rb-agent-launcher:hover {
-  filter: brightness(1.06);
 }
 .rb-agent-drawer {
   position: absolute;

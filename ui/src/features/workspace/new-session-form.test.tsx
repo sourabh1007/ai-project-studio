@@ -62,10 +62,10 @@ describe('New session active CLI', () => {
     expect(promptBox()).toHaveValue('keep my task');
     expect(screen.getByRole('checkbox', { name: /Run as administrator/ })).toBeChecked();
     expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Choose active CLI' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Choose active CLI' })).not.toBeInTheDocument();
   });
 
-  it('recovers missing selection through explicit CLI confirmation without submitting the draft', async () => {
+  it('follows a CLI selected elsewhere without adding selection controls or submitting the draft', async () => {
     const h = mount(true);
     await screen.findByText(/Select and install an active CLI/);
     fireEvent.change(promptBox(), { target: { value: 'keep my task' } });
@@ -74,23 +74,14 @@ describe('New session active CLI', () => {
       defaultProvider: 'agency', selectionRequired: false, revision: 1,
       providers: [{ id: 'agency', installed: true }],
     };
-    h.bootstrap.mockResolvedValue({ ...selected, selectionRequired: true, revision: 0 });
-    const switchProvider = vi.spyOn(h.api, 'switchProvider').mockImplementation(async () => {
-      h.bootstrap.mockResolvedValue(selected);
-      return selected;
-    });
+    h.bootstrap.mockResolvedValue(selected);
+    act(() => announceProvider(selected));
     h.create.mockResolvedValue({ ...made, provider: 'agency' });
     const permission = vi.spyOn(h.api, 'setTerminalPermission').mockResolvedValue({
       mode: 'administrator', supported: true, reason: null, switching: false, needsConsent: false,
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Choose active CLI' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Use Agency' }));
-    expect(switchProvider).not.toHaveBeenCalled();
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Stop CLI work and switch' }), { key: 'Enter', ctrlKey: true });
-    expect(h.create).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Stop CLI work and switch' }));
     await ready();
-    expect(switchProvider).toHaveBeenCalledWith({ providerId: 'agency', remember: false, expectedRevision: 0 });
+    expect(screen.getByText('CLI: agency')).toBeInTheDocument();
     expect(h.create).not.toHaveBeenCalled();
     expect(permission).not.toHaveBeenCalled();
     expect(promptBox()).toHaveValue('keep my task');
@@ -163,63 +154,22 @@ const made = { id: 's1', provider: 'copilot' } as Session;
 const promptBox = () => screen.getByRole('textbox', { name: /Initial prompt/ });
 const ready = () => waitFor(() => expect(screen.getByRole('button', { name: 'Open session' })).not.toBeDisabled());
 
-describe('New session GitHub accounts', () => {
-  const saved = [{ login: 'personal', active: true }, { login: 'work_company', active: false }];
-  const picker = () => screen.getByRole('combobox', { name: 'GitHub account for this session' });
-  async function loadAccounts(h: ReturnType<typeof mountForm>) {
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh GitHub accounts' })).toBeEnabled());
-    vi.mocked(h.api.listGithubAccounts).mockResolvedValue(saved);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh GitHub accounts' }));
-    await screen.findByRole('option', { name: 'work_company' });
-  }
-
-  it.each(['personal', 'work_company'])('pins %s explicitly without signing out or changing the native default', async (login) => {
+describe('Clean session creation', () => {
+  it('shows only CLI information, uses native credentials and never enumerates GitHub accounts', async () => {
     const h = mountForm();
-    await loadAccounts(h);
     const signOut = vi.spyOn(h.api, 'githubSignOut');
-    expect(picker()).toHaveValue('');
-    fireEvent.change(picker(), { target: { value: login } });
-    h.create.mockResolvedValue({ ...made, githubAccount: login });
+    h.create.mockResolvedValue(made);
     await ready();
+    expect(screen.getByText('CLI: copilot')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.queryByText(/GitHub account/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Choose active CLI' })).not.toBeInTheDocument();
+    expect(h.api.listGithubAccounts).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
-    await waitFor(() => expect(h.onCreated).toHaveBeenCalledWith({ ...made, githubAccount: login }));
+    await waitFor(() => expect(h.onCreated).toHaveBeenCalledWith(made));
     expect(h.create).toHaveBeenCalledWith('feature',
-      { providerId: 'copilot', githubAccount: login, kind: 'dev' }, expect.any(Object));
+      { providerId: 'copilot', kind: 'dev' }, expect.any(Object));
     expect(signOut).not.toHaveBeenCalled();
-  });
-
-  it('retains the selected account across administrator consent failure and reuses the same session', async () => {
-    const h = mountForm();
-    await loadAccounts(h);
-    fireEvent.change(picker(), { target: { value: 'work_company' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /Run as administrator/ }));
-    h.create.mockResolvedValue({ ...made, githubAccount: 'work_company' });
-    const permission = vi.spyOn(h.api, 'setTerminalPermission')
-      .mockRejectedValueOnce(new Error('UAC cancelled'))
-      .mockResolvedValue({ mode: 'administrator', supported: true, reason: null, switching: false, needsConsent: false });
-    await ready();
-    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
-    await screen.findByRole('alert');
-    expect(picker()).toHaveValue('work_company');
-    expect(picker()).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
-    await waitFor(() => expect(h.onCreated).toHaveBeenCalledTimes(1));
-    expect(h.create).toHaveBeenCalledTimes(1);
-    expect(permission).toHaveBeenCalledTimes(2);
-  });
-
-  it('never silently substitutes the personal account when the selected enterprise account disappears', async () => {
-    const h = mountForm();
-    await loadAccounts(h);
-    fireEvent.change(picker(), { target: { value: 'work_company' } });
-    vi.mocked(h.api.listGithubAccounts).mockResolvedValue([saved[0]]);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh GitHub accounts' }));
-    await screen.findByText(/Add or recheck work_company/);
-    expect(picker()).toHaveValue('work_company');
-    expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled();
-    expect(h.create).not.toHaveBeenCalled();
-    fireEvent.change(picker(), { target: { value: '' } });
-    await ready();
   });
 });
 
@@ -272,7 +222,7 @@ describe('New session administrator consent', () => {
     vi.mocked(h.api.getProviderBootstrap).mockResolvedValue(other);
     act(() => announceProvider(other));
     await screen.findByText(/This session belongs to copilot/);
-    expect(screen.getByRole('combobox', { name: 'Provider' })).toHaveValue('copilot');
+    expect(screen.getByText('CLI: copilot')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled();
     expect(permission).toHaveBeenCalledTimes(1);
     const restored = {

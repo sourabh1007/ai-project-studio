@@ -30,6 +30,13 @@ export function createSessionGraphsService(deps: SessionGraphsDeps): SessionGrap
   const explained = new Map<string, ChangeExplanation>();
   const usageScans = new Map<string, { key: string; value: Promise<ImpactUsages> }>();
   const symbolSearches = new Map<string, { at: number; files: Array<{ path: string; symbol: string }> }>();
+  const running = new Set<Promise<unknown>>();
+  let lastUsed = deps.now();
+  function watch<T>(value: Promise<T>): Promise<T> {
+    running.add(value);
+    void value.then(() => running.delete(value), () => running.delete(value));
+    return value;
+  }
 
   const changeKey = (preview: PreviewEntries) =>
     hash(JSON.stringify([preview.root, preview.entries.map((entry) => [entry.path, entry.status, entry.patch])]));
@@ -39,7 +46,7 @@ export function createSessionGraphsService(deps: SessionGraphsDeps): SessionGrap
   function once<T>(key: string, make: () => Promise<T>): Promise<T> {
     const existing = pending.get(key);
     if (existing) return existing as Promise<T>;
-    const value = make();
+    const value = watch(make());
     pending.set(key, value);
     value.catch(() => {
       if (pending.get(key) === value) pending.delete(key);
@@ -52,10 +59,10 @@ export function createSessionGraphsService(deps: SessionGraphsDeps): SessionGrap
     const key = changeKey(preview);
     const cached = graphs.get(preview.root);
     if (cached?.key === key) return cached.value;
-    const value = deps.buildChangeGraph({
+    const value = watch(deps.buildChangeGraph({
       worktreePath: preview.root,
       entries: preview.entries.map(({ path, status, patch }) => ({ path, status, patch })),
-    });
+    }));
     graphs.set(preview.root, { key, value });
     value.catch(() => {
       if (graphs.get(preview.root)?.value === value) graphs.delete(preview.root);
@@ -67,7 +74,7 @@ export function createSessionGraphsService(deps: SessionGraphsDeps): SessionGrap
     const cached = scans.get(root);
     const now = deps.now();
     if (cached && cached.signature === listing.signature && now - cached.at <= config.projectCacheMs) return cached.value;
-    const value = deps.scanProjects({ root, paths: listing.paths.slice(0, config.maxProjects) });
+    const value = watch(deps.scanProjects({ root, paths: listing.paths.slice(0, config.maxProjects) }));
     scans.set(root, { signature: listing.signature, at: now, value });
     value.catch(() => {
       if (scans.get(root)?.value === value) scans.delete(root);
@@ -80,7 +87,7 @@ export function createSessionGraphsService(deps: SessionGraphsDeps): SessionGrap
     const key = changeKey(preview);
     const cached = usageScans.get(preview.root);
     if (cached?.key === key) return cached.value;
-    const value = (async (): Promise<ImpactUsages> => {
+    const value = watch((async (): Promise<ImpactUsages> => {
       const code = preview.entries.filter((entry) => /\.(cs|fs|vb)$/i.test(entry.path));
       const texts = await Promise.all(code.map((entry) => (entry.status === 'deleted' ? null : deps.readText(preview.root, entry.path))));
       const symbols = changedSymbols(code.map((entry, index) => ({ path: entry.path, patch: entry.patch, text: texts[index] })), config.maxUsageSymbols);
@@ -99,7 +106,7 @@ export function createSessionGraphsService(deps: SessionGraphsDeps): SessionGrap
         for (const [cachedId, hit] of symbolSearches) if (now - hit.at > config.projectCacheMs) symbolSearches.delete(cachedId);
       }
       return { symbols: symbols.map(symbolLabel), files: symbols.flatMap((symbol) => symbolSearches.get(id(symbol))!.files) };
-    })();
+    })());
     usageScans.set(preview.root, { key, value });
     value.catch(() => {
       if (usageScans.get(preview.root)?.value === value) usageScans.delete(preview.root);
@@ -140,7 +147,13 @@ export function createSessionGraphsService(deps: SessionGraphsDeps): SessionGrap
   }
 
   return {
+    releaseUnusedCaches(before) {
+      if (lastUsed >= before || running.size > 0) return false;
+      graphs.clear(); scans.clear(); pending.clear(); explained.clear(); usageScans.clear(); symbolSearches.clear();
+      return true;
+    },
     async changeGraph(sessionId) {
+      lastUsed = deps.now();
       const preview = await deps.preview(sessionId);
       const graph = await graphFor(preview);
       const entries = new Map(preview.entries.map((entry) => [entry.path, entry]));
@@ -157,6 +170,7 @@ export function createSessionGraphsService(deps: SessionGraphsDeps): SessionGrap
     },
 
     async explainChange(sessionId, path) {
+      lastUsed = deps.now();
       featureOf(sessionId);
       const preview = await deps.preview(sessionId);
       const entry = preview.entries.find((candidate) => candidate.path === path);
@@ -179,12 +193,14 @@ export function createSessionGraphsService(deps: SessionGraphsDeps): SessionGrap
     },
 
     async codeGraph(sessionId) {
+      lastUsed = deps.now();
       const preview = await deps.preview(sessionId);
       const result: SessionCodeGraph = { ...await impactFor(preview), root: preview.root, branch: preview.branch, base: preview.base };
       return result;
     },
 
     async explainImpact(sessionId, projectId) {
+      lastUsed = deps.now();
       featureOf(sessionId);
       const preview = await deps.preview(sessionId);
       const impact = await impactFor(preview);

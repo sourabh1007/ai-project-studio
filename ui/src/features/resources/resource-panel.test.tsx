@@ -120,20 +120,82 @@ describe('app resource panel', () => {
     await screen.findByText('Protected path');
     expect(screen.getByRole('button', { name: 'Clean cache' })).toBeEnabled();
   });
-  it('does not invent zero usage for unavailable data and labels stale or partial measurements', () => {
+  it('does not invent zero usage and exposes stale measurements through the corner indicator without a banner', () => {
     const data = snapshot();
     data.measuredAt = -50_000;
     data.processes.cpuPercent = null;
     data.processes.memoryBytes = null;
     data.storage.categories[0].bytes = null;
     const { rerender, refresh } = setup(data);
-    expect(screen.getByText(/Measurements are stale/)).toBeTruthy();
+    expect(screen.queryByText(/^Measurements are stale/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh app resources' })).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByText('At least 3 KB')).toBeTruthy();
     expect(screen.getAllByText('Unavailable').length).toBeGreaterThan(1);
     rerender(null, 'Backend unreachable');
     fireEvent.click(screen.getByRole('button', { name: 'Retry resource measurements' }));
     expect(refresh).toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Clean logs' })).toBeNull();
+  });
+  it('keeps content, focus, scroll and disclosures stable across fresh, stale and sampling updates', () => {
+    const data = snapshot();
+    const { rerender, refresh } = setup(data);
+    const dialog = screen.getByRole('dialog');
+    const system = screen.getByRole('region', { name: 'System' });
+    const control = screen.getByRole('button', { name: 'Refresh app resources' });
+    const filter = screen.getByRole('searchbox');
+    const details = screen.getByText('Measurement details').parentElement!;
+    const body = dialog.querySelector('.modal-body')!;
+    body.scrollTop = 100;
+    fireEvent.click(screen.getByText('Measurement details'));
+    fireEvent.change(filter, { target: { value: 'node' } });
+    filter.focus();
+    const stale = snapshot();
+    stale.measuredAt = -50_000;
+    stale.processes.sampledAt = -50_000;
+    stale.processes.status = 'sampling';
+    stale.processes.error = 'Process measurements are stale; waiting for a fresh sample.';
+    stale.storage.stale = true;
+    rerender(stale);
+    expect(screen.queryByText('Sampling processes…')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Measurements are stale/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Disk measurements are stale/)).not.toBeInTheDocument();
+    expect(control).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByText('12.5%')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'System' })).toBe(system);
+    expect(filter).toHaveFocus();
+    expect(filter).toHaveValue('node');
+    expect(details).toHaveAttribute('open');
+    expect(body.scrollTop).toBe(100);
+    rerender(snapshot());
+    expect(control).toBe(screen.getByRole('button', { name: 'Refresh app resources' }));
+    expect(control).toHaveAttribute('aria-busy', 'false');
+    expect(body.scrollTop).toBe(100);
+    fireEvent.click(control);
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+  it('uses only the fixed corner indicator for initial loading and background requests', () => {
+    const callbacks = { refresh: vi.fn().mockResolvedValue(undefined), onClose: vi.fn(), onManageWorktrees: vi.fn() };
+    const panel = (data: AppResourceSnapshot | null, loading: boolean, refreshing: boolean) =>
+      <ApiProvider value={{} as ApiClient}><ResourcePanel {...callbacks} snapshot={data} error={null}
+        loading={loading} refreshing={refreshing} now={2000} connection={connection} /></ApiProvider>;
+    const { rerender } = render(panel(null, true, true));
+    const control = screen.getByRole('button', { name: 'Refresh app resources' });
+    expect(control).toBeDisabled();
+    expect(control).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('Loading app resources…')).not.toBeInTheDocument();
+    rerender(panel(snapshot(), false, true));
+    expect(screen.getByText('12.5%')).toBeInTheDocument();
+    expect(control).toHaveAttribute('aria-busy', 'true');
+    rerender(panel(snapshot(), false, false));
+    expect(control).toBeEnabled();
+    expect(control).toHaveAttribute('aria-busy', 'false');
+  });
+  it('keeps genuine process measurement failures visible', () => {
+    const data = snapshot();
+    data.processes.status = 'unavailable';
+    data.processes.error = 'Process inspection permission denied';
+    setup(data);
+    expect(screen.getByRole('alert')).toHaveTextContent('Process inspection permission denied');
   });
   it('shows per-path progress and partial measured bytes instead of hiding a large unfinished tree', () => {
     const data = snapshot();

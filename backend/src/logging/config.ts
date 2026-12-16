@@ -3,6 +3,11 @@ import { z } from 'zod';
 import { defaultWorkspaceDataDir } from '../workspace/workspace-paths.js';
 
 export const LOGGING_NAMESPACE = 'logging';
+export const MAX_LOG_AGE_MS = 86400000;
+/** Expire closed daily files before the current UTC day; active files stay protected. */
+export function logRetentionCutoff(now: number): number {
+  return Math.floor(now / MAX_LOG_AGE_MS) * MAX_LOG_AGE_MS;
+}
 export const MIN_LOG_RECORD_BYTES = 256;
 export const MIN_LOG_FILE_BYTES = 1024;
 const SAFE_FILE_PREFIX =

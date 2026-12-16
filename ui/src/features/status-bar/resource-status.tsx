@@ -12,15 +12,16 @@ export function ResourceStatus({ connection, onManageWorktrees }: {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now);
   const monitor = useResourceMonitor(open);
+  const measuredNow = Math.max(now, Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, []);
-  const view = resourceStatus(connection.resources, connection.state, connection.probeFailed, now);
+  const view = resourceStatus(connection.resources, connection.state, connection.probeFailed, measuredNow);
   const snapshot = monitor.snapshot;
   const processes = snapshot?.processes;
   const fresh = !monitor.error && connection.state === 'online' && !connection.probeFailed &&
-    snapshot && processes?.sampledAt != null && now >= processes.sampledAt && now - processes.sampledAt < snapshot.staleAfterMs;
+    snapshot && processes?.sampledAt != null && measuredNow >= processes.sampledAt && measuredNow - processes.sampledAt < snapshot.staleAfterMs;
   const state = !fresh || processes.status === 'unavailable' ? 'unknown' : view.state;
   const description = fresh
     ? `App CPU: ${resourcePercent(processes.cpuPercent)}. App RAM: ${resourceBytes(processes.memoryBytes)}. Click for processes, disk usage and cleanup.`
@@ -39,7 +40,7 @@ export function ResourceStatus({ connection, onManageWorktrees }: {
           <span className="resource-usage-track"><span style={{ width: `${usage}%` }} /></span>
         </span>
       </button>
-      {open && <ResourcePanel {...monitor} now={now} connection={connection} onClose={() => setOpen(false)}
+      {open && <ResourcePanel {...monitor} now={measuredNow} connection={connection} onClose={() => setOpen(false)}
         onManageWorktrees={() => { setOpen(false); onManageWorktrees?.(); }} />}
     </>
   );

@@ -18,6 +18,7 @@ export interface AgentUiContext {
    * (e.g. a detached window) that cannot navigate the workspace.
    */
   openSession?: (session: Session, label: string) => void;
+  openSessionBeside?: (session: Session, label: string) => void;
 }
 
 export interface AgentUiProps {

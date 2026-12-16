@@ -7,10 +7,12 @@ export function useResourceMonitor(expanded: boolean) {
   const [snapshot, setSnapshot] = useState<AppResourceSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const mounted = useRef(false);
   const inFlight = useRef<Promise<void> | null>(null);
   const refresh = useCallback(() => {
     if (inFlight.current) return inFlight.current;
+    if (mounted.current) setRefreshing(true);
     const request = async () => {
       try {
         const next = await Promise.resolve().then(() => api.getAppResources());
@@ -18,7 +20,7 @@ export function useResourceMonitor(expanded: boolean) {
       } catch (cause) {
         if (mounted.current) setError(cause instanceof Error ? cause.message : 'App resource measurements are unavailable.');
       } finally {
-        if (mounted.current) setLoading(false);
+        if (mounted.current) { setLoading(false); setRefreshing(false); }
         inFlight.current = null;
       }
     };
@@ -44,5 +46,5 @@ export function useResourceMonitor(expanded: boolean) {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [refresh, expanded]);
-  return { snapshot, error, loading, refresh };
+  return { snapshot, error, loading, refreshing, refresh };
 }

@@ -58,6 +58,7 @@ export interface ImpactExplanation {
 }
 
 export interface SessionGraphsService {
+  releaseUnusedCaches?(before: number): boolean;
   changeGraph(sessionId: string): Promise<SessionChangeGraph>;
   /** Concise AI bullets for one changed file (cached until its diff changes). */
   explainChange(sessionId: string, path: string): Promise<ChangeExplanation>;

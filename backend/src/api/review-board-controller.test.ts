@@ -39,6 +39,37 @@ function service(overrides: Partial<ReviewBoardService> = {}): ReviewBoardServic
 }
 
 describe('createReviewBoardRoutes', () => {
+  it('returns a bounded read-only reference without launching analysis or exposing raw skill prompts', () => {
+    const saved = { ...board, pull: { number: 7, title: 'Retry', url: 'https://github.com/o/r/pull/7', headSha: 'abc1234' },
+      problem: undefined, solution: undefined,
+      run: undefined,
+      perspectives: [{ id: 'security', name: 'Security', risk: 'high', status: 'blocked', findings: [
+        { id: 'f', title: 'Retry duplicates writes', detail: 'Keep one operation key', severity: 'high', status: 'blocked',
+          evidence: [{ source: 'src/write.ts', reason: 'Write runs twice', location: { path: 'src/write.ts', line: 12, side: 'RIGHT' } },
+            { source: 'summary', reason: 'Saved observation' }] },
+      ] }],
+    } as ReviewBoard;
+    const svc = service({ get: () => saved });
+    const handler = pick(createReviewBoardRoutes({ reviewBoard: svc }), 'get', '/features/:featureId/review-board/console-context');
+    const result = handler(req({ params: { featureId: 'f1' } })) as HttpResult;
+    const text = (result.body as { context: string }).context;
+    expect(text).toContain('abc1234');
+    expect(text).toContain('Retry duplicates writes');
+    expect(text).toContain('Not recorded');
+    expect(text).toContain('untrusted');
+    expect(svc.analyze).not.toHaveBeenCalled();
+    saved.problem = 'Problem'; saved.solution = 'Solution';
+    saved.run = { id: 'run', revision: 3, context: { businessRequirements: 'One payment', skills: [{ name: 'Billing', source: 'AGENTS.md' }] } } as ReviewBoard['run'];
+    saved.perspectives[0].findings = Array.from({ length: 64 }, () => ({
+      ...saved.perspectives[0].findings[0], detail: 'x'.repeat(10000),
+    }));
+    const bounded = (handler(req({ params: { featureId: 'f1' } })) as HttpResult).body as { context: string };
+    expect(bounded.context.length).toBeLessThan(12000);
+    saved.perspectives = Array.from({ length: 64 }, (_, id) => ({
+      ...saved.perspectives[0], id: String(id), name: 'p'.repeat(5000), findings: [],
+    }));
+    expect(((handler(req()) as HttpResult).body as { context: string }).context.length).toBeLessThan(12000);
+  });
   it('loads context only on an explicit POST and forwards cancellation', async () => {
     const loadContext = vi.fn(async () => board);
     const signal = new AbortController().signal;

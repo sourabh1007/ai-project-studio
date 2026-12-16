@@ -56,10 +56,11 @@ vi.mock('../review-board-page/review-board-run-store.js', () => ({
 vi.mock('../../agent-host/agent-registry.js', () => ({
   getAgentModule: () => ({
     title: 'Review Board',
-    component: ({ ctx }: { ctx: { openSession?: (session: Session, label: string) => void } }) => (
+    component: ({ ctx }: { ctx: { openSession?: (session: Session, label: string) => void; openSessionBeside?: (session: Session, label: string) => void } }) => (
       <div>
         Agent view
         <button onClick={() => ctx.openSession?.(childSession, 'Agent opened')}>Open from agent</button>
+        <button onClick={() => ctx.openSessionBeside?.(childSession, 'Review console')}>Open beside agent</button>
       </div>
     ),
   }),
@@ -326,6 +327,14 @@ it('lets a hosted agent open a created session as the active workspace tab', asy
   await screen.findByText('Terminal session');
   const state = stored();
   expect(state.activeId).toBe(childSession.id);
+});
+it('opens an agent console beside its original Review Board without replacing the board', async () => {
+  mount({ tabs: [agentTab], activeId: agentTab.id, splitId: null });
+  await act(async () => {});
+  fireEvent.click(await screen.findByRole('button', { name: 'Open beside agent' }));
+  await screen.findByText('Terminal session');
+  expect(new Set([stored().activeId, stored().splitId])).toEqual(new Set([agentTab.id, childSession.id]));
+  expect(screen.getByText('Agent view')).toBeVisible();
 });
 
 it('shows recorded session details on demand without inventing model or exit information', async () => {

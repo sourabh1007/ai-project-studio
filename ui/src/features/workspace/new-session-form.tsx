@@ -5,19 +5,12 @@ import type { Session } from '../../lib/types.js';
 import { installedProviders } from '../../lib/providers.js';
 import { Button, ErrorText } from '../../components/ui.js';
 import { withOperationKey } from '../../lib/operation-keys.js';
-import { ProviderPicker } from '../../components/provider-picker.js';
 import { ApiError } from '../../lib/api.js';
 import { PROVIDER_CHANGED } from '../../lib/provider-selection.js';
-import { CliSelector } from '../bootstrap/cli-selector.js';
-import { GithubSignInModal } from '../github/github-signin.js';
-import { GITHUB_AUTH_CHANGED_EVENT } from '../../hooks/use-github-identity.js';
 import { announceTerminalPermission } from '../../components/terminal-permissions.js';
 
 /**
- * Compact form to launch a new interactive Session under a Feature: pick a
- * provider (fetched, never hardcoded), then create a terminal session record
- * the workspace opens as a live CLI. The model is chosen inside the shell, so
- * it is intentionally not surfaced here.
+ * Launches the active CLI; provider selection and account management belong in Settings.
  */
 export function NewSessionForm({
   featureId,
@@ -30,25 +23,20 @@ export function NewSessionForm({
 }) {
   const api = useApi();
   const bootstrap = useAsync(() => api.getProviderBootstrap(), []);
-  const accounts = useAsync(() => api.listGithubAccounts(), []);
   const available = useMemo(
     () => bootstrap.loading || bootstrap.error || bootstrap.data?.selectionRequired === true
       ? [] : installedProviders(bootstrap.data?.providers ?? [])
       .filter((provider) => provider.id === bootstrap.data?.defaultProvider),
     [bootstrap.loading, bootstrap.error, bootstrap.data],
   );
-  const [providerId, setProviderId] = useState('');
   const [prompt, setPrompt] = useState('');
   const [starting, setStarting] = useState(false);
   const [administrator, setAdministrator] = useState(false);
   const [createdSession, setCreatedSession] = useState<Session | null>(null);
-  const [choosingCli, setChoosingCli] = useState(false);
-  const [githubAccount, setGithubAccount] = useState('');
-  const [addingAccount, setAddingAccount] = useState(false);
+  const providerId = createdSession?.provider ?? available[0]?.id ?? '';
   const startingRef = useRef(false);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const promptId = useId();
-  const accountId = useId();
   // Deliver a session created after unmount/cancel to the latest host callback.
   const onCreatedRef = useRef(onCreated);
   onCreatedRef.current = onCreated;
@@ -61,26 +49,17 @@ export function NewSessionForm({
     };
   }, []);
   const [error, setError] = useState<string | null>(null);
-  const accountAvailable = !githubAccount || (!accounts.loading && !accounts.error
-    && accounts.data?.some((account) => account.login === githubAccount));
   const providerAvailable = available.some((provider) => provider.id === providerId);
-  const canCreate = providerAvailable && accountAvailable;
+  const canCreate = providerAvailable;
 
   useEffect(() => {
-    setProviderId(createdSession?.provider ?? available[0]?.id ?? '');
-  }, [available, createdSession]);
-
-  useEffect(() => {
-    const refresh = () => { bootstrap.reload(); accounts.reload(); };
     window.addEventListener(PROVIDER_CHANGED, bootstrap.reload);
-    window.addEventListener(GITHUB_AUTH_CHANGED_EVENT, accounts.reload);
-    window.addEventListener('focus', refresh);
+    window.addEventListener('focus', bootstrap.reload);
     return () => {
       window.removeEventListener(PROVIDER_CHANGED, bootstrap.reload);
-      window.removeEventListener(GITHUB_AUTH_CHANGED_EVENT, accounts.reload);
-      window.removeEventListener('focus', refresh);
+      window.removeEventListener('focus', bootstrap.reload);
     };
-  }, [bootstrap.reload, accounts.reload]);
+  }, [bootstrap.reload]);
 
   async function create() {
     if (startingRef.current || !canCreate) return;
@@ -104,7 +83,6 @@ export function NewSessionForm({
       const input = {
         providerId,
         kind: 'dev' as const,
-        ...(githubAccount ? { githubAccount } : {}),
         ...(initialPrompt ? { prompt: initialPrompt } : {}),
       };
       const session = createdSession ?? await withOperationKey(`session.create:${featureId}`, input, 'session', (operation) =>
@@ -122,7 +100,6 @@ export function NewSessionForm({
           && (err.code === 'provider_selection_required' || err.code === 'provider_inactive')) {
           bootstrap.reload();
         }
-        if (err instanceof ApiError && err.code === 'github_account_signed_out') accounts.reload();
       }
     } finally {
       startingRef.current = false;
@@ -131,7 +108,6 @@ export function NewSessionForm({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (choosingCli || addingAccount) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
       event.preventDefault();
@@ -145,44 +121,7 @@ export function NewSessionForm({
   return (
     <div className="new-session glass" onKeyDown={onKeyDown}>
       <div className="new-session-title">New session</div>
-      <ProviderPicker
-        providers={createdSession ? [{ id: createdSession.provider, installed: providerAvailable }] : available}
-        value={providerId}
-        onChange={(id) => { if (!starting && !createdSession) setProviderId(id); }}
-      />
-      <Button variant="ghost" disabled={starting} onClick={() => setChoosingCli(true)}>
-        Choose active CLI
-      </Button>
-      {choosingCli && <CliSelector resumeSession={false} onClose={() => {
-        setChoosingCli(false);
-        setError(null);
-        bootstrap.reload();
-      }} />}
-      <label className="field" htmlFor={accountId}>
-        <span>GitHub account for this session</span>
-        <select id={accountId} className="select" value={githubAccount} aria-describedby={`${accountId}-hint`}
-          disabled={starting || createdSession !== null || accounts.loading}
-          onChange={(event) => setGithubAccount(event.target.value)}>
-          <option value="">CLI/default credentials</option>
-          {accounts.data?.map((account) => <option key={account.login} value={account.login}>
-            {account.login}{account.active ? ' (gh default)' : ''}
-          </option>)}
-          {githubAccount && !accounts.data?.some((account) => account.login === githubAccount)
-            && <option value={githubAccount}>{githubAccount} (not currently available)</option>}
-        </select>
-      </label>
-      <p className="field-hint" id={`${accountId}-hint`}>Only this session's GitHub tools and Git use this account. CLI-specific sign-in or company SSO may still be required.</p>
-      <div className="new-session-actions">
-        <Button variant="ghost" disabled={starting} onClick={() => setAddingAccount(true)}>Add GitHub account</Button>
-        <Button variant="ghost" disabled={starting || accounts.loading} onClick={accounts.reload}>Refresh GitHub accounts</Button>
-      </div>
-      {accounts.error && <p>Saved GitHub accounts could not be checked. Refresh accounts to retry; CLI/default credentials remain available.</p>}
-      {githubAccount && !accountAvailable && !accounts.loading && <p>Add or recheck {githubAccount} before opening this session.
-        {createdSession ? ' This existing session keeps its account choice.' : ' Or explicitly choose CLI/default credentials.'}</p>}
-      {addingAccount && <GithubSignInModal onClose={() => setAddingAccount(false)} onAuthenticated={() => {
-        setAddingAccount(false);
-        window.dispatchEvent(new Event(GITHUB_AUTH_CHANGED_EVENT));
-      }} />}
+      {providerId && <span className="field-hint" title="Uses the active CLI selected in Settings">CLI: {providerId}</span>}
       <label className="field" htmlFor={promptId}>
         <span>Initial prompt (optional)</span>
         <textarea

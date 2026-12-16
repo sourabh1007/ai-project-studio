@@ -22,6 +22,9 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 
 import { createClock } from './kernel/clock.js';
+import { createBackgroundJobs } from './background-jobs/background-jobs-service.js';
+import { createResourceOptimizer } from './background-jobs/resource-optimizer.js';
+import { BACKGROUND_JOBS_NAMESPACE, backgroundJobsConfigSchema, backgroundJobsDefaults, type BackgroundJobsConfig } from './background-jobs/config.js';
 import { createIdGenerator } from './kernel/id-generator.js';
 import { createProcessAdmission } from './kernel/process-admission.js';
 import { createWorkTracker } from './kernel/work-tracker.js';
@@ -35,6 +38,7 @@ import {
   LOGGING_NAMESPACE,
   loggingConfigSchema,
   loggingDefaults,
+  logRetentionCutoff,
   createDailyLogPathStrategy,
   type LoggingConfig,
 } from './logging/config.js';
@@ -531,6 +535,7 @@ import {
 } from './feature-tree/config.js';
 import { createIdeUsageService } from './ide-usage/ide-usage-service.js';
 import { createPlanUsageService } from './plan-usage/plan-usage-service.js';
+import { parsePlanUsage } from './plan-usage/plan-usage-parser.js';
 import { createPtyPlanUsageProbe } from './plan-usage/pty-plan-usage-probe.js';
 import { buildPlanUsageProbeCommand } from './plan-usage/plan-usage-command.js';
 import { createModelCatalogService } from './meta/model-catalog/model-catalog-service.js';
@@ -832,6 +837,7 @@ async function main(): Promise<void> {
     schema: metaOperationsConfigSchema,
     defaults: metaOperationsDefaults,
   });
+  registry.register({ namespace: BACKGROUND_JOBS_NAMESPACE, schema: backgroundJobsConfigSchema, defaults: backgroundJobsDefaults });
 
   // Phase 1 (bootstrap): resolve just enough config from defaults + environment
   // to locate on-disk storage and configure console logging. Persisted overrides live
@@ -956,6 +962,12 @@ async function main(): Promise<void> {
     secretLookup: (name) => process.env[name],
   });
   const effectiveLogging = config[LOGGING_NAMESPACE] as LoggingConfig;
+  const jobsConfig = config[BACKGROUND_JOBS_NAMESPACE] as BackgroundJobsConfig;
+  const backgroundJobs = createBackgroundJobs({
+    now: () => Date.now(), maxJobs: jobsConfig.maxJobs,
+    schedule: (callback, ms) => { const timer = setTimeout(callback, ms); timer.unref(); return () => clearTimeout(timer); },
+    onError: (id, error) => logger.error('Background job failed', { id, error }),
+  });
   const gitConfig = config[GIT_NAMESPACE] as GitConfig;
   const githubCliConfig = config[GITHUB_CLI_NAMESPACE] as GithubCliConfig;
   const databaseUnitOfWork = createSqliteUnitOfWork(db, {
@@ -1049,9 +1061,12 @@ async function main(): Promise<void> {
     },
   });
   await microsoftNetwork.refresh();
-  const microsoftNetworkTimer = setInterval(() => { void microsoftNetwork.refresh(); },
-    agencyBootstrapConfigSchema.parse(config[AGENCY_BOOTSTRAP_NAMESPACE]).microsoftNetworkRefreshMs);
-  microsoftNetworkTimer.unref();
+  backgroundJobs.register({
+    id: 'network-detection', label: 'Network detection', category: 'system',
+    description: 'Refreshes provider network eligibility without opening a session.',
+    intervalMs: agencyBootstrapConfigSchema.parse(config[AGENCY_BOOTSTRAP_NAMESPACE]).microsoftNetworkRefreshMs,
+    run: () => microsoftNetwork.refresh(),
+  });
   const isProviderEligible = (id: string): boolean => id !== AGENCY_NAMESPACE || microsoftNetwork.isMicrosoftNetwork();
   const sessionConfig = config[SESSION_NAMESPACE] as SessionConfig;
   const usageConfig = config[USAGE_NAMESPACE] as UsageConfig;
@@ -2081,9 +2096,6 @@ async function main(): Promise<void> {
       })
       .finally(() => { claudeHistoryRefresh = null; });
   };
-  const claudeHistoryTimer = setInterval(refreshClaudeHistory, usageConfig.livePollIntervalMs);
-  claudeHistoryTimer.unref();
-  refreshClaudeHistory();
   const claudeSourceId = 'claude-native-transcripts';
   const claudeUsageSource: ProviderUsageSource = {
     sourceId: claudeSourceId,
@@ -2106,6 +2118,7 @@ async function main(): Promise<void> {
   });
   const mcpUsageConfig = config[MCP_USAGE_NAMESPACE] as McpUsageConfig;
   const skillLogOwners = createMcpLogOwners(db);
+  let mcpCaptureIssue: string | null = null;
   const mcpLogCapture = createMcpLogCapture({
     ...mcpUsageConfig,
     owners: skillLogOwners,
@@ -2124,10 +2137,17 @@ async function main(): Promise<void> {
     },
     reader: createCliMcpLogReader(pathJoin(homedir(), copilotHistoryConfig.subdir, 'session-state')),
     usage: mcpUsageRepo,
-    logger: { warn: (message, data) => logger.warn(message, data) },
+    logger: { warn: (message, data) => { mcpCaptureIssue = message; logger.warn(message, data); } },
   });
-  const mcpUsageTimer = setInterval(() => { void mcpLogCapture.tick(); }, mcpUsageConfig.pollIntervalMs);
-  mcpUsageTimer.unref();
+  backgroundJobs.register({
+    id: 'mcp-usage', label: 'MCP and skill usage collection', category: 'usage', pausable: true,
+    description: 'Collects attributed MCP and skill activity from native session logs.',
+    intervalMs: mcpUsageConfig.pollIntervalMs, run: async () => {
+      mcpCaptureIssue = null;
+      await mcpLogCapture.tick();
+      if (mcpCaptureIssue) throw new Error(mcpCaptureIssue);
+    },
+  });
   const metaUsageCapture = createMetaUsageCapture({
     operations: metaOperationRepo,
     read: (sessionId, operation, cursor, limit) => providerUsageRouter.readUsagePage(sessionId, {
@@ -2142,11 +2162,11 @@ async function main(): Promise<void> {
     pageSize: usageConfig.capturePageSize,
     maxPages: usageConfig.finalDrainPages,
   });
-  const metaUsageTimer = setInterval(() => {
-    try { metaUsageCapture.tick(); }
-    catch (error) { logger.error('Meta usage reconciliation failed', error); }
-  }, usageConfig.livePollIntervalMs);
-  metaUsageTimer.unref();
+  backgroundJobs.register({
+    id: 'meta-usage', label: 'Metasession usage reconciliation', category: 'usage', pausable: true,
+    description: 'Reconciles usage for recorded background AI operations.',
+    intervalMs: usageConfig.livePollIntervalMs, run: () => metaUsageCapture.tick(),
+  });
   const copilotHome = process.env.COPILOT_HOME || pathJoin(homedir(), '.copilot');
   const mcpConfigPath = process.env.COPILOT_HOME
     ? pathJoin(copilotHome, 'mcp-config.json')
@@ -2785,6 +2805,28 @@ async function main(): Promise<void> {
   // updates the live AIC/token/model meter for both one-shot and interactive
   // sessions, since the CLI attributes usage to our launch --session-id.
   const tailers = new Map<string, ReturnType<typeof createCliUsageTailer>>();
+  const needsClaudeHistory = () => resolverConfig.defaultProvider === CLAUDE_NAMESPACE
+    || [...tailers.keys()].some((id) => sessionRepo.get(id)?.provider === CLAUDE_NAMESPACE);
+  backgroundJobs.register({
+    id: 'claude-history', label: 'Claude history collection', category: 'usage', pausable: true,
+    description: 'Collects native usage only while Claude is selected or has live sessions; inactive providers do not repeatedly scan history.',
+    intervalMs: usageConfig.livePollIntervalMs,
+    run: async () => {
+      if (!needsClaudeHistory()) return;
+      refreshClaudeHistory(); await claudeHistoryRefresh;
+      if (claudeHistoryError) throw new Error(claudeHistoryError);
+    },
+    read: () => !needsClaudeHistory() ? { state: 'disabled' } : {},
+  });
+  backgroundJobs.register({
+    id: 'session-usage', label: 'Session usage collectors', category: 'usage',
+    description: 'Native usage collectors follow running sessions and release their timers when each session ends.',
+    read: () => {
+      const failures = [...tailers.values()].filter((tailer) => ['partial', 'retrying'].includes(tailer.status().status)).length;
+      return { active: tailers.size, state: failures ? 'error' : tailers.size ? 'running' : 'idle',
+        lastError: failures ? `${failures} session usage sources need retry; session usage remains checkpointed.` : null };
+    },
+  });
   const makeUsageTailer = (session: Session) =>
     createCliUsageTailer({
       intervalMs: usageConfig.livePollIntervalMs,
@@ -2813,6 +2855,7 @@ async function main(): Promise<void> {
       pageSize: usageConfig.capturePageSize,
       finalDrainPages: usageConfig.finalDrainPages,
     });
+  let captureRecoveryError: string | null = null;
   const stoppedCaptureRecovery = createStoppedCaptureRecovery({
     captures: usageCaptureRepo,
     sessions: sessionRepo,
@@ -2820,7 +2863,7 @@ async function main(): Promise<void> {
     hasLiveTailer: (sessionId) => tailers.has(sessionId),
     pageSize: lifecycleConfig.stoppedCaptureRecoveryPageSize,
     intervalMs: lifecycleConfig.stoppedCaptureRecoveryIntervalMs,
-    logger,
+    logger: { error: (message, error) => { captureRecoveryError = message; logger.error(message, error); } },
   });
   const sessionSaves = createResilientSessionSave<Session>({
     save: (session) => sessionRepo.save(session),
@@ -2890,7 +2933,16 @@ async function main(): Promise<void> {
     tailer.stop();
   }
 
-  stoppedCaptureRecovery.start();
+  backgroundJobs.register({
+    id: 'usage-recovery', label: 'Stopped-session usage recovery', category: 'usage',
+    description: 'Reconciles durable pending usage captures after sessions finish or the app restarts.',
+    intervalMs: lifecycleConfig.stoppedCaptureRecoveryIntervalMs,
+    run: () => {
+      captureRecoveryError = null;
+      stoppedCaptureRecovery.finalize();
+      if (captureRecoveryError) throw new Error(captureRecoveryError);
+    },
+  });
 
   // Feature + summarizer.
   const featureGroupsRepo = createFeatureGroupsRepo(db);
@@ -3135,7 +3187,13 @@ async function main(): Promise<void> {
         ? agencyConfig.commandProfile : copilotConfig.commandProfile)?.usageCommand ?? copilotCommandProfile.usageCommand,
     });
     const service = createPlanUsageService({
-      probe,
+      probe: { capture: () => backgroundJobs.track('quota-probes', async () => {
+        const text = await probe.capture();
+        if (text === null || parsePlanUsage(text, clock.isoNow()) === null) {
+          throw new Error('The selected CLI did not produce a usage panel. Check native sign-in and quota-probe status.');
+        }
+        return text;
+      }) },
       now: () => new Date(),
       ttlMs: planUsageConfig.refreshMinutes * 60 * 1000,
       failureThreshold: planUsageConfig.failureThreshold,
@@ -3254,6 +3312,11 @@ async function main(): Promise<void> {
   // The single live warm pool, so the Settings page can resize it without a
   // restart. Empty until warm pools are enabled/built below.
   const allWarmPools = new Set<MetaSessionPool>();
+  const resourceOptimizer = createResourceOptimizer({
+    now: () => Date.now(), idleWorkerMs: jobsConfig.idleWorkerMs,
+    resources: () => resourceMonitor.snapshot(), pools: () => allWarmPools,
+    clearUnusedCaches: () => sessionGraphsService?.releaseUnusedCaches?.(Date.now() - jobsConfig.idleWorkerMs),
+  });
   // Keeps the warm pool working on its own; null until the pool starts.
   let metaRecovery: MetaRecovery | null = null;
   let warmPoolStarting = false;
@@ -3359,7 +3422,7 @@ async function main(): Promise<void> {
       pool: {
         hold: () => pool.hold(),
         releaseHold: () => pool.releaseHold(),
-        restart: (reason) => pool.restart(reason),
+        restart: (reason) => { resourceOptimizer.demand(); pool.restart(reason); },
         recycle: (reason) => pool.recycle(reason),
         generation: () => pool.stats().generation ?? 0,
         probe: async (timeoutMs) => {
@@ -3461,6 +3524,7 @@ async function main(): Promise<void> {
     metaPoolsStatusFn = () =>
       metaPoolsStatus(true, warmPool, warmDemand, metaSettings.get().model);
     resizeMetaPoolFn = (size) => {
+      resourceOptimizer.forget(pool);
       pool.resize(size);
       return metaPoolsStatusFn();
     };
@@ -3504,6 +3568,7 @@ async function main(): Promise<void> {
     createRecordingMetaRunner({
       base: observeMetaRunner(createLoggingMetaRunner({ logger: { info: (m, d) => logger.info(m, d), warn: (m, d) => logger.warn(m, d), error: (m, d) => logger.error(m, d) }, now: () => Date.now(), base: {
         run: async (request) => {
+          resourceOptimizer.demand();
           if (request.requireWarm) {
             await warmStartup;
             if (rawMetaAi === coldMetaRunner) throw new ValidationError('The warm pool is unavailable. Check CLI authentication, MCP policy and worker capacity before retrying the review.');
@@ -3512,6 +3577,7 @@ async function main(): Promise<void> {
           return rawMetaAi.run(request);
         },
         runDetailed: async (request) => {
+          resourceOptimizer.demand();
           if (request.requireWarm) {
             await warmStartup;
             if (rawMetaAi === coldMetaRunner) throw new ValidationError('The warm pool is unavailable. Check CLI authentication, MCP policy and worker capacity before retrying the review.');
@@ -3913,7 +3979,7 @@ async function main(): Promise<void> {
   const workingChangesService = workingChangesConfig.enabled ? createWorkingChangesService({
     git: createWorkingGitAdapter(gitConfig.executable),
     files: workingFilesAdapter,
-    documents: { docxText: (data) => documentTextRunner.run({ format: 'docx', data }) },
+    documents: { docxText: (data) => backgroundJobs.track('document-text', () => documentTextRunner.run({ format: 'docx', data })) },
     // A session reviews the checkout its console actually runs in; when the
     // console is not live, its bound worktree, else its feature's checkout.
     checkout: async (sessionId) => {
@@ -3937,15 +4003,27 @@ async function main(): Promise<void> {
     config: backgroundWorkConfig,
     spawn: (input, progress) => spawnProjectScanWorker(input, progress, backgroundWorkConfig.workerMemoryMb),
   });
+  for (const [id, label, runner] of [
+    ['review-graphs', 'Review change graphs', backgroundRunner],
+    ['usage-summary', 'Usage summary analysis', usageSummaryRunner],
+    ['document-text', 'Document text extraction', documentTextRunner],
+    ['session-graphs', 'Session change graphs', sessionChangeGraphRunner],
+    ['project-scans', 'Project impact scans', projectScanRunner],
+  ] as const) {
+    backgroundJobs.register({
+      id, label, category: 'analysis', description: 'Bounded, cancellable on-demand CPU workers; worker processes exit when their task finishes.',
+      read: () => runner.stats(),
+    });
+  }
   const sessionGraphsConfig = config[SESSION_GRAPHS_NAMESPACE] as SessionGraphsConfig;
   const sessionGraphsService = sessionGraphsConfig.enabled && workingChangesService ? createSessionGraphsService({
     preview: (sessionId) => workingChangesService.previewEntries(sessionId),
     featureOf: (sessionId) => sessionRepo.get(sessionId)?.featureId ?? null,
-    buildChangeGraph: (input) => sessionChangeGraphRunner.run(input),
+    buildChangeGraph: (input) => backgroundJobs.track('session-graphs', () => sessionChangeGraphRunner.run(input)),
     listProjects: createProjectLister(createWorkingGitAdapter(gitConfig.executable), workingChangesConfig.gitTimeoutMs),
     findUsages: createUsageFinder(createWorkingGitAdapter(gitConfig.executable), workingChangesConfig.gitTimeoutMs),
     readText: (root, path) => readFile(pathJoin(root, path), 'utf8').catch(() => null),
-    scanProjects: (input) => projectScanRunner.run(input),
+    scanProjects: (input) => backgroundJobs.track('project-scans', () => projectScanRunner.run(input)),
     ai: metaAi,
     config: sessionGraphsConfig,
     now: () => clock.now().getTime(),
@@ -3953,7 +4031,7 @@ async function main(): Promise<void> {
   const prReviewService = createPrReviewService({
     reviews: prReviewRepo,
     diffs: prDiffCollector,
-    buildGraph: (input, options) => backgroundRunner.run(input, options),
+    buildGraph: (input, options) => backgroundJobs.track('review-graphs', () => backgroundRunner.run(input, options)),
     changeGraphFs: nodeChangeGraphFs,
     ai: metaAi,
     inlinePrompts: warmInlinePrompts,
@@ -4263,7 +4341,7 @@ async function main(): Promise<void> {
     logs: {
       directory: effectiveLogging.directory, appDataRoots,
       isManagedFile: logPaths.isManagedFile,
-      olderThan: Math.min(Date.now() - process.uptime() * 1000, Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`)),
+      get olderThan() { return logRetentionCutoff(Date.now()); },
     },
     roots: async (signal, reportError) => {
       const roots: StorageRoot[] = appDataRoots.map((path) => ({ category: 'app', path }));
@@ -4308,14 +4386,37 @@ async function main(): Promise<void> {
       return roots;
     },
   });
+  backgroundJobs.register({
+    id: 'resource-sampling', label: 'CPU and memory sampling', category: 'system',
+    description: 'Samples application processes outside API handlers. Missing samples are unknown, not memory failures.',
+    read: () => {
+      const snapshot = resourceService.snapshot();
+      return { state: snapshot.app.status === 'unavailable' ? 'unknown' : undefined,
+        lastError: snapshot.app.status === 'unavailable' ? snapshot.app.errors.join('; ') : null };
+    },
+  });
   const stopResourceSampling = startResourceSampling({
     ...resourceService,
     sample: async () => {
       capacityHistory.sample({ ...metaPoolsStatusFn(), processAdmission: { ...processAdmission.stats(), ...processAdmission.limits() } },
         metaSettings.get().providerId);
-      await resourceService.sample();
+      await backgroundJobs.track('resource-sampling', () => resourceService.sample());
     },
   }, resourcesConfig.sampleIntervalMs);
+  backgroundJobs.register({
+    id: 'resource-optimization', label: 'Memory and CPU optimization', category: 'system',
+    description: 'Releases unused analysis caches and spare idle CLI workers. Sessions and login processes are never stopped.',
+    intervalMs: jobsConfig.maintenanceIntervalMs, run: () => resourceOptimizer.run(),
+  });
+  backgroundJobs.register({
+    id: 'log-retention', label: 'One-day diagnostic log retention', category: 'system',
+    description: 'Removes Studio-owned daily diagnostic logs before today (UTC). Conversations, usage and provider files are protected.',
+    intervalMs: jobsConfig.maintenanceIntervalMs,
+    run: async () => {
+      const result = await resourceService.cleanup('logs');
+      if (result.status !== 'completed' && result.status !== 'busy') throw new Error(result.errors.join('; '));
+    },
+  });
   const prFeatureService = createPrFeatureService({
     repos: repoService,
     listPulls: listPullsFor,
@@ -4588,12 +4689,17 @@ async function main(): Promise<void> {
       return { name: feature.name, repositoryName: feature.repoId ? repoRepo.get(feature.repoId)?.name ?? null : null };
     },
   });
-  const refreshTrackedWork = () => {
-    void applicationWork.own((signal) => workTracker.tick(signal)).catch((error: unknown) => {
-      logger.error('Planner work tracking stopped unexpectedly', { error });
-    });
-  };
-  const plannerTrackingTimer = setInterval(refreshTrackedWork, plannerTrackingConfig.pollMs);
+  backgroundJobs.register({
+    id: 'planner-tracking', label: 'Planner work tracker', category: 'tracker', pausable: true,
+    description: 'Tracks session evidence and updates planner work without overlapping passes.',
+    intervalMs: plannerTrackingConfig.pollMs, run: () => applicationWork.own((signal) => workTracker.tick(signal)),
+    read: () => {
+      const status = workTracker.status();
+      return { active: status.running ? 1 : 0, queued: status.queued,
+        ...(status.error ? { state: 'error' as const, lastError: status.error } : {}),
+        ...(!status.enabled ? { state: 'disabled' as const } : {}) };
+    },
+  });
   bus.on('session.started', (session) => {
     if (session.kind === 'dev' && session.scope !== 'internal') workTracker.notify(session.featureId);
   });
@@ -4607,7 +4713,6 @@ async function main(): Promise<void> {
   bus.on('meta.usage.updated', ({ featureId }) => {
     if (featureRepo.get(featureId)) workTracker.notify(featureId);
   });
-  refreshTrackedWork();
   const plannerService = createPlannerService({
     repo: plannerRepo,
     ids,
@@ -4746,6 +4851,7 @@ async function main(): Promise<void> {
     ai: automationAi,
     timeoutMs: automationConfig.runTimeoutMs,
   });
+  let automationSchedulerFailure: string | null = null;
   const automationScheduler = createAutomationScheduler({
     repo: automationRepo,
     checks: createCheckRunner({
@@ -4765,10 +4871,27 @@ async function main(): Promise<void> {
     ids,
     bus: bus as unknown as EventBus<AutomationEventMap>,
     config: automationConfig,
-    onError: (error) => logger.error('Automation scheduler run failed', error),
+    onError: (error) => {
+      automationSchedulerFailure = 'An automation worker failed. Open Automations for the run result and Diagnostics for details.';
+      logger.error('Automation scheduler run failed', error);
+    },
   });
   automationScheduler.resume();
-  automationScheduler.start();
+  backgroundJobs.register({
+    id: 'automations', label: 'Automation scheduler', category: 'automation',
+    description: 'Runs persisted checks and actions with global concurrency limits. Individual results are available in Automations.',
+    intervalMs: automationConfig.minIntervalMs, run: async () => {
+      automationSchedulerFailure = null;
+      await automationScheduler.tick();
+    },
+    read: () => ({ ...automationScheduler.stats(),
+      ...(automationSchedulerFailure ? { state: 'error' as const, lastError: automationSchedulerFailure } : {}) }),
+  });
+  backgroundJobs.register({
+    id: 'credential-refresh', label: 'Credential refresh', category: 'system',
+    description: 'Silently refreshes credentials for future processes; never interrupts native login flows.',
+    read: () => authWarmerConfig.enabled ? {} : { state: 'disabled' },
+  });
   // Refreshes future child credential snapshots; it cannot update environments
   // of running processes or satisfy unrelated native MCP authorization.
   const credentialWarmer = createCredentialWarmer({
@@ -4778,8 +4901,10 @@ async function main(): Promise<void> {
         error: error instanceof Error ? error.message : String(error),
       }),
     refresh: async () => {
-      await refreshGithubCredentialEnv();
-      await refreshAzureDevOpsCredentialEnv();
+      await backgroundJobs.track('credential-refresh', async () => {
+        await refreshGithubCredentialEnv();
+        await refreshAzureDevOpsCredentialEnv();
+      });
     },
   });
   if (authWarmerConfig.enabled) {
@@ -4788,6 +4913,48 @@ async function main(): Promise<void> {
       intervalMs: authWarmerConfig.intervalMs,
     });
   }
+  backgroundJobs.register({
+    id: 'host-sampling', label: 'System resource measurements', category: 'system',
+    description: 'Measures host CPU, available memory and event-loop delay. Only fresh measurements can indicate pressure.',
+    read: () => ({ state: resourceMonitor.snapshot().status === 'unknown' ? 'unknown' : 'idle' }),
+  });
+  backgroundJobs.register({
+    id: 'log-writer', label: 'Diagnostic log writer', category: 'system',
+    description: 'Off-thread, size-bounded logging with a bounded queue and explicit writer failure reporting.',
+    read: () => {
+      if (!queuedFileLogging) return { state: effectiveLogging.toFile ? 'idle' : 'disabled' };
+      const status = queuedFileLogging.stats();
+      return { active: status.inFlightRecords > 0 ? 1 : 0, queued: status.queuedRecords,
+        ...(status.lastFailure ? { state: 'error' as const, lastError: 'The diagnostic writer reported a failure. Open Diagnostics to inspect delivery status.' } : {}) };
+    },
+  });
+  backgroundJobs.register({
+    id: 'warm-metasessions', label: 'Warm metasession workers', category: 'metasession',
+    description: 'Live reusable background CLI workers; idle capacity is released automatically, then restored on demand.',
+    read: () => {
+      const pools = [...allWarmPools].map((pool) => pool.stats());
+      const active = pools.reduce((count, pool) => count + pool.busy + pool.sessions.filter((session) => session.state === 'warming').length, 0);
+      const failed = warmPoolStartupFailed || pools.some((pool) => pool.bootFailure);
+      return { active, queued: pools.reduce((count, pool) => count + Math.max(0, pool.size - pool.live), 0),
+        ...(!warmPoolCfg.enabled ? { state: 'disabled' as const }
+          : pools.length === 0 ? { state: 'unknown' as const } : {}),
+        ...(failed ? { state: 'error' as const, lastError: 'A warm CLI failed to initialize. Check Metasession settings for recovery.' } : {}) };
+    },
+  });
+  backgroundJobs.register({
+    id: 'metasession-recovery', label: 'Metasession self-recovery', category: 'metasession',
+    description: 'Tracks native authentication and warm-pool recovery; never starts interactive login automatically.',
+    read: () => {
+      const state = metaRecovery?.health().state;
+      return state === 'needs-action' ? { state: 'error', lastError: 'Metasession recovery needs your attention in Settings.' }
+        : state === 'recovering' ? { state: 'running', active: 1 } : { state: metaRecovery ? 'idle' : 'disabled' };
+    },
+  });
+  backgroundJobs.register({
+    id: 'quota-probes', label: 'Provider usage quota probes', category: 'usage',
+    description: 'Reads provider-reported quota using bounded native CLI probes; queueing is not a memory shortage.',
+    read: () => quotaAvailable() ? {} : { state: 'disabled' },
+  });
   const studioControlToken = randomUUID();
   const ideControlSettings = (): IdeControlConfig => ideControlConfigSchema.parse(deepMerge(
     ideControlDefaults as unknown as ConfigObject, configOverrideService.getOverride(IDE_CONTROL_NAMESPACE)));
@@ -5026,6 +5193,7 @@ async function main(): Promise<void> {
       textAttachments,
       operations: clientOperations,
       appResources: resourceService,
+      backgroundJobs,
       activeSessions,
       resources: () => ({
         ...resourceMonitor.snapshot(),
@@ -5108,10 +5276,10 @@ async function main(): Promise<void> {
       },
       microsoftSignedIn: () => microsoftIdentity.isSignedIn(),
       aggregates: featureAnalytics,
-      usageSummary: (signal) => usageSummaryRunner.run({
+      usageSummary: (signal) => backgroundJobs.track('usage-summary', () => usageSummaryRunner.run({
         databasePath: persistenceConfig.databasePath,
         rollupKinds: aggregationConfig.rollupKinds,
-      }, { signal }),
+      }, { signal })),
       summarizer,
       summaries: summaryRepo,
       workSummaries: workSummaryService,
@@ -6169,14 +6337,14 @@ async function main(): Promise<void> {
   const shutdownTailers: Iterable<{ stop(): void; finalize?(): unknown }> = {
     *[Symbol.iterator]() {
       yield stoppedCaptureRecovery;
-      yield { stop: () => clearInterval(metaUsageTimer) };
-      yield { stop: () => { clearInterval(plannerTrackingTimer); workTracker.stop(); } };
-      yield { stop: () => { clearInterval(microsoftNetworkTimer); microsoftNetworkAbort.abort(); } };
-      yield { stop: () => { mcpLogCapture.stop(); clearInterval(mcpUsageTimer); } };
+      yield { stop: () => backgroundJobs.close() };
+      yield { stop: () => workTracker.stop() };
+      yield { stop: () => microsoftNetworkAbort.abort() };
+      yield { stop: () => mcpLogCapture.stop() };
       yield* tailers.values();
       yield { stop: () => resourceMonitor.dispose() };
       yield { stop: stopResourceSampling };
-      yield { stop: () => { clearInterval(claudeHistoryTimer); claudeHistoryAbort.abort(); } };
+      yield { stop: () => claudeHistoryAbort.abort() };
       for (const { probe } of quotaServices.values()) yield { stop: () => probe.shutdown() };
     },
   };

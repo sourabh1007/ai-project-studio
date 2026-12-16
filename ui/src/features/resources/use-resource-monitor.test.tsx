@@ -11,6 +11,24 @@ function wrapper(getAppResources: ReturnType<typeof vi.fn>) {
   return ({ children }: { children: ReactNode }) => <ApiProvider value={api}>{children}</ApiProvider>;
 }
 describe('resource polling', () => {
+  it('tracks background activity without replacing the displayed snapshot or repeating initial loading', async () => {
+    vi.useFakeTimers();
+    let finish!: (value: object) => void;
+    const get = vi.fn().mockResolvedValueOnce({ measuredAt: 1000 })
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const view = renderHook(() => useResourceMonitor(true), { wrapper: wrapper(get) });
+    await act(async () => {});
+    expect(view.result.current.loading).toBe(false);
+    expect(view.result.current.refreshing).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(view.result.current.loading).toBe(false);
+    expect(view.result.current.refreshing).toBe(true);
+    expect(view.result.current.snapshot).toEqual({ measuredAt: 1000 });
+    await act(async () => { finish({ measuredAt: 2000 }); });
+    expect(view.result.current.refreshing).toBe(false);
+    expect(view.result.current.snapshot).toEqual({ measuredAt: 2000 });
+    view.unmount();
+  });
   it('coalesces slow requests and stops polling after unmount', async () => {
     vi.useFakeTimers();
     let resolve!: (value: object) => void;
@@ -32,6 +50,7 @@ describe('resource polling', () => {
     await act(async () => {});
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(view.result.current.error).toBe('Offline');
+    expect(view.result.current.refreshing).toBe(false);
     expect(view.result.current.snapshot).toEqual({ measuredAt: 1000 });
     await act(async () => { await view.result.current.refresh(); });
     expect(view.result.current.error).toBeNull();

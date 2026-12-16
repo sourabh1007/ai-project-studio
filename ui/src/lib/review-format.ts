@@ -13,6 +13,26 @@ export type FindingResolution = 'resolved' | 'ignored';
 /** findingId → the reviewer's decision. Absent means "open / needs attention". */
 export type FindingResolutionMap = Record<string, FindingResolution>;
 
+/** Browse the repository pinned to the reviewed SHA, never the moving branch. */
+export function reviewCommitUrl(pullUrl: string, sha: string): string | null {
+  if (!/^[a-f0-9]{7,64}$/i.test(sha)) return null;
+  try {
+    const url = new URL(pullUrl);
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    const github = /^(\/[^/]+\/[^/]+)\/pull\/\d+\/?$/.exec(url.pathname);
+    const azure = /^(.*\/_git\/[^/]+)\/pullrequest\/\d+\/?$/i.exec(url.pathname);
+    url.search = '';
+    url.hash = '';
+    if (github) url.pathname = `${github[1]}/tree/${sha}`;
+    else if (azure) {
+      url.pathname = azure[1]!;
+      url.searchParams.set('_a', 'contents');
+      url.searchParams.set('version', `GC${sha}`);
+    } else return null;
+    return url.toString();
+  } catch { return null; }
+}
+
 /**
  * Split a block of reviewer prose into short bullet points. Splits on sentence
  * boundaries while protecting the common `A → B → C` fallback arrows and

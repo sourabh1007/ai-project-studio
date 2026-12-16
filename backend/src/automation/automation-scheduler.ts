@@ -56,6 +56,7 @@ export interface AutomationScheduler {
 }
 
 export interface ManagedAutomationScheduler extends AutomationScheduler {
+  stats(): { active: number; queued: number };
   /** Blocks future admissions for this identity, aborts, then confirms settlement. */
   quiesce(id: string, timeoutMs: number): Promise<boolean>;
 }
@@ -1352,6 +1353,7 @@ export function createAutomationScheduler(
       }
       pumpQueue();
     },
+    stats: () => ({ active: activeWorkers, queued: queue.length }),
     start() {
       if (timer !== null) {
         return;

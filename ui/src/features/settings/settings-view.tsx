@@ -39,6 +39,7 @@ import { AppearanceSection } from './appearance-section.js';
 import { NetworkActivitySection } from './network-activity-section.js';
 import { DiagnosticsSection } from './diagnostics-section.js';
 import { HealthSection } from './health-section.js';
+import { BackgroundJobsSection } from './background-jobs-section.js';
 import { RetainedImagesSection } from './retained-images-section.js';
 import { RetainedTextSection } from './retained-text-section.js';
 import { WorktreesSection } from './worktrees-section.js';
@@ -568,6 +569,7 @@ type TabId =
   | 'console'
   | 'network'
   | 'context'
+  | 'background'
   | 'health';
 
 interface TabDef {
@@ -585,6 +587,7 @@ const TABS: TabDef[] = [
   { id: 'config', label: 'Configuration' },
   { id: 'appearance', label: 'Appearance' },
   { id: 'network', label: 'Network' },
+  { id: 'background', label: 'Background jobs' },
   { id: 'health', label: 'System' },
 ];
 
@@ -915,6 +918,16 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
         </div>
       )}
 
+      {tab === 'background' && (
+        <SettingsPage searchLabel="Search Background jobs…">
+          <BackgroundJobsSection />
+          <CollapsibleCard id="background-ai-operations" title="Metasession operations"
+            subtitle="Saved results, running AI operations and interrupted work."
+            keywords={['metasession', 'job', 'operation', 'usage', 'error']}>
+            <MetaOperationsSection embedded />
+          </CollapsibleCard>
+        </SettingsPage>
+      )}
       {tab === 'metasession' && (
         <SettingsPage searchLabel="Search Metasession settings…">
           <CollapsibleCard

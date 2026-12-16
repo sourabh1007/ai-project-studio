@@ -47,6 +47,8 @@ import { createHealthRoutes, type HealthControllerDeps } from './health-controll
 import { createSystemHealthRoutes } from './system-health-controller.js';
 import type { HealthReportService } from '../health/health-contract.js';
 import { createResourcesRoutes } from './resources-controller.js';
+import { createBackgroundJobsRoutes } from './background-jobs-controller.js';
+import type { BackgroundJobs } from '../background-jobs/background-jobs-service.js';
 import type { ResourcesService } from '../resources/resources-contract.js';
 import { createActiveSessionsRoutes } from './active-sessions-controller.js';
 import type { ActiveSessionsService } from '../active-sessions/active-sessions-contract.js';
@@ -162,6 +164,7 @@ export interface ApiRoutesDeps {
   validateGithubAccount?: (login: string) => Promise<void>;
   resources?: HealthControllerDeps['resources'];
   appResources?: ResourcesService;
+  backgroundJobs?: BackgroundJobs;
   /** Optional read-only active-session debugger supplied by the composition root. */
   activeSessions?: ActiveSessionsService;
   features: FeatureService;
@@ -365,6 +368,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
     ...createHealthRoutes({ resources: deps.resources }),
     ...createSystemHealthRoutes({ health: deps.systemHealth }),
     ...createResourcesRoutes(deps.appResources),
+    ...createBackgroundJobsRoutes(deps.backgroundJobs),
     ...(deps.activeSessions ? createActiveSessionsRoutes(deps.activeSessions) : []),
     ...createIdentityRoutes(),
     ...createFeatureRoutes({ features: deps.features, admin: deps.admin, operations: deps.operations }),

@@ -1,4 +1,5 @@
 import type { AppResourceSnapshot, ResourceCleanup } from '../features/resources/resource-types.js';
+import type { BackgroundJob, BackgroundJobsSnapshot } from '../features/settings/background-job-types.js';
 import type { ActiveSessionsSnapshot, ActiveSessionDebug } from '../features/active-sessions/active-session-types.js';
 import type { PromptUsageSnapshot } from '../features/usage/prompt-usage.js';
 import { TEXT_PASTE_TIMEOUT_MS, type TextAttachmentsSnapshot } from './terminal-paste.js';
@@ -493,6 +494,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
     getActiveSessionDebug: (id: string, options?: { signal?: AbortSignal }) =>
       request<ActiveSessionDebug>(`/active-sessions/${encodeURIComponent(id)}/debug`, options),
     getAppResources: () => request<AppResourceSnapshot>('/resources'),
+    getBackgroundJobs: (signal?: AbortSignal) => request<BackgroundJobsSnapshot>('/background-jobs', { signal }),
+    backgroundJobAction: (id: string, action: BackgroundJob['actions'][number]) =>
+      request<BackgroundJobsSnapshot>(`/background-jobs/${encodeURIComponent(id)}`, jsonBody({ action })),
     refreshResourceStorage: () => request<AppResourceSnapshot>('/resources/storage/refresh', jsonBody({})),
     cleanResourceStorage: (category: 'logs' | 'cache') =>
       request<ResourceCleanup>('/resources/cleanup', jsonBody({ category })),
@@ -696,6 +700,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request<PrReview>(`/features/${featureId}/pr-review/prepare`, jsonBody({})),
     getReviewBoard: (featureId: string) =>
       request<ReviewBoard>(`/features/${featureId}/review-board`),
+    getReviewConsoleContext: (featureId: string) =>
+      request<{ context: string }>(`/features/${encodeURIComponent(featureId)}/review-board/console-context`),
     getReviewBoardSkills: (featureId: string, signal?: AbortSignal) =>
       request<ReviewRepositorySkills>(`/features/${encodeURIComponent(featureId)}/review-board/skills`, { signal }),
     loadReviewBoardContext: (featureId: string, signal?: AbortSignal) =>

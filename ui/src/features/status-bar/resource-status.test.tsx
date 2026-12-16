@@ -26,6 +26,16 @@ const connection: MeasuredConnectionStatus = {
 afterEach(() => vi.useRealTimers());
 
 describe('compact resource indicator', () => {
+  it('does not treat a sample arriving between clock ticks as a future or stale measurement', () => {
+    vi.useFakeTimers(); vi.setSystemTime(1000);
+    const { rerender } = render(<ResourceStatus connection={connection} />);
+    vi.setSystemTime(1500);
+    rerender(<ResourceStatus connection={{ ...connection, resources: { ...connection.resources!, measuredAt: 1500 } }} />);
+    const button = screen.getByRole('button', { name: 'App resource usage' });
+    expect(button).toHaveClass('resource-status--pressure');
+    expect(button).toHaveAttribute('title', expect.stringContaining('System CPU: 99%'));
+    expect(button).not.toHaveAttribute('title', expect.stringContaining('Waiting for fresh'));
+  });
   it('shows only an icon, exposes app CPU/RAM in its tooltip and expires stale data', () => {
     vi.useFakeTimers(); vi.setSystemTime(1000);
     const { unmount } = render(<ResourceStatus connection={connection} />);

@@ -335,6 +335,7 @@ describe('automation-scheduler', () => {
 
     await sched.tick();
 
+    expect(sched.stats()).toEqual({ active: 0, queued: 0 });
     expect(localRepo.listRuns(automation.id)).toContainEqual(
       expect.objectContaining({
         phase: 'finished',

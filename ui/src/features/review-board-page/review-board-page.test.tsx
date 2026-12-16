@@ -205,26 +205,55 @@ function immutable(value: ReviewBoard, id = 'run-one', status: 'prepared' | 'com
 }
 
 describe('ReviewBoardPage sign-off identity', () => {
-  it('opens a focused chat without diagnostics or automatic AI calls, retaining whole-review and perspective scope', async () => {
+  it('opens a normal console beside the review with selected-CLI context, preventing duplicate clicks', async () => {
+    const value = board('f-console', 'abc1234');
+    const c = client(vi.fn().mockResolvedValue(value)) as ApiClient;
+    c.getProviderBootstrap = vi.fn().mockResolvedValue({ defaultProvider: 'claude', providers: [{ id: 'claude', installed: true }] });
+    c.getReviewConsoleContext = vi.fn().mockResolvedValue({ context: 'Reviewed abc1234: retry must be idempotent.' });
+    const created = deferred<Awaited<ReturnType<ApiClient['createTerminalSession']>>>();
+    c.createTerminalSession = vi.fn().mockReturnValue(created.promise);
+    const open = vi.fn();
+    render(<ApiProvider value={c}><ReviewBoardPage featureId={value.featureId} onOpenSessionBeside={open} /></ApiProvider>);
+    const button = await screen.findByRole('button', { name: 'Open console beside review' });
+    fireEvent.click(button); fireEvent.click(button);
+    await waitFor(() => expect(c.createTerminalSession).toHaveBeenCalledOnce());
+    expect(c.getReviewConsoleContext).toHaveBeenCalledWith(value.featureId);
+    const input = vi.mocked(c.createTerminalSession).mock.calls[0][1]!;
+    expect(input).toMatchObject({ providerId: 'claude', kind: 'dev' });
+    expect(input.prompt).toContain('retry must be idempotent');
+    expect(input.prompt).toContain('get_review_board');
+    const session = { id: 'review-session', provider: 'claude' } as Awaited<typeof created.promise>;
+    await act(async () => created.resolve(session));
+    expect(open).toHaveBeenCalledWith(session, 'Review console');
+  });
+  it('requires an explicitly selected available CLI and displays launch failures without creating a session', async () => {
+    const value = board('f-console-no-cli', 'abc1234');
+    const c = client(vi.fn().mockResolvedValue(value)) as ApiClient;
+    c.getProviderBootstrap = vi.fn().mockResolvedValue({ selectionRequired: true, providers: [] });
+    c.createTerminalSession = vi.fn();
+    render(<ApiProvider value={c}><ReviewBoardPage featureId={value.featureId} onOpenSessionBeside={vi.fn()} /></ApiProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open console beside review' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose an active CLI');
+    expect(c.createTerminalSession).not.toHaveBeenCalled();
+  });
+  it('links the reviewed commit to the repository snapshot rather than the PR or branch', async () => {
+    const value = board('f-commit-link', '83135e604092c40d7627a838834366e8e2382ab9');
+    const c = client(vi.fn().mockResolvedValue(value)) as ApiClient;
+    render(<ApiProvider value={c}><ReviewBoardPage featureId={value.featureId} /></ApiProvider>);
+    expect(await screen.findByRole('link', { name: '@ 83135e60' })).toHaveAttribute('href',
+      'https://github.com/acme/app/tree/83135e604092c40d7627a838834366e8e2382ab9');
+  });
+  it('does not show a floating agent and keeps perspective chat available from Details', async () => {
     const value = immutable(board('f-clean-chat', 'sha-a'));
     const c = client(vi.fn().mockResolvedValue(value)) as ApiClient;
     c.chatReviewBoard = vi.fn().mockResolvedValue({ answer: 'The captured patch preserves the operation key.' });
     render(<ApiProvider value={c}><ReviewBoardPage featureId={value.featureId} /></ApiProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Review agent' }));
-    let dialog = screen.getByRole('dialog', { name: 'Review agent' });
-    expect(within(dialog).getByText('#7 · Whole review')).toBeVisible();
-    expect(within(dialog).queryByText('Run information')).not.toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: 'Run details and perspectives' })).not.toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Run details and perspectives' });
+    expect(screen.queryByRole('button', { name: 'Review agent' })).not.toBeInTheDocument();
     expect(c.chatReviewBoard).not.toHaveBeenCalled();
-    fireEvent.change(within(dialog).getByLabelText('Message the review agent'), { target: { value: 'Why is this safe?' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Send message' }));
-    expect(await within(dialog).findByText('The captured patch preserves the operation key.')).toBeVisible();
-    expect(c.chatReviewBoard).toHaveBeenLastCalledWith(value.featureId, null,
-      [{ role: 'user', content: 'Why is this safe?' }], null);
-    fireEvent.keyDown(dialog, { key: 'Escape' });
     await openDetails();
     fireEvent.click(screen.getByRole('button', { name: 'Ask about this perspective' }));
-    dialog = screen.getByRole('dialog', { name: 'Review agent' });
+    const dialog = screen.getByRole('dialog', { name: 'Review agent' });
     expect(within(dialog).getByText('#7 · Security')).toBeVisible();
     fireEvent.change(within(dialog).getByLabelText('Message the review agent'), { target: { value: 'Explain this assessment.' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Send message' }));

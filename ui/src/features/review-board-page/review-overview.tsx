@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useAnimatedPresence } from '../../hooks/use-motion.js';
 import { Button, Modal } from '../../components/ui.js';
 import { ChevronIcon } from '../../components/icons.js';
 import { markdownPreviewText, renderMarkdownComment } from '../../lib/markdown.js';
-import { annotateDiffLines, type DiffDisplayLine } from '../../lib/diff-lines.js';
 import { parseFindingDetail } from '../../lib/finding-detail.js';
 import { evidencePath, findingLocation, type FindingResolutionMap } from '../../lib/review-format.js';
 import type { ReviewBoard, ReviewDiscussion, ReviewEvidence, ReviewFinding, ReviewFindingGroup, ReviewFindingMutation, ReviewRepositorySkills } from '../../lib/types.js';
@@ -76,32 +76,6 @@ function capturedCodeFiles(evidence: string | undefined): CapturedFile[] {
   return files;
 }
 
-function explanationCode(evidence: string | undefined, kind: 'problem' | 'solution', requested: string) {
-  const [path, ...requestedLines] = requested.replace(/\r\n/g, '\n').split('\n');
-  const files = capturedCodeFiles(evidence);
-  const matching = files.filter((file) => file.path === path);
-  const changedKind = kind === 'problem' ? 'del' : 'add';
-  const chunks = (matching.length ? matching : files).flatMap((file) => {
-    const hunks: DiffDisplayLine[][] = [];
-    for (const line of annotateDiffLines(file.diff.replace(/\r\n/g, '\n'))) {
-      if (line.kind === 'hunk') hunks.push([]);
-      else if (hunks.length && (line.kind === 'ctx' || line.kind === changedKind) && !line.raw.startsWith('\\')) {
-        hunks.at(-1)!.push(line);
-      }
-    }
-    return hunks.filter((lines) => lines.length).map((lines) => ({ path: file.path, lines,
-      code: lines.map((line) => /^[ +\-]/.test(line.raw) ? line.raw.slice(1) : line.raw).join('\n') }));
-  });
-  const wanted = requestedLines.join('\n');
-  const exact = wanted && requestedLines.length <= 12
-    ? chunks.find((chunk) => chunk.path === path && `\n${chunk.code}\n`.includes(`\n${wanted}\n`)) : undefined;
-  if (exact) return { path: exact.path, code: wanted };
-  const chunk = chunks.find((entry) => entry.lines.some((line) => line.kind === changedKind)) ?? chunks[0];
-  if (!chunk) return null;
-  const start = Math.max(0, chunk.lines.findIndex((line) => line.kind === changedKind) - 2);
-  return { path: chunk.path, code: chunk.code.split('\n').slice(start, start + 12).join('\n') };
-}
-
 function ReviewWalkthrough({ board, kind, text, running }: {
   board: ReviewBoard; kind: 'problem' | 'solution'; text: string; running: boolean;
 }) {
@@ -110,18 +84,11 @@ function ReviewWalkthrough({ board, kind, text, running }: {
   const point = (label: string) => points.find((entry) => entry.label.trim().toLowerCase() === `${kind} ${label}`)?.detail.trim() ?? '';
   const recordedExample = point('example');
   const example = markdownPreviewText(recordedExample) === markdownPreviewText(text.split(/\n\s*\n/)[0]!) ? '' : recordedExample;
-  const requestedCode = point('code');
-  const code = useMemo(() => explanationCode(board.run?.context.evidence, kind, requestedCode),
-    [board.run?.context.evidence, kind, requestedCode]);
   const original = text.replace(/```(?:text|ascii)?[ \t]*\r?\n[\s\S]*?```/g, '').trim();
   return <div className="rb-walkthrough">
     <h4>Example</h4>
     {example ? <ReviewNarrative text={example} />
       : <p className="rb-context-note">{running ? 'The scenario example is still being analysed.' : 'No scenario example was recorded for this saved review.'}</p>}
-    <h4>{kind === 'problem' ? 'Before the change' : 'After the change'}</h4>
-    {code ? <><p className="rb-context-note"><code>{code.path}</code> · captured excerpt</p>
-      <pre className="rb-context-evidence"><code>{code.code}</code></pre></>
-      : <p className="rb-context-note">No {kind === 'problem' ? 'before' : 'after'}-change code excerpt was captured.</p>}
     {summary(original) !== markdownPreviewText(original) && <details className="rb-context-disclosure">
       <summary>Original review text</summary><ReviewNarrative text={original} />
     </details>}
@@ -142,7 +109,7 @@ function ReviewExplanation({ board, kind, running, expanded = false }: {
 }
 
 /** How many tags the overview shows before "+N more". */
-const SKILL_TAG_LIMIT = 8;
+const SKILL_TAG_LIMIT = 2;
 
 /**
  * The review's skills as tags: the ones review comments cite first (with how
@@ -165,7 +132,7 @@ function ReviewSkillTags({ skills, groups, active, onFilter, onMore }: {
     [group.finding, ...group.observations].some((finding) => finding.skillIds?.includes(id)) || group.skillIds.includes(id)).length;
   const ranked = skills.map((skill) => ({ skill, count: citing(skill.id) }))
     .sort((a, b) => b.count - a.count || a.skill.name.localeCompare(b.skill.name));
-  const shown = ranked.slice(0, SKILL_TAG_LIMIT);
+  const shown = ranked.filter(({ skill, count }) => count > 0 || skill.id === active).slice(0, SKILL_TAG_LIMIT);
   const hidden = ranked.length - shown.length;
   return <div className="rb-skill-tags" role="group" aria-label="Skills guiding this review">
     <span className="rb-skill-tags-label">Guided by</span>
@@ -196,11 +163,26 @@ function ReviewOverviewText({ board, running }: { board: ReviewBoard; running: b
 }
 
 function ReviewChangeExplanation({ board, running }: { board: ReviewBoard; running: boolean }) {
+  const box = (title: string, value: string) => {
+    const lines: string[] = [];
+    for (const word of summary(value).split(/\s+/)) {
+      if (!lines.length || `${lines.at(-1)} ${word}`.length > 58) lines.push(word.slice(0, 58));
+      else lines[lines.length - 1] += ` ${word}`;
+    }
+    return ['+' + '-'.repeat(60) + '+', ...[title, ...lines].map((line) => `| ${line.padEnd(58)} |`), '+' + '-'.repeat(60) + '+'].join('\n');
+  };
+  const capturedDiagram = /```(?:text|ascii)?[ \t]*\r?\n/.test(`${board.problem ?? ''}\n${board.solution ?? ''}`);
   return <div className="rb-change-explanation">
     <h3>Why this change is needed</h3>
     <ReviewExplanation board={board} kind="problem" running={running} expanded />
     <h3>How the change addresses it</h3>
     <ReviewExplanation board={board} kind="solution" running={running} expanded />
+    {!running && !capturedDiagram && board.problem && board.solution && <figure className="rb-explanation-flow">
+      <figcaption className="rb-context-note">Conceptual before / after, from this saved explanation; not an execution trace.</figcaption>
+      <pre className="rb-context-evidence" aria-label="Before and after review diagram">
+        {`${box('BEFORE: the problem', board.problem)}\n                              |\n                      reviewed change\n                              v\n${box('AFTER: the described change', solutionText(board, running))}`}
+      </pre>
+    </figure>}
   </div>;
 }
 
@@ -278,7 +260,7 @@ function CapturedCodeEvidence({ evidence }: { evidence?: string }) {
 }
 
 export function ReviewOverview({ board, complete, running, resolutions, publications, resolutionReasons = {}, discussion,
-  onPost, onDiff, onDisposition, onReviewDetails, onManage, onRefreshDiscussion, onEvidence,
+  onPost, onDiff, onDisposition, onReviewDetails, onManage, onRefreshDiscussion, onEvidence, onViewChanges,
   loadContext }: {
   board: ReviewBoard;
   complete: boolean;
@@ -289,6 +271,7 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
   discussion?: ReviewDiscussion;
   onPost: (finding: ReviewFinding, groupId?: string) => void;
   onDiff: (finding: ReviewFinding) => void;
+  onViewChanges?: () => void;
   onDisposition: (ids: string[], disposition: 'resolved' | 'ignored' | null, reason?: string) => void;
   onReviewDetails: () => void;
   onManage?: (input: ReviewFindingMutation) => Promise<void>;
@@ -297,7 +280,11 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
   loadRepositorySkills?: (signal: AbortSignal) => Promise<ReviewRepositorySkills>;
   loadContext?: (signal: AbortSignal) => Promise<ReviewBoard>;
 }) {
-  const [detail, setDetail] = useState<'problem' | 'solution' | 'finding' | 'skills' | 'filters' | 'management' | null>(null);
+  const [detail, setDetail] = useState<'problem' | 'solution' | 'finding' | 'skills' | 'management' | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+  const filterPresence = useAnimatedPresence(filtersOpen, '--motion-panel-duration');
+  const filterId = useId();
   const [findingId, setFindingId] = useState<string | null>(null);
   const [perspective, setPerspective] = useState('');
   const [skill, setSkill] = useState('');
@@ -313,6 +300,8 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
   const dispositionRef = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     setDetail(null);
+    setFiltersOpen(false);
+    setMoreFiltersOpen(false);
     setFindingId(null);
     setReason('');
     setPerspective('');
@@ -417,7 +406,9 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
     <div className="rb-overview-summary is-single">
     <section className="rb-overview-section">
       <h3>Overview <span className="rb-overview-actions">{detailButton('Problem and solution', 'problem', 'Read explanation')}
-        {detailButton('Solution and changed code', 'solution', 'View changes')}</span></h3>
+        {onViewChanges ? <button type="button" className="rb-detail-control" aria-label="View changed files and comment"
+          onClick={onViewChanges}>View changes<ChevronIcon size={12} /></button>
+          : detailButton('Solution and changed code', 'solution', 'View changes')}</span></h3>
       <ReviewOverviewText board={board} running={running} />
       <ReviewSkillTags skills={board.run?.context.skills ?? []} groups={groups} active={skill}
         onFilter={(id) => setSkill((current) => (current === id ? '' : id))}
@@ -426,7 +417,50 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
     </div>
     <section className="rb-overview-section">
       <div className="rb-comments-heading"><h3>Review comments <span className="rb-comment-count">{groups.length}</span></h3>
-        {detailButton('Filter review comments', 'filters', 'Filters')}
+        <button type="button" className="rb-detail-control" aria-label="Filter review comments"
+          aria-expanded={filtersOpen} aria-controls={filterId} onClick={() => setFiltersOpen((open) => !open)}>
+          Filters<ChevronIcon size={12} />
+        </button>
+      </div>
+      <div id={filterId} className="rb-inline-filters" data-open={filtersOpen} aria-hidden={!filtersOpen}
+        ref={(node) => node?.toggleAttribute('inert', !filtersOpen)}>
+        <div className="rb-inline-filters-inner">{filterPresence.present && <>
+          <div className="rb-simple-filters">
+            <label>File<select className="select" aria-label="Filter file" value={file} onChange={(event) => setFile(event.target.value)}>
+              <option value="">All files</option><option value="__unlocated">Unlocated</option>{files.map((path) => <option key={path}>{path}</option>)}
+            </select></label>
+            <label>Severity<select className="select" aria-label="Filter severity" value={severity} onChange={(event) => setSeverity(event.target.value)}>
+              <option value="">All severities</option>{severityOrder.map((value) => <option key={value}>{value}</option>)}
+            </select></label>
+            <label>Status<select className="select" aria-label="Filter disposition" value={disposition} onChange={(event) => setDisposition(event.target.value)}>
+              <option value="">All statuses</option><option value="open">Open</option><option value="ignored">Dismissed</option><option value="resolved">Fix verified</option>
+            </select></label>
+          </div>
+          <details className="rb-advanced-filters" open={moreFiltersOpen}
+            onToggle={(event) => setMoreFiltersOpen(event.currentTarget.open)}>
+            <summary onClick={(event) => { event.preventDefault(); setMoreFiltersOpen((open) => !open); }}>More filters and review insights</summary>
+            <div hidden={!moreFiltersOpen}>
+            <div className="rb-simple-filters">
+              <label>Perspective<select className="select" aria-label="Filter perspective" value={perspective} onChange={(event) => setPerspective(event.target.value)}>
+                <option value="">All perspectives</option>{board.perspectives.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+              </select></label>
+              <label>Skill<select className="select" aria-label="Filter skill" value={skill} onChange={(event) => setSkill(event.target.value)}>
+                <option value="">All skills</option>{skills.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+              </select></label>
+              <label>Requirement<select className="select" aria-label="Filter requirement" value={requirement} onChange={(event) => setRequirement(event.target.value)}>
+                <option value="">All requirements</option>{board.businessMatrix?.map((row) => <option key={row.requirement.id} value={row.requirement.id}>{row.requirement.text}</option>)}
+              </select></label>
+            </div>
+            <label><input type="checkbox" checked={observations} onChange={(event) => setObservations(event.target.checked)} /> All observations (without grouping)</label>
+            {moreFiltersOpen && <ReviewInsights key={board.run?.id ?? board.featureId} board={board} onFilter={(filter) => {
+              setFile(filter.file ?? ''); setPerspective(filter.perspective ?? ''); setRequirement(filter.requirement ?? '');
+              setSkill(filter.skill ?? ''); setObservations(false); setSeverity(''); setDisposition('');
+            }} />}
+            <Button variant="ghost" onClick={onReviewDetails}>Perspective progress and sign-off</Button>
+            {board.run && onManage && <Button variant="ghost" onClick={() => setDetail('management')}>Group, split or see decision history</Button>}
+            </div>
+          </details>
+        </>}</div>
       </div>
       {!complete && !running && groups.length > 0 && <p className="rb-comments-note">Saved findings remain available, but this incomplete review does not certify the PR.</p>}
       {discussion?.warnings.length ? <p className="rb-essential-warning" role="note">Discussion access incomplete: {discussion.warnings[0]}</p> : null}
@@ -526,7 +560,6 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
       </>}
       {detail === 'solution' && <>
         <div className="rb-context-content" role="region" aria-label="Solution and code details" tabIndex={0}>
-          <ReviewChangeExplanation board={board} running={running} />
           <details className="rb-context-disclosure"><summary>Captured code and revision</summary>
           <dl className="rb-context-meta">
             <div><dt>Changed files</dt><dd>{board.changedFiles}</dd></div>
@@ -539,36 +572,6 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
           <Button variant="secondary" onClick={() => { setDetail(null); onReviewDetails(); }}>Inspect code, diffs and perspectives</Button>
         </div>
       </>}
-      {detail === 'filters' && <div className="rb-options">
-        <ReviewInsights key={board.run?.id ?? board.featureId} board={board} onFilter={(filter) => {
-          setFile(filter.file ?? ''); setPerspective(filter.perspective ?? '');
-          setRequirement(filter.requirement ?? '');
-          setSkill(filter.skill ?? ''); setObservations(false); setSeverity(''); setDisposition('');
-          setDetail(null);
-        }} />
-        <label>Perspective<select aria-label="Filter perspective" value={perspective} onChange={(e) => setPerspective(e.target.value)}>
-          <option value="">All perspectives</option>{board.perspectives.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select></label>
-        <label>Skill<select aria-label="Filter skill" value={skill} onChange={(e) => setSkill(e.target.value)}>
-          <option value="">All skills</option>{skills.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select></label>
-        <label>Severity<select aria-label="Filter severity" value={severity} onChange={(e) => setSeverity(e.target.value)}>
-          <option value="">All severities</option>{severityOrder.map((s) => <option key={s}>{s}</option>)}
-        </select></label>
-        <label>Requirement<select aria-label="Filter requirement" value={requirement} onChange={(event) => setRequirement(event.target.value)}>
-          <option value="">All requirements</option>{board.businessMatrix?.map((row) => <option key={row.requirement.id} value={row.requirement.id}>{row.requirement.text}</option>)}
-        </select></label>
-        <label>File<select aria-label="Filter file" value={file} onChange={(event) => setFile(event.target.value)}>
-          <option value="">All files</option><option value="__unlocated">Unlocated</option>{files.map((path) => <option key={path}>{path}</option>)}
-        </select></label>
-        <label>Disposition<select aria-label="Filter disposition" value={disposition} onChange={(e) => setDisposition(e.target.value)}>
-          <option value="">All dispositions</option><option value="open">Open</option><option value="ignored">Dismissed</option><option value="resolved">Fix verified</option>
-        </select></label>
-        <label><input type="checkbox" checked={observations} onChange={(e) => setObservations(e.target.checked)} />All observations (without grouping)</label>
-        <Button onClick={() => { setDetail(null); onReviewDetails(); }}>Perspective progress and sign-off</Button>
-        {board.run && onManage && <Button variant="ghost"
-          onClick={() => setDetail('management')}>Group, split or see decision history</Button>}
-      </div>}
       {detail === 'management' && <ReviewFindingManagement board={board} running={running} onManage={onManage} onInspect={openFinding} />}
       {detail === 'skills' && <>
         {board.run && <div className="rb-guidance-tags" aria-label="Review skill provenance">

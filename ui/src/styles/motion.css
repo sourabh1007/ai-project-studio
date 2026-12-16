@@ -83,6 +83,22 @@
   pointer-events: none;
 }
 
+.rb-inline-filters {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    grid-template-rows var(--motion-panel-duration) var(--ease-standard),
+    opacity var(--motion-panel-duration) var(--ease-standard),
+    transform var(--motion-panel-duration) var(--ease-standard);
+}
+.rb-inline-filters[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: none;
+}
+
 .is-exit-ghost,
 .is-exit-ghost::before,
 .is-exit-ghost *,

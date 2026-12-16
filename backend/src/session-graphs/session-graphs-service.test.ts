@@ -56,6 +56,25 @@ function setup(overrides: Partial<SessionGraphsDeps> = {}) {
 }
 
 describe('session graphs service', () => {
+  it('reclaims only unused caches, protects in-flight work, and recomputes explanations after eviction', async () => {
+    const h = setup();
+    expect(h.service.releaseUnusedCaches!(1000)).toBe(false);
+    await h.service.explainChange('s1', 'src/Core/Thing.cs');
+    await h.service.codeGraph('s1');
+    h.tick(2000);
+    expect(h.service.releaseUnusedCaches!(2000)).toBe(true);
+    await h.service.explainChange('s1', 'src/Core/Thing.cs');
+    expect(h.deps.ai.runDetailed).toHaveBeenCalledTimes(2);
+    let finish!: (value: BuiltChangeGraph) => void;
+    h.deps.buildChangeGraph.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    h.deps.preview.mockResolvedValue(preview('+new patch'));
+    const running = h.service.changeGraph('s1');
+    await Promise.resolve();
+    h.tick(2000);
+    expect(h.service.releaseUnusedCaches!(4000)).toBe(false);
+    finish(graph()); await running;
+    expect(h.service.releaseUnusedCaches!(4000)).toBe(true);
+  });
   it('builds the change graph once per diff and shows cached explanations on the blocks', async () => {
     const { deps, service } = setup();
     const first = await service.changeGraph('s1');
