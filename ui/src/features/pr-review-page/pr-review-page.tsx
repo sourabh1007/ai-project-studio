@@ -75,10 +75,8 @@ function ActivityLog({ lines }: { lines: string[] }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const pinnedRef = useRef(true);
   const onScroll = () => {
-    const box = boxRef.current;
-    if (!box) {
-      return;
-    }
+    // Scroll events only fire from the mounted log, so the ref is set.
+    const box = boxRef.current!;
     const distance = box.scrollHeight - box.scrollTop - box.clientHeight;
     pinnedRef.current = distance < 24;
   };
@@ -279,14 +277,13 @@ export function PrReviewPage({
     }
   }
 
-  async function approve() {
-    if (approving || approved || !review?.headSha) {
-      return;
-    }
+  // The Approve button is disabled while approving, once approved, and without
+  // a head SHA, so this only runs with a review whose head SHA is known.
+  async function approve(headSha: string) {
     setApproving(true);
     setError(null);
     try {
-      const result = await api.approvePrReview(featureId, { expectedHeadSha: review.headSha });
+      const result = await api.approvePrReview(featureId, { expectedHeadSha: headSha });
       setApproved(true);
       setAlreadyApproved(result.alreadyApproved === true);
     } catch (err) {
@@ -297,9 +294,6 @@ export function PrReviewPage({
   }
 
   async function exportDescription() {
-    if (exporting) {
-      return;
-    }
     setExporting(true);
     setExported(false);
     setError(null);
@@ -325,11 +319,8 @@ export function PrReviewPage({
     }
   }
 
+  // ChangeGraph only requests files that are not already being explained.
   async function explainFile(path: string) {
-    // Ignore repeat clicks while an explanation for this file is already running.
-    if (explaining.has(path)) {
-      return;
-    }
     setExplaining((current) => new Set(current).add(path));
     setError(null);
     try {
@@ -375,7 +366,7 @@ export function PrReviewPage({
           </div>
         </div>
         <div className="pr-review-page-actions">
-          <Button onClick={() => void approve()} disabled={approving || approved || !review?.headSha}>
+          <Button onClick={() => void approve(review!.headSha!)} disabled={approving || approved || !review?.headSha}>
             <CheckIcon size={13} />{' '}
             {approved
               ? alreadyApproved

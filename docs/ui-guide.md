@@ -51,12 +51,24 @@ classified as temporary provider failures.
 
 ## Multiple GitHub accounts
 
-Use **Add account** or **Manage GitHub accounts** beside the GitHub identity
+Use **Add account** or **Manage accounts** beside the GitHub identity
 in Settings to keep personal and enterprise managed
 accounts signed in together. Device sign-in saves another native `gh` account;
 it does not sign out the existing accounts. Verify the account shown on GitHub's
 browser approval page. Adding an account may change `gh`'s default account,
 which remains Studio's account for repository/PR APIs and background work.
+
+Account actions use compact identity rows; saved accounts and connection details
+stay collapsed until requested. Long identities retain full accessible labels,
+and large organization lists scroll within the account area.
+
+If GitHub CLI reports **failed to move active token in keyring**, Studio checks
+whether the new account's token was already saved in the native per-user keyring.
+Only after verifying the token and its GitHub identity can it repair the CLI's
+active-user metadata and verify the default token lookup. Failed verification
+restores the previous selection when possible and reports rollback failures.
+It never falls back to plaintext token storage or signs out other accounts.
+This native credential-store message is not a measurement of free application RAM.
 
 New session stays minimal: optional prompt, administrator permission and an
 informational active-CLI label. It uses that CLI's native/default credentials;
@@ -1705,7 +1717,7 @@ installation status without starting another possibly concurrent installer.
 CLI-dependent features may remain unavailable. Recent output is limited to
 200 lines, with oversized lines explicitly marked as truncated.
 
-**Settings → CLI** centralizes the active CLI, eligible providers, installed
+**Settings → AI & tools → Tools & CLIs** centralizes the active CLI, eligible providers, installed
 status, available installation commands, and schema-driven per-CLI configuration
 (including executable, arguments, usage, version and sign-in commands when
 supported). It uses the existing namespace draft/save/validation flow; saved
@@ -1713,6 +1725,49 @@ command changes may require a restart. Stop live sessions and AI work before
 switching. Idle warm/probe blockers offer an explicit **Stop idle background CLI
 workers** action; no work is stopped automatically and busy-work rejections
 remain visible. New interactive sessions offer only the active installed CLI.
+
+## Finding and browsing settings
+
+Settings opens on **Search**, followed by six categories: **AI & tools**,
+**Workspace**, **Appearance**, **Privacy & network**, **System**, and **Advanced**. AI and System
+have secondary sections. Common controls remain visible; detailed CLI
+configuration, metasession diagnostics and maintenance panels are disclosed on
+demand. Schema editors provide purpose, impact, safety and application timing
+through inline guidance or the field's information button. Unknown module
+behavior is not treated as safe just because a value passes type validation.
+
+The **Search** tab always searches every setting. Name matches appear as you
+type; press **Enter** (or **Search with AI**) to submit a natural-language
+question, such as "use less memory", to the configured AI. It returns up to
+eight related suggestions with reasons. Example searches run with one click.
+Only the question and bounded catalog
+metadata are sent, never current configuration values. Search uses a tool-free,
+internal AI turn with a maximum 45-second deadline (shorter configured deadlines
+are preserved), and can incur the configured provider's usual usage charges.
+Unknown result IDs are discarded; late responses cannot replace a newer query.
+Provider errors leave name matching and manual browsing available. Your query
+and results stay on the Search tab while you open and inspect results.
+
+Choosing a suggestion opens its section or the selected schema setting under
+Advanced. It never applies a recommendation automatically. Selected schema
+edits retain typed validation, persisted drafts and conflict handling; Save sends
+only edited values, while Reset restores the entire namespace. Follow the
+live-apply or restart confirmation after saving.
+
+### Saved teams for PR reviews
+
+**Workspace → Teams** creates named teams with git usernames or exact PR-author
+names. These are local IDE preferences, not GitHub or Azure DevOps membership or
+permissions. Up to 30 teams and 200 members per team are supported; usernames
+may include a leading `@`, and membership matching ignores case.
+
+In **Open Pull Request → Team**, choose a saved team, the existing **My team
+(quick list)**, or **Everyone in this repository**, then optionally select one
+member. **Manage saved teams** edits the same saved collection directly in the
+picker. Changes synchronize across open surfaces; deleting a selected team
+returns to the quick list. Empty saved teams show no PRs, and changing filters
+does not discard already selected imports. Filters refine the provider's loaded
+PR list rather than issuing an uncapped organization-wide search.
 
 ## Automations UX
 

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAppUpdates } from '../../hooks/use-app-updates.js';
 import { Button } from '../../components/ui.js';
+import { TransientNotice } from '../../components/transient-notice.js';
 
 /**
  * A slim, dismissible top-of-app banner that surfaces an available/downloading/
@@ -17,6 +18,7 @@ export function UpdateBanner() {
   }
 
   return (
+    <TransientNotice signature={`${ui.tone}|${ui.headline}|${ui.canDownload}|${ui.canInstall}`}>
     <div className={`update-banner update-banner-${ui.tone}`} role="status" aria-live="polite">
       <div className="update-banner-main">
         <span className="update-banner-title" title={ui.headline}>
@@ -73,5 +75,6 @@ export function UpdateBanner() {
         )}
       </div>
     </div>
+    </TransientNotice>
   );
 }

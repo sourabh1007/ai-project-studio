@@ -6,6 +6,14 @@ import type { Repository } from '../../lib/types.js';
 import { RepoPicker } from './repo-picker.js';
 import { clearToasts, getToasts } from '../../lib/toasts.js';
 
+vi.mock('../github/github-signin.js', () => ({
+  GithubSignInModal: ({ onClose, onAuthenticated }: { onClose: () => void; onAuthenticated: () => void }) => (
+    <div role="dialog" aria-label="GitHub sign-in">
+      <button type="button" onClick={onClose}>Dismiss sign-in</button>
+      <button type="button" onClick={onAuthenticated}>Finish sign-in</button>
+    </div>
+  ),
+}));
 afterEach(() => {
   clearToasts();
   delete (globalThis as { desktop?: unknown }).desktop;
@@ -483,5 +491,195 @@ describe('RepoPicker context add flow', () => {
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Team\/repo/i })).toBeNull();
     expect(screen.queryByText(/Internal server error/i)).toBeNull();
+  });
+});
+
+describe('RepoPicker recovery paths', () => {
+  const remote = { provider: 'github', name: 'acme/app', remoteUrl: 'https://github.com/acme/app', defaultBranch: 'main' };
+  const renderPicker = (client: Record<string, unknown>, onClose = vi.fn(), onAdded = vi.fn()) => {
+    render(<ApiProvider value={client as unknown as ApiClient}><RepoPicker onClose={onClose} onAdded={onAdded} /></ApiProvider>);
+    return { onClose, onAdded };
+  };
+  const azureTab = () => fireEvent.click(screen.getByRole('tab', { name: 'Azure DevOps' }));
+  const orgInput = () => screen.getByLabelText('Azure DevOps organization');
+
+  it('signs in to GitHub from an expired listing and reloads after authentication', async () => {
+    const listGithubRepos = vi.fn().mockRejectedValueOnce(new ApiError(401, '')).mockResolvedValue([remote]);
+    renderPicker({ listGithubRepos });
+    expect(await screen.findByText('GitHub isn’t connected')).toBeInTheDocument();
+    expect(screen.getByText('Sign in to GitHub to browse and add your repositories.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to GitHub' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss sign-in' }));
+    expect(screen.queryByRole('dialog', { name: 'GitHub sign-in' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to GitHub' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish sign-in' }));
+    expect(await screen.findByRole('button', { name: /acme\/app/ })).toBeInTheDocument();
+  });
+
+  it('treats an empty provider response as no repositories', async () => {
+    renderPicker({ listGithubRepos: vi.fn().mockResolvedValue(null) });
+    expect(await screen.findByText('No repositories found.')).toBeInTheDocument();
+  });
+
+  it('keeps working when saved organizations and preferences cannot be read or written', async () => {
+    const reads = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    const writes = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
+    const listAzureRepos = vi.fn().mockRejectedValueOnce(new ApiError(401, 'Sign in for contoso.')).mockResolvedValue([]);
+    const azureSignIn = vi.fn().mockResolvedValue({ authenticated: true });
+    renderPicker({ listGithubRepos: vi.fn().mockResolvedValue([]), listAzureRepos, azureSignIn, getAzureStatus: vi.fn() });
+    azureTab();
+    expect(await screen.findByText(/Saved organizations could not be read/)).toBeInTheDocument();
+    fireEvent.change(orgInput(), { target: { value: 'contoso' } });
+    fireEvent.keyDown(orgInput(), { key: 'a' });
+    expect(listAzureRepos).not.toHaveBeenCalled();
+    fireEvent.keyDown(orgInput(), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Azure DevOps' }));
+    await waitFor(() => expect(listAzureRepos).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('option', { name: 'contoso' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Signed-in organization' }), { target: { value: 'contoso' } });
+    expect(screen.getByText('No repositories found.')).toBeInTheDocument();
+    reads.mockRestore();
+    writes.mockRestore();
+  });
+
+  it('clears the list for a blank organization and names an unrecognized pending location', async () => {
+    const listAzureRepos = vi.fn().mockResolvedValue([]);
+    renderPicker({ listGithubRepos: vi.fn().mockResolvedValue([]), listAzureRepos, getAzureStatus: vi.fn() });
+    azureTab();
+    fireEvent.change(orgInput(), { target: { value: '   ' } });
+    fireEvent.keyDown(orgInput(), { key: 'Enter' });
+    expect(await screen.findByText('Enter an organization to list repositories.')).toBeInTheDocument();
+    fireEvent.change(orgInput(), { target: { value: 'https://example.com/' } });
+    expect(screen.getByText('Press Load to list repositories in https://example.com/.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+    expect(listAzureRepos).not.toHaveBeenCalled();
+  });
+
+  it('reports Azure sign-in that does not complete or fails, and ignores an unusable organization', async () => {
+    const azureSignIn = vi.fn()
+      .mockResolvedValueOnce({ authenticated: false, message: 'Device code expired.' })
+      .mockResolvedValueOnce({ authenticated: false })
+      .mockRejectedValueOnce(new Error('Internal server error'))
+      .mockRejectedValueOnce('nope');
+    renderPicker({
+      listGithubRepos: vi.fn().mockResolvedValue([]), getAzureStatus: vi.fn(), azureSignIn,
+      listAzureRepos: vi.fn().mockRejectedValue(new ApiError(401, 'Sign in for contoso.')),
+    });
+    azureTab();
+    fireEvent.change(orgInput(), { target: { value: 'contoso' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+    const signIn = await screen.findByRole('button', { name: 'Sign in to Azure DevOps' });
+    fireEvent.click(signIn);
+    expect(await screen.findByText('Device code expired.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Azure DevOps' }));
+    expect(await screen.findByText('Sign-in did not complete. Please try again.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Azure DevOps' }));
+    expect(await screen.findByText('Could not load Azure DevOps repositories. Please try again.')).toBeInTheDocument();
+    fireEvent.change(orgInput(), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Azure DevOps' }));
+    expect(await screen.findByText('Sign-in failed.')).toBeInTheDocument();
+    expect(azureSignIn).toHaveBeenLastCalledWith('contoso');
+    fireEvent.change(orgInput(), { target: { value: 'https://example.com/' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Azure DevOps' }));
+    expect(azureSignIn).toHaveBeenCalledTimes(4);
+  });
+
+  it('re-signs in an organization that is already listed as connected', async () => {
+    window.localStorage.setItem('azureDevOpsConnections', '["contoso"]');
+    const listAzureRepos = vi.fn().mockRejectedValueOnce(new ApiError(401, 'expired')).mockResolvedValue([]);
+    const getAzureStatus = vi.fn().mockResolvedValue({ authenticated: true });
+    renderPicker({ listGithubRepos: vi.fn().mockResolvedValue([]), listAzureRepos, getAzureStatus, azureSignIn: vi.fn().mockResolvedValue({ authenticated: true }) });
+    azureTab();
+    await screen.findByRole('option', { name: 'contoso' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh organizations' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh organizations' }));
+    await waitFor(() => expect(getAzureStatus).toHaveBeenCalledTimes(2));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Signed-in organization' }), { target: { value: 'contoso' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Azure DevOps' }));
+    expect(await screen.findByText('No repositories found.')).toBeInTheDocument();
+    expect(screen.getAllByRole('option', { name: 'contoso' })).toHaveLength(1);
+  });
+
+  it('stops checking organizations once the Azure tab is left', async () => {
+    window.localStorage.setItem('azureDevOpsConnections', '["contoso","fabrikam"]');
+    let fail!: (cause: unknown) => void;
+    let pass!: (value: unknown) => void;
+    const getAzureStatus = vi.fn()
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }))
+      .mockReturnValueOnce(new Promise((resolve) => { pass = resolve; }));
+    renderPicker({ listGithubRepos: vi.fn().mockResolvedValue([]), getAzureStatus });
+    azureTab();
+    fireEvent.click(screen.getByRole('tab', { name: 'GitHub' }));
+    await act(async () => { fail(new Error('late')); });
+    expect(getAzureStatus).toHaveBeenCalledTimes(1);
+    azureTab();
+    fireEvent.click(screen.getByRole('tab', { name: 'GitHub' }));
+    await act(async () => { pass({ authenticated: true }); });
+    expect(getAzureStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('validates, browses and submits the checkout form, including keyboard submit and failures', async () => {
+    const chooseDirectory = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce('/home/me/src/app/').mockResolvedValueOnce('/home/me/work');
+    (globalThis as { desktop?: unknown }).desktop = { chooseDirectory };
+    let finishClone!: (cause: unknown) => void;
+    const startRepoClone = vi.fn().mockReturnValueOnce(new Promise((_resolve, reject) => { finishClone = reject; }));
+    const addRepo = vi.fn().mockRejectedValue(new Error('Not a git checkout'));
+    renderPicker({ listGithubRepos: vi.fn().mockResolvedValue([remote]), startRepoClone, addRepo });
+    fireEvent.click(await screen.findByRole('button', { name: /acme\/app/ }));
+    const path = screen.getByLabelText('New folder path');
+    fireEvent.click(screen.getByRole('button', { name: 'Browse…' }));
+    await waitFor(() => expect(chooseDirectory).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Browse…' }));
+    await waitFor(() => expect(path).toHaveValue('/home/me/src/app'));
+    fireEvent.click(screen.getByRole('button', { name: 'Browse…' }));
+    await waitFor(() => expect(path).toHaveValue('/home/me/work/app'));
+    fireEvent.change(path, { target: { value: '  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clone in background' }));
+    expect(screen.getByText('A local folder path is required.')).toBeInTheDocument();
+    fireEvent.change(path, { target: { value: 'app' } });
+    fireEvent.keyDown(path, { key: 'a' });
+    fireEvent.keyDown(path, { key: 'Enter' });
+    fireEvent.keyDown(path, { key: 'Enter' });
+    expect(startRepoClone).toHaveBeenCalledTimes(1);
+    await act(async () => { finishClone('disk full'); });
+    expect(await screen.findByText('disk full')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: /Use existing checkout/ }));
+    fireEvent.change(screen.getByLabelText('Existing checkout path'), { target: { value: 'C:\\repos\\app' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add repository' }));
+    expect(await screen.findByText('Not a git checkout')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('button', { name: /acme\/app/ })).toBeInTheDocument();
+  });
+
+  it('starts a clone into a bare folder name without remembering a parent folder', async () => {
+    const job = { id: 'job-1', name: 'acme/app', remoteUrl: remote.remoteUrl, localPath: 'app', status: 'cloning', startedAt: 'now', finishedAt: null, error: null, repository: null };
+    const { onClose } = renderPicker({ listGithubRepos: vi.fn().mockResolvedValue([{ ...remote, name: 'acme/' }]), startRepoClone: vi.fn().mockResolvedValue(job), getRepoCloneJob: vi.fn().mockResolvedValue({ ...job, status: 'failed' }) });
+    fireEvent.click(await screen.findByRole('button', { name: /acme\// }));
+    expect(screen.getByLabelText('New folder path')).toHaveAttribute('placeholder', 'C:\\repos\\acme/');
+    fireEvent.change(screen.getByLabelText('New folder path'), { target: { value: 'app' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clone in background' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(window.localStorage.getItem('studio.cloneParentFolder')).toBeNull();
+    expect(getToasts().length).toBeGreaterThan(0);
+  });
+
+  it('clones without a remembered folder when storage is unavailable and reports non-Error add failures', async () => {
+    const reads = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    const writes = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
+    const job = { id: 'job-2', name: 'acme/app', remoteUrl: remote.remoteUrl, localPath: 'C:\\x\\app', status: 'cloning', startedAt: 'now', finishedAt: null, error: null, repository: null };
+    const startRepoClone = vi.fn().mockResolvedValue(job);
+    const addRepo = vi.fn().mockRejectedValue('locked');
+    const { onClose } = renderPicker({ listGithubRepos: vi.fn().mockResolvedValue([remote]), startRepoClone, addRepo, getRepoCloneJob: vi.fn().mockResolvedValue({ ...job, status: 'failed' }) });
+    fireEvent.click(await screen.findByRole('button', { name: /acme\/app/ }));
+    expect(screen.getByLabelText('New folder path')).toHaveValue('');
+    fireEvent.click(screen.getByRole('radio', { name: /Use existing checkout/ }));
+    fireEvent.change(screen.getByLabelText('Existing checkout path'), { target: { value: 'C:\\x\\app' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add repository' }));
+    expect(await screen.findByText('locked')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: /Clone to folder/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clone in background' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    reads.mockRestore();
+    writes.mockRestore();
   });
 });

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+vi.mock('../features/monitoring/mcp-insights.js', () => ({ McpInsights: ({ server, signal }: { server: string; signal: string }) => <p>insights {server} {signal}</p> }));
 import { McpUsageCharts } from './mcp-usage-charts.js';
 import type { McpServerBreakdown } from '../lib/types.js';
 
@@ -90,4 +91,26 @@ it('expands a per-tool breakdown and surfaces last-used timing', () => {
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByRole('table', { name: 'Per-tool calls' })).toBeNull();
+});
+
+it('lists only the top ten rankings, marks partial credit rows and opens diagnostics on demand', () => {
+  const rows = Array.from({ length: 11 }, (_, index) => row(`s${index}`, index + 1));
+  rows[0] = row('partial', 1, { provider: 'copilot', nanoAiu: 1e9, attribution: 'partial', lastCallAt: 'now' });
+  rows[1] = row('measured', 2, { nanoAiu: 3e9 });
+  render(<McpUsageCharts rows={rows} />);
+  expect(screen.getByText('Top 10 shown; all servers are listed below.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'AI credits' }));
+  const ranking = screen.getByRole('list', { name: 'MCP server ranking by credits' });
+  expect(within(ranking).getAllByRole('listitem')).toHaveLength(10);
+  expect(within(ranking).getByText(/\(partial\)/)).toBeInTheDocument();
+  const details = screen.getByText('Observed diagnostics').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  expect(screen.getByText('insights partial 1:now')).toBeInTheDocument();
+});
+
+it('reports fully measured credits without a partial marker', () => {
+  render(<McpUsageCharts rows={[row('a', 1, { nanoAiu: 1e9 }), row('b', 2, { nanoAiu: 2e9 })]} />);
+  expect(screen.getByText('Reported AIC')).toBeInTheDocument();
+  expect(screen.getByText('3.00')).toBeInTheDocument();
 });

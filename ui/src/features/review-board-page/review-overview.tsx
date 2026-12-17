@@ -357,14 +357,7 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
   const perspectiveNames = (ids: string[]) => ids.map((id) => board.perspectives.find((p) => p.id === id)?.name ?? id).join(', ');
   const detailButton = (label: string, target: NonNullable<typeof detail>, caption: string) => <button
     type="button" className="rb-detail-control" aria-label={label}
-    aria-haspopup="dialog" aria-expanded={detail === target} onClick={(event) => {
-      const tools = event.currentTarget.closest('details');
-      if (tools) {
-        tools.open = false;
-        tools.querySelector('summary')?.focus();
-      }
-      setDetail(target);
-    }} title={label}>
+    aria-haspopup="dialog" aria-expanded={detail === target} onClick={() => setDetail(target)} title={label}>
     {caption}<ChevronIcon size={12} />
   </button>;
   const openFinding = (group: ReviewFindingGroup, manage = false) => {
@@ -374,8 +367,7 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
     setDispositionOpen(manage);
     setDetail('finding');
   };
-  const changeDisposition = async (value: 'resolved' | 'ignored' | null) => {
-    if (!selected) return;
+  const changeDisposition = async (value: 'resolved' | 'ignored' | null, target: ReviewFindingGroup) => {
     if ((value || (board.run && onManage)) && !reason.trim()) {
       setDispositionError(value === 'ignored' ? 'Give a reason for dismissal.' : value === 'resolved' ? 'Describe how the fix was verified.' : 'Give a reason for reopening.');
       return;
@@ -386,11 +378,11 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
       if (board.run && onManage) {
         await onManage({
           expectedRunId: board.run.id, expectedAssessmentRevision: board.run.revision,
-          action: 'disposition', groupIds: [canonicalGroup(selected).id], reason: reason.trim(),
+          action: 'disposition', groupIds: [canonicalGroup(target).id], reason: reason.trim(),
           disposition: value === 'resolved' ? 'fix-verified' : value === 'ignored' ? 'dismissed' : 'open',
         });
       } else {
-        onDisposition([...new Set([selected.finding.id, ...selected.observations.map((f) => f.id)])], value, reason.trim());
+        onDisposition([...new Set([target.finding.id, ...target.observations.map((f) => f.id)])], value, reason.trim());
       }
       setReason('');
     } catch (cause) {
@@ -540,7 +532,7 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
     {detail && <Modal title={detail === 'finding' ? selected?.finding.title ?? 'Comment details'
       : detail === 'problem' ? 'Problem and solution'
         : detail === 'solution' ? 'Solution and changed code'
-          : detail === 'skills' ? 'Skills and related comments' : detail === 'management' ? 'Manage review comments and history' : 'Filter review comments'}
+          : detail === 'skills' ? 'Skills and related comments' : 'Manage review comments and history'}
       size="lg" className={`rb-context-dialog${detail === 'problem' || detail === 'solution' || detail === 'finding' || detail === 'skills' ? ' rb-narrative-dialog' : ''}`} onClose={() => setDetail(null)}>
       {detail === 'problem' && <>
         <div className="rb-context-content" role="region" aria-label="Problem and solution explanation" tabIndex={0}>
@@ -648,9 +640,9 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
               onChange={(event) => setReason(event.target.value)} /></label>
             {dispositionError && <p role="alert">{dispositionError}</p>}
             <div className="rb-finding-actions">
-              <Button disabled={dispositionBusy || running} onClick={() => void changeDisposition('ignored')}>Dismiss with reason</Button>
-              <Button disabled={dispositionBusy || running} onClick={() => void changeDisposition('resolved')}>Verify fix</Button>
-              <Button disabled={dispositionBusy || running} onClick={() => void changeDisposition(null)}>Reopen comment</Button>
+              <Button disabled={dispositionBusy || running} onClick={() => void changeDisposition('ignored', selected)}>Dismiss with reason</Button>
+              <Button disabled={dispositionBusy || running} onClick={() => void changeDisposition('resolved', selected)}>Verify fix</Button>
+              <Button disabled={dispositionBusy || running} onClick={() => void changeDisposition(null, selected)}>Reopen comment</Button>
             </div>
           </details>
         </div>

@@ -5,15 +5,20 @@
 .az-connections-heading .az-signin-btn { display: inline-flex; align-items: center; gap: 4px; }
 .az-connections-hint { color: var(--muted); font-size: 11px; margin: 0; }
 .az-connection { padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); min-width: 0; }
-.az-connection-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.az-connection-row { display: flex; align-items: center; gap: 8px; }
 .az-connection-row > .gh-status { flex: 1; min-width: 0; text-align: left; }
+.az-connection-row .cg-avatar { flex: none; }
 .az-connection-identity { display: grid; min-width: 0; gap: 1px; }
-.az-connection-identity > strong { font-size: 12px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-.az-connection-identity > span { font-size: 11px; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
-.az-connection-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.az-connection-identity > strong { font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.az-connection-identity > span { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.az-connection-actions { display: flex; flex: none; align-items: center; gap: 4px; margin-left: auto; }
+.az-connection-actions .az-forget-btn { justify-content: center; width: 24px; height: 24px; padding: 0; color: var(--muted); background: transparent; border-color: transparent; }
+.az-connection-actions .az-forget-btn:hover { color: var(--text); background: var(--panel-inset); border-color: var(--border); }
 .az-add-organization { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-inset); }
 .az-add-organization > label { font-size: 11px; font-weight: 600; }
 .az-add-organization > div { display: flex; flex-wrap: wrap; gap: 6px; }
-.az-add-organization .az-org-input { flex: 1 1 180px; }
-.az-connections-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
-.az-connections-footer > span { color: var(--muted); font-size: 10px; }
+.az-add-organization .az-org-input { flex: 1 1 100%; min-width: 0; }
+.az-connections-footer { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.az-connections-details { flex: 1; min-width: 0; color: var(--muted); font-size: 11px; }
+.az-connections-details > summary { cursor: pointer; min-height: 24px; align-content: center; }
+.az-connections-details > p { margin: 6px 0 0; overflow-wrap: anywhere; }

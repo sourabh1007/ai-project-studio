@@ -33,6 +33,13 @@ it('validates authoritative session and attachment identity without creating rep
     manifest: { id: 'bug-bash', title: 'Bug Bash', allowMultiplePerFeature: true } }]);
   fireEvent.click(screen.getByText('Agent'));
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind: 'agent', id: 'agent:a', attachmentId: 'a' })));
+  api.listFeatureAgents.mockResolvedValue([{ attachment: { id: 'a', agentId: 'bug-bash', featureId: 'f' },
+    manifest: { id: 'bug-bash', title: 'Bug Bash', allowMultiplePerFeature: false } }]);
+  fireEvent.click(screen.getByText('Agent'));
+  await waitFor(() => expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'agent', id: 'agent:bug-bash:f', label: 'Bug Bash · Feature' })));
+  api.getSession.mockResolvedValue({ id: 's', featureId: 'f', kind: 'dev', scope: 'feature', name: null });
+  fireEvent.click(screen.getByText('Session'));
+  await waitFor(() => expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'session', label: 'Session' })));
 });
 it('ignores late owner resolution after navigation and does not advertise unsupported detached navigation', async () => {
   let resolve!: (session: unknown) => void;

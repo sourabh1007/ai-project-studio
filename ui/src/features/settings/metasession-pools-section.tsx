@@ -153,12 +153,12 @@ function SessionDetailsModal({
   now: number;
   onClose: () => void;
   /** Replaces the session (recycle) or cancels its turn and replaces it (stop). */
-  onControl?: (action: 'recycle' | 'stop') => Promise<void>;
+  onControl: (action: 'recycle' | 'stop') => Promise<void>;
 }) {
   const [controlling, setControlling] = useState<'recycle' | 'stop' | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
+  // Both control buttons are disabled while an action is running.
   const control = async (action: 'recycle' | 'stop') => {
-    if (!onControl || controlling) return;
     setControlling(action);
     setControlError(null);
     try {
@@ -201,7 +201,7 @@ function SessionDetailsModal({
         <p className="metasession-readiness-note">
           {STATE_READINESS[info.state].note}
         </p>
-        {onControl && !info.retiring && (
+        {!info.retiring && (
           <div className="metasession-controls">
             <Button variant="ghost" loading={controlling === 'recycle'} disabled={controlling !== null}
               title={info.state === 'busy' ? 'Replace this session after its current turn' : 'Replace this session with a fresh one now'}
@@ -484,7 +484,7 @@ function PoolStatus({
   onApplySuggestion: (size: number) => void;
   health?: MetaHealth;
   /** Recycles or stops one session, then refreshes the status. */
-  onControl?: (sessionId: string, action: 'recycle' | 'stop') => Promise<void>;
+  onControl: (sessionId: string, action: 'recycle' | 'stop') => Promise<void>;
 }) {
   const rendered = useAnimatedSessions(pool.sessions);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -513,9 +513,9 @@ function PoolStatus({
     return () => clearTimeout(timer);
   }, [justApplied]);
 
-  const target = Number.isFinite(draftSize) ? draftSize : pool.size;
-  const suggestionDiffers =
-    Number.isFinite(draftSize) && pool.suggestedSize !== draftSize;
+  // The size input always yields a finite number ('' reads as 0).
+  const target = draftSize;
+  const suggestionDiffers = pool.suggestedSize !== draftSize;
   // The running pool still reflects `pool.size`; `target` is the edited draft.
   // Their difference is the change that will take effect on the next restart.
   const pendingDelta = target - pool.size;
@@ -757,7 +757,7 @@ function PoolStatus({
           model={model}
           now={now}
           onClose={() => setDetailId(null)}
-          onControl={onControl ? (action) => onControl(detail.id, action) : undefined}
+          onControl={(action) => onControl(detail.id, action)}
         />
       )}
     </div>
@@ -936,13 +936,13 @@ function MetaModelPicker(): JSX.Element {
     settings !== null &&
     (draftModel !== settings.model || draftProvider !== settings.providerId);
 
+  // Apply is rendered only once the saved settings have loaded.
   async function apply(): Promise<void> {
-    if (!settings) return;
     setSaving(true);
     setError(null);
     try {
       const next = await api.updateMetaSettings({
-        providerId: draftProvider || settings.providerId,
+        providerId: draftProvider || settings!.providerId,
         model: draftModel,
       });
       setSettings(next);
@@ -1150,8 +1150,9 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
       // several purpose pools. Drop it so a stale override is not written back
       // on every save; the backend ignores it, but keeping it would leave
       // confusing dead state in the stored config.
-      const { pools: _legacyPools, ...rest } = (savedWarmPool ?? {}) as
-        Partial<WarmPoolConfig> & { pools?: unknown };
+      // Save is only offered once a saved configuration has loaded.
+      const { pools: _legacyPools, ...rest } = savedWarmPool as
+        WarmPoolConfig & { pools?: unknown };
       await api.updateConfig('meta', {
         warmPool: { ...rest, enabled, size: next },
       });
@@ -1196,6 +1197,36 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
     }
   };
   const loading = config.loading && !config.data;
+  const [advanced, setAdvanced] = useState(false);
+  const poolDetails = live && <PoolStatus
+    pool={live}
+    model={status.data?.model}
+    health={status.data?.health}
+    onControl={async (sessionId, action) => {
+      await (action === 'stop' ? api.stopMetaSession(sessionId) : api.recycleMetaSession(sessionId));
+      status.reload();
+    }}
+    draftSize={Number(size)}
+    onApplySuggestion={(next) => { setSize(String(next)); setSaved(false); }}
+  />;
+  const advancedDetails = <>
+    {embedded && status.data?.health && <MetasessionHealthPanel health={status.data.health}
+      providerId={status.data.availability?.providerId}
+      onChanged={() => { status.reload(); void refreshMetasessionHealth(); }} />}
+    {status.data?.processAdmission && <p className="metapool-pending" role="status">
+      Headless process budget: {status.data.processAdmission.processes}/{status.data.processAdmission.maxProcesses} processes,
+      {' '}{status.data.processAdmission.warmProcesses}/{status.data.processAdmission.maxWarmProcesses} warm;
+      {' '}queue {status.data.processAdmission.queued}/{status.data.processAdmission.maxQueued}.
+      {' '}Interactive terminals and child processes are not included.
+      {status.data.processAdmission.closed && ' Process admission is closed.'}
+    </p>}
+    {embedded && poolDetails}
+    {status.data?.pool && <MetasessionCapacityChart history={status.data.history} />}
+    {savedWarmPool && <MetasessionUsagePanel />}
+    <details className="metapool-model-settings">
+      <summary>Provider and model</summary><MetaModelPicker />
+    </details>
+  </>;
 
   const body = (
     <>
@@ -1224,19 +1255,10 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
         <EmptyState message="Warm pool configuration is unavailable." />
       )}
 
-      {status.data?.health && (
+      {status.data?.health && (!embedded || !advanced) && (
         <MetasessionHealthPanel health={status.data.health} providerId={status.data.availability?.providerId}
+          compact={embedded}
           onChanged={() => { status.reload(); void refreshMetasessionHealth(); }} />
-      )}
-
-      {status.data?.processAdmission && (
-        <p className="metapool-pending" role="status">
-          Headless process budget: {status.data.processAdmission.processes}/{status.data.processAdmission.maxProcesses} processes,
-          {' '}{status.data.processAdmission.warmProcesses}/{status.data.processAdmission.maxWarmProcesses} warm;
-          {' '}queue {status.data.processAdmission.queued}/{status.data.processAdmission.maxQueued}.
-          {' '}Interactive terminals and child processes are not included.
-          {status.data.processAdmission.closed && ' Process admission is closed.'}
-        </p>
       )}
 
       {savedWarmPool && (
@@ -1253,6 +1275,7 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
             />
             <span>Keep metasessions warm</span>
           </label>
+          <p className="field-hint">Keep workers ready to reduce startup delays. Idle workers use memory; turning this off favors on-demand startup. Saving requests a live resize when supported; the confirmation states whether a restart is required.</p>
           {status.data?.availability?.state === 'unavailable' && <p className="page-subtitle">
             On-demand CLIs do not keep idle sessions warm. The saved parallel target controls review and repository-analysis concurrency after restart, subject to shared process limits.
           </p>}
@@ -1277,21 +1300,9 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
                   />
                 </label>
               </div>
+              <p className="field-hint">Parallel capacity limits simultaneous AI work. Higher values can increase CPU, memory and provider usage; lower values can queue requests. Keep the current value unless measured demand requires more.</p>
               {live ? (
-                  <PoolStatus
-                    pool={live}
-                    model={status.data?.model}
-                    health={status.data?.health}
-                    onControl={async (sessionId, action) => {
-                      await (action === 'stop' ? api.stopMetaSession(sessionId) : api.recycleMetaSession(sessionId));
-                      status.reload();
-                    }}
-                    draftSize={Number(size)}
-                    onApplySuggestion={(next) => {
-                      setSize(String(next));
-                      setSaved(false);
-                    }}
-                  />
+                  embedded ? <p className="field-hint">Pool {live.ready ? 'ready' : 'warming'}. Open Advanced for individual workers and capacity history.</p> : poolDetails
                 ) : (
                   <InactivePoolStatus status={status.data} target={Number(size)}
                     loading={status.loading && !status.data} failed={Boolean(status.error)} />
@@ -1334,13 +1345,11 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
         </div>
       )}
 
-      {status.data?.pool && <MetasessionCapacityChart history={status.data.history} />}
-      {savedWarmPool && <MetasessionUsagePanel />}
-
-      <details className="metapool-model-settings">
-        <summary>Provider and model</summary>
-        <MetaModelPicker />
-      </details>
+      {embedded ? <details className="settings-advanced" onToggle={(event) => setAdvanced(event.currentTarget.open)}>
+        <summary>Advanced: credentials, worker status &amp; model</summary>
+        <p className="field-hint">Inspect resource budgets, recover individual workers, choose native credentials and change the AI model. Credential and model changes can interrupt or affect future AI work; review the action confirmation before applying.</p>
+        {advanced && advancedDetails}
+      </details> : advancedDetails}
     </>
   );
 

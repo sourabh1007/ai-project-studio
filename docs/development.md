@@ -22,7 +22,8 @@ npm install    # installs all workspaces
 | `npm run build` | `tsc` build of backend + `tsc`/`vite` build of UI. |
 | `npm test` | Backend Vitest suite only (not the UI/native qualification gates). |
 | `npm run test:coverage --workspace backend` | Backend test suite with the **100% coverage gate**. |
-| `npm run test:coverage --workspace ui` | UI test suite with its coverage gate. |
+| `npm run test:coverage --workspace ui` | UI test suite with its **100% coverage gate**. |
+| `npm run perf --workspace ui` | UI render-performance and bundle-size budgets (run after a UI build). |
 | `npm run lint` | Backend typecheck (`tsc --noEmit`). |
 | `npm run test:perf` | Build and run isolated backend performance/correctness workloads; never starts an AI provider. |
 | `npm run test:desktop:harness` | Deterministic Electron lifecycle/preload/update/clipboard contract harness. |
@@ -64,6 +65,12 @@ The UI test setup binds storage to jsdom's window so Node's native Web Storage
 does not shadow the browser's origin-scoped `localStorage`/`sessionStorage`.
 Storage is cleared between tests; no Node storage file or real user profile is
 used.
+
+AI features are covered by the eval harness ([AI evals](evals.md)). The backend
+gate replays labelled recorded outputs through each feature's production
+prompt builder and parser. `npm run eval --workspace backend` prints the replay
+report. `npm run eval:live --workspace backend -- --provider <id>` runs the same
+cases against a real CLI on demand and is never part of PR CI.
 
 ### Backend performance regression gate
 
@@ -120,7 +127,9 @@ For measurement without the quantitative gate, build first and run
 `node --expose-gc backend/scripts/performance.mjs --baseline --output=<path>`.
 This still checks correctness and reports `baseline-only`, never `pass`.
 The separate performance workflow runs on Linux, Windows, macOS Apple Silicon
-and Intel, retaining JSON artifacts for 14 days. Local Windows results are not
+and Intel, retaining JSON artifacts for 14 days. The same job then builds the UI
+and runs `npm run perf --workspace ui` (bundle-size and render budgets; see
+Testing below). Local Windows results are not
 proof that those other platform jobs have run.
 
 ### Durable create operations and deletion
@@ -282,6 +291,19 @@ Queue saturation and deadlines fail the affected job with actionable messages.
 Send real phase/progress events, throttled before persistence, rather than
 invented percentages. Keep interactive requests outside the CPU queue.
 
+Every runner that spawns a worker isolate (review/session graphs, usage
+summary, document text, project scans, live-prompt scans, Claude history) also
+passes the process-wide `kernel/worker-admission.ts` gate wired in `main.ts`.
+It caps live isolates across all runners (`backgroundWork.maxConcurrentWorkers`,
+default **3**) and refuses to start one when measured free system memory is
+below the shared `processAdmission.minFreeMemoryMb` reserve (see
+[backend-modules.md](backend-modules.md#shared-headless-process-admission)). V8
+aborts the whole backend, uncatchably, when it cannot allocate a new isolate. A
+refused job instead fails with a retryable message and logs
+`Worker start refused: low free memory`. `kernel/stall-detector.ts` logs
+`Event loop stalled` with the blocked duration, heap, free memory and worker
+stats whenever the API thread was blocked for 2 seconds or more.
+
 Regression tests exercise two deliberately stuck CPU workers while health and
 session endpoints remain responsive. New expensive features should add the same
 isolation/deadline/cancellation checks; never mask stalls by increasing HTTP
@@ -301,7 +323,30 @@ timeouts.
   npx vitest run --coverage                               # full gate (run inside backend/)
   ```
 - **Run backend coverage from inside `backend/`.** `node:sqlite` needs a vitest shim configured there; running `--coverage` from the repo root fails to load sqlite.
-- UI coverage targets `ui/src/lib` — keep logic there testable.
+- **UI coverage is 100%** (lines/branches/functions/statements) for every
+  non-test `src/**/*.{ts,tsx}` file — see `ui/vite.config.ts`: the app shell,
+  `src/lib`, `src/hooks`, `src/app`, `src/agent-host`, `src/agents`,
+  `src/components` and every `src/features` directory. Explicit exclusions, each commented in the config: test
+  files/setup and `src/perf`; the `src/main.tsx` bootstrap; type-only modules
+  (`*.d.ts`, `agent-ui-contract.ts`, `src/features/**/*-types.ts`); the legacy,
+  unmounted `feature-board`/`feature-detail`/`session-panel` code. The xterm
+  console (`src/components/terminal-view.tsx`) is gated too, tested against
+  faked xterm/WebGL/WebSocket objects. Prefer simplifying an unreachable branch over
+  `/* v8 ignore */`; reserve ignore comments for environment-only branches.
+- **UI performance budgets** (`npm run build --workspace ui`, then
+  `npm run perf --workspace ui`; also run by the performance workflow on all
+  four OSes):
+  - `ui/scripts/check-bundle-budget.mjs` measures only assets reachable from
+    `dist/index.html` (stale hashed chunks are kept in `dist/assets`) and fails
+    when the initial JS (entry + preloaded chunks), total non-mermaid JS, CSS or
+    the largest lazy chunk exceeds its budget. The lazily imported mermaid graph
+    has its own budget. Budgets are raw bytes ~10% above the sizes measured when
+    they were set (recorded next to each budget); raise them deliberately.
+  - `ui/src/perf/*.perf.test.tsx` (own config, `ui/vitest.perf.config.ts`, not
+    part of the coverage gate) times mounting and updating heavy views — a
+    1,000-entry active-session list, a 5,000-line live transcript, typing in
+    settings search over ~4,800 settings and a review board with 400 findings —
+    against generous budgets that are tripled when `CI` is set.
 - Packaged-shell regression foundation: `npm run test:desktop:harness` and
   `npm run test:desktop:smoke` — see [isolation, manifests and scope limits](desktop-regression.md).
   The smoke refuses old packages lacking its synthetic-backend isolation seam;

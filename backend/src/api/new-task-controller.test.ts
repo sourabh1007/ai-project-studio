@@ -39,6 +39,7 @@ function service(overrides: Partial<NewTaskService> = {}): NewTaskService {
     clarify: async () => { throw new Error('clarify is not used in this fixture'); },
     refine: async () => { throw new Error('refine is not used in this fixture'); },
     applyRefinedPlan: () => { throw new Error('applyRefinedPlan is not used in this fixture'); },
+    adoptPlan: async () => { throw new Error('adoptPlan is not used in this fixture'); },
     reset: () => run(),
     ...overrides,
   };

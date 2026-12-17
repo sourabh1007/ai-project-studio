@@ -1,0 +1,48 @@
+[
+  {
+    "sourceKey": "[101,\"2026-12-01T10:00:01.000Z\"]",
+    "event": {
+      "sessionId": "3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b",
+      "featureId": "feature-contract",
+      "turnIndex": 0,
+      "provider": "copilot",
+      "requestedModel": "auto",
+      "resolvedModel": "gpt-5.4",
+      "operation": "chat",
+      "inputTokens": 1200,
+      "outputTokens": 340,
+      "reasoningOutputTokens": 64,
+      "cost": 1,
+      "nanoAiu": 1000000000,
+      "serviceRequestId": null,
+      "startedAt": "2026-12-01T10:00:01.000Z",
+      "endedAt": "2026-12-01T10:00:01.000Z"
+    }
+  },
+  {
+    "sourceKey": "[105,\"2026-12-01T10:00:09.000Z\"]",
+    "event": {
+      "sessionId": "3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b",
+      "featureId": "feature-contract",
+      "turnIndex": 0,
+      "provider": "copilot",
+      "requestedModel": "auto",
+      "resolvedModel": "claude-sonnet-4.5",
+      "operation": "chat",
+      "inputTokens": 2400,
+      "outputTokens": 610,
+      "reasoningOutputTokens": 0,
+      "cost": 2.5,
+      "nanoAiu": 2500000000,
+      "serviceRequestId": null,
+      "startedAt": "2026-12-01T10:00:09.000Z",
+      "endedAt": "2026-12-01T10:00:09.000Z"
+    }
+  },
+  {
+    "issue": {
+      "status": "retrying",
+      "reason": "source-values-not-ready"
+    }
+  }
+]

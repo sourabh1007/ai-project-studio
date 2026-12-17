@@ -105,6 +105,7 @@ type View = 'workspace' | 'planner' | 'skills' | 'mcp' | 'automations' | 'usage'
 
 /** View cycle order for Ctrl+Tab / Ctrl+Shift+Tab. */
 const VIEW_ORDER: View[] = ['workspace', 'planner', 'skills', 'mcp', 'automations', 'usage', 'agents', 'settings'];
+const KEEP_ALIVE_VIEWS = 3;
 
 /** The global keyboard shortcuts, shown in the discoverable shortcuts sheet. */
 const SHORTCUT_BINDINGS: ShortcutBinding[] = [
@@ -154,8 +155,17 @@ export function App() {
   });
   useEffect(() => { publishScreen({ view }); }, [view]);
   const [workspaceVisited, setWorkspaceVisited] = useState(view === 'workspace');
+  // Recently visited views stay mounted (hidden) so switching back is instant
+  // instead of remounting, refetching and reflowing. Hidden pages pause their
+  // loaders via PageVisibility; the bound keeps memory proportional to use.
+  const [recentViews, setRecentViews] = useState<View[]>(() => (view === 'workspace' ? [] : [view]));
+  // Views that already played their entrance; re-showing them is instant so
+  // switching menus never dims and re-brightens the whole content area.
+  const [settledViews, setSettledViews] = useState<ReadonlySet<View>>(() => new Set());
   useEffect(() => {
     if (view === 'workspace') setWorkspaceVisited(true);
+    else setRecentViews((previous) => previous[0] === view ? previous
+      : [view, ...previous.filter((id) => id !== view)].slice(0, KEEP_ALIVE_VIEWS));
   }, [view]);
   useEffect(() => warmViewsWhenIdle(
     (['workspace', 'planner', 'settings', 'skills', 'mcp', 'agents', 'usage', 'automations'] as const)
@@ -330,8 +340,6 @@ export function App() {
           break;
         case 'show-shortcuts':
           setShortcutsOpen((prev) => !prev);
-          break;
-        default:
           break;
       }
     };
@@ -674,20 +682,27 @@ export function App() {
         </nav>
 
         <div className="ide-content">
-          <ConnectionBanner status={connection} liveInterrupted={live.streamInterrupted} liveHistoryLimited={live.liveCacheTruncated} />
-          {monitoringOrigin && <div className="monitor-controls"><button type="button" className="ghost-button" onClick={() => {
-            monitoringOrigin.restore?.();
-            setView(monitoringOrigin.view);
-            setMonitoringOrigin(null);
-            setReopenTab(null);
-            setCapacityRequest(undefined);
-          }}>Return to monitoring</button></div>}
-          <UpdateBanner />
-          <OperationNoticeBanner />
-          <FeatureDeletionStatus />
-          {internalAgencyAvailable && <AgencyUpdatePopup />}
+          {/* Notices float over the active view so they never take layout space. */}
+          <div className="ide-notices">
+            {monitoringOrigin && <div className="monitor-controls"><button type="button" className="ghost-button" onClick={() => {
+              monitoringOrigin.restore?.();
+              setView(monitoringOrigin.view);
+              setMonitoringOrigin(null);
+              setReopenTab(null);
+              setCapacityRequest(undefined);
+            }}>Return to monitoring</button></div>}
+            <ConnectionBanner status={connection} liveInterrupted={live.streamInterrupted} liveHistoryLimited={live.liveCacheTruncated} />
+            <UpdateBanner />
+            <OperationNoticeBanner />
+            <FeatureDeletionStatus />
+            {internalAgencyAvailable && <AgencyUpdatePopup />}
+          </div>
           <PageCacheProvider scope={api}>
-          {VIEW_ORDER.filter((id) => id === view || id === monitoringOrigin?.view || (id === 'workspace' && workspaceVisited)).map((shownView) => <div className="view-transition" key={shownView} hidden={shownView !== view}>
+          {VIEW_ORDER.filter((id) => id === view || id === monitoringOrigin?.view || recentViews.includes(id) || (id === 'workspace' && workspaceVisited)).map((shownView) => <div
+            className={`view-transition${settledViews.has(shownView) ? '' : ' is-entering'}`} key={shownView} hidden={shownView !== view}
+            onAnimationEnd={(event) => {
+              if (event.target === event.currentTarget) setSettledViews((previous) => previous.has(shownView) ? previous : new Set(previous).add(shownView));
+            }}>
             <PageVisibility.Provider value={shownView === view}>
             <Suspense fallback={<ViewSkeleton label={shownView === 'workspace' ? 'Explorer' : shownView} />}>
               {shownView === 'workspace' ? (

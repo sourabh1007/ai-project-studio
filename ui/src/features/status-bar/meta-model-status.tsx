@@ -62,14 +62,13 @@ export function MetaModelStatus(): JSX.Element | null {
     [api],
   );
 
-  const openPicker = useCallback(() => {
-    if (!settings) return;
+  const openPicker = useCallback((current: MetaSettings) => {
     setError(null);
-    setDraftProvider(settings.providerId);
-    setDraftModel(settings.model);
+    setDraftProvider(current.providerId);
+    setDraftModel(current.model);
     setOpen(true);
     setModels([]);
-    loadModels(settings.providerId);
+    loadModels(current.providerId);
     void api
       .listProviders()
       .then((list) => setProviders(installedProviders(list)))
@@ -84,7 +83,7 @@ export function MetaModelStatus(): JSX.Element | null {
       .getMetaPools()
       .then((status) => setPools(status))
       .catch(() => setPools(null));
-  }, [api, settings, loadModels]);
+  }, [api, loadModels]);
 
   useEffect(() => {
     if (!open) return;
@@ -153,7 +152,7 @@ export function MetaModelStatus(): JSX.Element | null {
       <button
         type="button"
         className="statusbar-item statusbar-meta-trigger"
-        onClick={() => (open ? setOpen(false) : openPicker())}
+        onClick={() => (open ? setOpen(false) : openPicker(settings))}
         aria-haspopup="dialog"
         aria-expanded={open}
         title={attention

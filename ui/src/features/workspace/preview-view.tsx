@@ -58,10 +58,10 @@ function PreviewDiffPanel({ sessionId, file, revision }: { sessionId: string; fi
         {diff.binary && !documentView && <p className="changes-empty">Binary file changed.</p>}
         {documentView && (documentView.length > 0
           ? <HunkGroup title="Document text" path={file.path} hunks={documentView} viewType={viewType} diffType={diffType}
-            busyHunk={null} actions={[]} onAction={() => undefined} />
+            busyHunk={null} actions={[]} />
           : <p className="changes-empty">The document's text is unchanged (only formatting or embedded content changed).</p>)}
         <HunkGroup title="Changes" path={file.path} hunks={diff.hunks} viewType={viewType} diffType={diffType}
-          busyHunk={null} actions={[]} onAction={() => undefined} />
+          busyHunk={null} actions={[]} />
         {!diff.tooLarge && !diff.binary && diff.hunks.length === 0 && (
           <p className="changes-empty">No line changes (for example, only the file mode changed).</p>
         )}

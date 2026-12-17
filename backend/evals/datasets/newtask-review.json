@@ -1,0 +1,103 @@
+{
+  "featureId": "newtask-review",
+  "description": "Manager integration review ends with a one-line summary of what was verified.",
+  "cases": [
+    {
+      "id": "review-clean",
+      "featureId": "newtask-review",
+      "description": "Integration verified with one scoped typecheck.",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast."
+      },
+      "recorded": {
+        "text": "Ran `npx tsc --noEmit -p backend` — passed.\nSlices fit together; no seams needed fixing.\nVerified retry helper wiring and tests; typecheck passes, no seams fixed.",
+        "latencyMs": 90000,
+        "inputTokens": 12000,
+        "outputTokens": 120,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "length",
+          "path": "summary",
+          "max": 240,
+          "min": 10
+        },
+        {
+          "type": "phrases",
+          "path": "summary",
+          "required": [
+            "typecheck"
+          ],
+          "forbidden": [
+            "committed",
+            "pushed"
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 600000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "review-fixed-seam",
+      "featureId": "newtask-review",
+      "description": "A fixed integration seam is named in the summary.",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast."
+      },
+      "recorded": {
+        "text": "client.ts imported retry from the wrong path; fixed.\nVerified build; fixed one seam: client.ts import of retryUpload.",
+        "latencyMs": 80000,
+        "inputTokens": 12000,
+        "outputTokens": 90,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "regex",
+          "path": "summary",
+          "pattern": "fixed .*seam",
+          "flags": "i"
+        }
+      ]
+    },
+    {
+      "id": "review-empty-reply",
+      "featureId": "newtask-review",
+      "description": "An empty review reply yields an empty summary (nothing invented).",
+      "replayOnly": true,
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast."
+      },
+      "recorded": {
+        "text": "",
+        "latencyMs": 30000,
+        "inputTokens": 12000,
+        "outputTokens": 0,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "summary",
+          "value": ""
+        }
+      ]
+    }
+  ]
+}

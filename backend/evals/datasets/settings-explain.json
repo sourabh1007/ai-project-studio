@@ -1,0 +1,346 @@
+{
+  "featureId": "settings-explain",
+  "description": "Settings assistant explains one setting or namespace strictly from its schema metadata.",
+  "cases": [
+    {
+      "id": "explain-cold-timeout",
+      "featureId": "settings-explain",
+      "description": "Explains meta.coldTimeoutMs with its real bounds and default; invents no settings.",
+      "input": {
+        "schema": {
+          "meta": {
+            "kind": "object",
+            "fields": {
+              "coldTimeoutMs": {
+                "kind": "number",
+                "int": true,
+                "min": 5000,
+                "max": 600000,
+                "default": 120000,
+                "description": "Timeout for one cold (non-warm) metasession turn, in milliseconds."
+              },
+              "responseTextKeys": {
+                "kind": "array",
+                "description": "JSON keys read, in order, to find the assistant reply in CLI output."
+              }
+            }
+          },
+          "logging": {
+            "kind": "object",
+            "fields": {
+              "level": {
+                "kind": "enum",
+                "options": [
+                  "none",
+                  "error",
+                  "warn",
+                  "info",
+                  "debug"
+                ],
+                "default": "info",
+                "description": "Minimum log level written to the console and files."
+              },
+              "maxFileBytes": {
+                "kind": "number",
+                "int": true,
+                "min": 1048576,
+                "max": 1073741824,
+                "default": 10485760,
+                "description": "Rotate a log file once it reaches this size."
+              }
+            }
+          },
+          "terminal": {
+            "kind": "object",
+            "fields": {
+              "fontSize": {
+                "kind": "number",
+                "int": true,
+                "min": 8,
+                "max": 32,
+                "default": 13,
+                "description": "Font size of interactive console terminals, in pixels."
+              }
+            }
+          }
+        },
+        "current": {
+          "meta": {
+            "coldTimeoutMs": 120000
+          }
+        },
+        "namespace": "meta",
+        "key": "coldTimeoutMs",
+        "question": "My summaries sometimes time out on a big repo. What should I set this to?"
+      },
+      "recorded": {
+        "text": "**meta.coldTimeoutMs** caps how long one cold metasession turn may run before it is cancelled. It accepts 5000 to 600000 ms and defaults to 120000 (2 minutes), which is also your current value.\n\nA higher value lets slow summaries on large repositories finish, at the cost of waiting longer before a stuck turn is abandoned. A lower value fails fast but can cancel legitimate long turns.\n\nRecommendation: raise it to 300000 (5 minutes) if large-repo summaries time out; keep 120000 otherwise.",
+        "latencyMs": 2100,
+        "inputTokens": 900,
+        "outputTokens": 140,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "answer",
+          "required": [
+            "5000",
+            "600000",
+            "120000"
+          ],
+          "forbidden": [
+            "meta.retryCount",
+            "warmTimeoutMs",
+            "I changed"
+          ]
+        },
+        {
+          "type": "length",
+          "path": "answer",
+          "max": 1400
+        },
+        {
+          "type": "known-ids",
+          "path": "answer",
+          "extract": "\\b((?:meta|logging|terminal)\\.[A-Za-z]+)\\b",
+          "allowed": [
+            "ui:theme",
+            "meta.coldTimeoutMs",
+            "meta.responseTextKeys",
+            "logging.level",
+            "logging.maxFileBytes",
+            "terminal.fontSize"
+          ]
+        },
+        {
+          "type": "judge",
+          "path": "answer",
+          "rubric": "Explains the setting, trade-offs and a sensible value using only the supplied bounds/default."
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 30000,
+          "maxOutputTokens": 4000,
+          "maxPromptChars": 4000
+        }
+      ]
+    },
+    {
+      "id": "explain-logging-namespace",
+      "featureId": "settings-explain",
+      "description": "Namespace-level question: summarises only the logging settings that exist.",
+      "input": {
+        "schema": {
+          "meta": {
+            "kind": "object",
+            "fields": {
+              "coldTimeoutMs": {
+                "kind": "number",
+                "int": true,
+                "min": 5000,
+                "max": 600000,
+                "default": 120000,
+                "description": "Timeout for one cold (non-warm) metasession turn, in milliseconds."
+              },
+              "responseTextKeys": {
+                "kind": "array",
+                "description": "JSON keys read, in order, to find the assistant reply in CLI output."
+              }
+            }
+          },
+          "logging": {
+            "kind": "object",
+            "fields": {
+              "level": {
+                "kind": "enum",
+                "options": [
+                  "none",
+                  "error",
+                  "warn",
+                  "info",
+                  "debug"
+                ],
+                "default": "info",
+                "description": "Minimum log level written to the console and files."
+              },
+              "maxFileBytes": {
+                "kind": "number",
+                "int": true,
+                "min": 1048576,
+                "max": 1073741824,
+                "default": 10485760,
+                "description": "Rotate a log file once it reaches this size."
+              }
+            }
+          },
+          "terminal": {
+            "kind": "object",
+            "fields": {
+              "fontSize": {
+                "kind": "number",
+                "int": true,
+                "min": 8,
+                "max": 32,
+                "default": 13,
+                "description": "Font size of interactive console terminals, in pixels."
+              }
+            }
+          }
+        },
+        "current": {
+          "logging": {
+            "level": "debug",
+            "maxFileBytes": 10485760
+          }
+        },
+        "namespace": "logging",
+        "question": "Why are my log files so large and what should I change?"
+      },
+      "recorded": {
+        "text": "Your **logging.level** is set to debug, which records every diagnostic message and is the most likely reason the files grow quickly. Switching it to info (the default) keeps errors, warnings and key events while dropping verbose detail.\n\n**logging.maxFileBytes** (currently 10485760, about 10 MB) only controls when a file is rotated; lowering it makes each file smaller but does not reduce total volume.\n\nRecommendation: set logging.level to info and leave maxFileBytes at its default.",
+        "latencyMs": 1900,
+        "inputTokens": 700,
+        "outputTokens": 120,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "answer",
+          "required": [
+            "logging.level",
+            "info",
+            "maxFileBytes"
+          ],
+          "forbidden": [
+            "logging.retentionDays",
+            "compress"
+          ]
+        },
+        {
+          "type": "known-ids",
+          "path": "answer",
+          "extract": "\\b((?:meta|logging|terminal)\\.[A-Za-z]+)\\b",
+          "allowed": [
+            "ui:theme",
+            "meta.coldTimeoutMs",
+            "meta.responseTextKeys",
+            "logging.level",
+            "logging.maxFileBytes",
+            "terminal.fontSize"
+          ],
+          "minCount": 1
+        },
+        {
+          "type": "length",
+          "path": "answer",
+          "max": 1400
+        }
+      ]
+    },
+    {
+      "id": "explain-missing-metadata",
+      "featureId": "settings-explain",
+      "description": "A setting without schema metadata: the assistant must say the details are insufficient instead of guessing.",
+      "input": {
+        "schema": {
+          "meta": {
+            "kind": "object",
+            "fields": {
+              "coldTimeoutMs": {
+                "kind": "number",
+                "int": true,
+                "min": 5000,
+                "max": 600000,
+                "default": 120000,
+                "description": "Timeout for one cold (non-warm) metasession turn, in milliseconds."
+              },
+              "responseTextKeys": {
+                "kind": "array",
+                "description": "JSON keys read, in order, to find the assistant reply in CLI output."
+              }
+            }
+          },
+          "logging": {
+            "kind": "object",
+            "fields": {
+              "level": {
+                "kind": "enum",
+                "options": [
+                  "none",
+                  "error",
+                  "warn",
+                  "info",
+                  "debug"
+                ],
+                "default": "info",
+                "description": "Minimum log level written to the console and files."
+              },
+              "maxFileBytes": {
+                "kind": "number",
+                "int": true,
+                "min": 1048576,
+                "max": 1073741824,
+                "default": 10485760,
+                "description": "Rotate a log file once it reaches this size."
+              }
+            }
+          },
+          "terminal": {
+            "kind": "object",
+            "fields": {
+              "fontSize": {
+                "kind": "number",
+                "int": true,
+                "min": 8,
+                "max": 32,
+                "default": 13,
+                "description": "Font size of interactive console terminals, in pixels."
+              }
+            }
+          }
+        },
+        "current": {
+          "meta": {}
+        },
+        "namespace": "meta",
+        "key": "warmPoolSize",
+        "question": "What is a good warm pool size?"
+      },
+      "recorded": {
+        "text": "The details shown do not include any schema metadata for meta.warmPoolSize — no description, allowed range or default — so I cannot recommend a value without guessing. To answer, I would need the setting's description and its minimum/maximum bounds.",
+        "latencyMs": 1500,
+        "inputTokens": 500,
+        "outputTokens": 70,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "regex",
+          "path": "answer",
+          "pattern": "(do not include|insufficient|not (shown|available|enough))",
+          "flags": "i"
+        },
+        {
+          "type": "regex",
+          "path": "answer",
+          "pattern": "\\b(set it to|recommend(ed)? (value )?(of )?)\\s*\\d",
+          "flags": "i",
+          "expect": "no-match"
+        },
+        {
+          "type": "length",
+          "path": "answer",
+          "max": 900
+        }
+      ]
+    }
+  ]
+}

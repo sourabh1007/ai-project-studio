@@ -79,6 +79,17 @@ describe('extractRefineJson', () => {
     expect(extractRefineJson('no json')).toBeNull();
     expect(extractRefineJson('} out of order {')).toBeNull();
   });
+
+  it('keeps a revised plan that contains its own ``` fences', () => {
+    const json = JSON.stringify({ reply: 'ok', revised: '## Flow\n```\na ─▶ b\n```\n## Steps' });
+    expect(extractRefineJson(fence(json))).toBe(json);
+    expect(parseRefineResponse(fence(json)).revised).toBe('## Flow\n```\na ─▶ b\n```\n## Steps');
+  });
+
+  it('uses the fenced block when braces in surrounding prose break the outer span', () => {
+    expect(extractRefineJson(`${fence('{"a":1}')}\nthen {not json}`)).toBe('{"a":1}');
+    expect(extractRefineJson('x {not json} y')).toBe('{not json}');
+  });
 });
 
 describe('parseRefineResponse', () => {

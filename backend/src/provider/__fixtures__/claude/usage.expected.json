@@ -1,0 +1,47 @@
+[
+  {
+    "sourceId": "claude:3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b:message:msg_01Contract",
+    "nativeSessionId": "3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b",
+    "nativeMessageId": "msg_01Contract",
+    "scope": "message",
+    "model": "claude-sonnet-4-5",
+    "inputTokens": 12,
+    "outputTokens": 34,
+    "cacheReadTokens": 1000,
+    "cacheWriteTokens": 200,
+    "charge": {
+      "status": "unavailable"
+    }
+  },
+  {
+    "sourceId": "claude:3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b:message:msg_02Contract",
+    "nativeSessionId": "3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b",
+    "nativeMessageId": "msg_02Contract",
+    "scope": "message",
+    "model": "claude-sonnet-4-5",
+    "inputTokens": null,
+    "outputTokens": null,
+    "cacheReadTokens": null,
+    "cacheWriteTokens": null,
+    "charge": {
+      "status": "unavailable"
+    }
+  },
+  {
+    "sourceId": "claude:3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b:result:5b6c7d8e-1111-4222-8333-944455556666",
+    "nativeSessionId": "3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b",
+    "nativeMessageId": "5b6c7d8e-1111-4222-8333-944455556666",
+    "scope": "session",
+    "model": null,
+    "inputTokens": 12,
+    "outputTokens": 41,
+    "cacheReadTokens": 1000,
+    "cacheWriteTokens": 200,
+    "charge": {
+      "status": "estimated",
+      "unit": "USD",
+      "amount": 0.0123,
+      "scope": "session"
+    }
+  }
+]

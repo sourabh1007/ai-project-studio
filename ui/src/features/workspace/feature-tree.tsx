@@ -98,12 +98,9 @@ interface TreeContextValue {
 
 const TreeContext = createContext<TreeContextValue | null>(null);
 
+/** Tree parts are private to {@link FeatureTree}, which always provides the context. */
 function useTree(): TreeContextValue {
-  const ctx = useContext(TreeContext);
-  if (!ctx) {
-    throw new Error('Tree components must be used within a FeatureTree.');
-  }
-  return ctx;
+  return useContext(TreeContext) as TreeContextValue;
 }
 
 /** A container's ordered children: groups and sessions share one sort space. */
@@ -155,17 +152,15 @@ function DropSlot({
   if (!dragging) {
     return null;
   }
+  const node = dragging;
 
   function handleDrop(event: DragEvent) {
     event.preventDefault();
     event.stopPropagation();
     setOver(false);
-    if (!dragging) {
-      return;
-    }
     onMove({
-      type: dragging.type,
-      id: dragging.id,
+      type: node.type,
+      id: node.id,
       targetFeatureId: featureId,
       targetParentGroupId: parentGroupId,
       targetIndex: index,

@@ -12,6 +12,7 @@ describe('new-task-agent', () => {
     expect(agent.manifest.promptFields.map((f) => f.key)).toEqual([
       'planPromptTemplate',
       'implementPromptTemplate',
+      'livePlanPromptTemplate',
     ]);
     expect(
       agent.manifest.promptFields.every((f) => f.namespace === 'newTask'),

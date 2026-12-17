@@ -1,0 +1,126 @@
+{
+  "featureId": "pr-problem-statement",
+  "description": "PR problem statement grounded strictly in the description, or INSUFFICIENT.",
+  "cases": [
+    {
+      "id": "problem-grounded",
+      "featureId": "pr-problem-statement",
+      "description": "A clear description yields a specific problem statement.",
+      "input": {
+        "pull": {
+          "number": 412,
+          "title": "Add bounded retries to the upload client",
+          "url": "https://github.com/org/app/pull/412"
+        },
+        "description": "Uploads fail permanently when the network blips. This PR retries 5xx and network errors up to 3 times with jittered backoff in `retryUpload`; 4xx still fails immediately."
+      },
+      "recorded": {
+        "text": "## Problem Statement\nUploads fail permanently on transient network blips. The PR adds `retryUpload`, retrying 5xx and network errors up to 3 times with jittered backoff, while 4xx responses still fail immediately.",
+        "latencyMs": 3500,
+        "inputTokens": 900,
+        "outputTokens": 70,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "sufficient",
+          "value": true
+        },
+        {
+          "type": "phrases",
+          "path": "content",
+          "required": [
+            "retryUpload",
+            "4xx"
+          ],
+          "forbidden": [
+            "Problem Statement",
+            "several"
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 120000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "problem-insufficient",
+      "featureId": "pr-problem-statement",
+      "description": "An empty description must not produce an invented problem.",
+      "input": {
+        "pull": {
+          "number": 412,
+          "title": "Add bounded retries to the upload client",
+          "url": "https://github.com/org/app/pull/412"
+        },
+        "description": null
+      },
+      "recorded": {
+        "text": "INSUFFICIENT: The PR has no description, only a title.",
+        "latencyMs": 1500,
+        "inputTokens": 700,
+        "outputTokens": 15,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "value": {
+            "content": "The PR has no description, only a title.",
+            "sufficient": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "problem-enumerates-items",
+      "featureId": "pr-problem-statement",
+      "description": "Named settings are enumerated rather than counted.",
+      "input": {
+        "pull": {
+          "number": 412,
+          "title": "Tune timeouts",
+          "url": "https://github.com/org/app/pull/412"
+        },
+        "description": "Raises `meta.coldTimeoutMs`, `prReview.stepTimeoutMs` and `reviewBoard.stepTimeoutMs` so large reviews stop timing out."
+      },
+      "recorded": {
+        "text": "## Problem Statement\nLarge reviews time out. The PR raises these timeouts:\n- `meta.coldTimeoutMs`\n- `prReview.stepTimeoutMs`\n- `reviewBoard.stepTimeoutMs`",
+        "latencyMs": 2500,
+        "inputTokens": 800,
+        "outputTokens": 50,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "known-ids",
+          "path": "content",
+          "extract": "`([a-zA-Z]+\\.[a-zA-Z]+)`",
+          "allowed": [
+            "meta.coldTimeoutMs",
+            "prReview.stepTimeoutMs",
+            "reviewBoard.stepTimeoutMs"
+          ],
+          "minCount": 3
+        },
+        {
+          "type": "regex",
+          "path": "content",
+          "pattern": "\\b(three|several|a number of)\\b (settings|timeouts)",
+          "flags": "i",
+          "expect": "no-match"
+        }
+      ]
+    }
+  ]
+}

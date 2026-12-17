@@ -20,6 +20,20 @@ const schema: Record<string, FieldMeta> = {
 };
 
 describe('settings-assistant-controller', () => {
+  it('searches schema metadata without transmitting current values', async () => {
+    const handler = pick(createSettingsAssistantRoutes({
+      assistant: { ask: async (_request, context) => {
+        expect(context).toContain('meta.model');
+        expect(context).not.toContain('private-current-value');
+        return '[{"id":"meta.model","reason":"Choose the AI model."}]';
+      } },
+      schema: () => schema, current: { meta: { model: 'private-current-value' } },
+    }), 'post', '/config/search');
+    const response = await handler({ params: {}, query: {}, body: { query: 'AI model', ui: [] } });
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ suggestions: [{ id: 'meta.model' }], limited: false });
+    await expect(handler({ params: {}, query: {}, body: { query: 'x', ui: [] } })).rejects.toThrow();
+  });
   it('grounds the assistant in the setting context and returns the answer', async () => {
     const seen: { context?: string; namespace?: string; key?: string } = {};
     const assistant: SettingsAssistant = {

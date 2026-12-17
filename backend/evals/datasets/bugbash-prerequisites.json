@@ -1,0 +1,117 @@
+{
+  "featureId": "bugbash-prerequisites",
+  "description": "Prerequisite questions: single-fact questions with short distinct options.",
+  "cases": [
+    {
+      "id": "prereqs-access",
+      "featureId": "bugbash-prerequisites",
+      "description": "Feature-specific questions with options.",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "otherInfo": ""
+      },
+      "recorded": {
+        "text": "```json\n{\"prerequisites\":[{\"question\":\"Which environment should testers use?\",\"detail\":\"Exports read from the local SQLite usage store.\",\"options\":[\"Local dev\",\"Staging\"]},{\"question\":\"May testers seed custom usage rows?\",\"detail\":\"Needed for escaping scenarios.\",\"options\":[\"Yes\",\"No\"]}]}\n```",
+        "latencyMs": 9000,
+        "inputTokens": 2500,
+        "outputTokens": 120,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "json-schema",
+          "path": "prerequisites",
+          "schema": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "required": [
+                "question",
+                "detail",
+                "options"
+              ],
+              "properties": {
+                "question": {
+                  "type": "string",
+                  "pattern": "\\?$"
+                },
+                "options": {
+                  "type": "array",
+                  "maxItems": 6
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "prereqs-dedupes-options",
+      "featureId": "bugbash-prerequisites",
+      "description": "Blank and duplicate options are removed.",
+      "replayOnly": true,
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded."
+      },
+      "recorded": {
+        "text": "```json\n{\"prerequisites\":[{\"question\":\"Which browser?\",\"options\":[\"Chrome\",\"chrome\",\"Chrome\",\" \",\"Edge\"]}]}\n```",
+        "latencyMs": 6000,
+        "inputTokens": 2000,
+        "outputTokens": 40,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "prerequisites.0.detail",
+          "value": ""
+        },
+        {
+          "type": "regex",
+          "path": "prerequisites.0.options",
+          "pattern": "^\\[\"Chrome\",(\"chrome\",)?\"Edge\"\\]$"
+        }
+      ]
+    },
+    {
+      "id": "prereqs-none-needed",
+      "featureId": "bugbash-prerequisites",
+      "description": "No prerequisites is a valid empty list.",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "otherInfo": "Everything is local; no credentials needed."
+      },
+      "recorded": {
+        "text": "```json\n{\"prerequisites\":[]}\n```",
+        "latencyMs": 4000,
+        "inputTokens": 2000,
+        "outputTokens": 10,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "prerequisites",
+          "value": []
+        }
+      ]
+    }
+  ]
+}

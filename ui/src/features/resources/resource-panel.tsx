@@ -41,7 +41,7 @@ export function ResourcePanel({ snapshot, error, loading, refreshing = false, no
   const processData = snapshot?.processes;
   const storage = snapshot?.storage;
   const stale = !!snapshot && (now - snapshot.measuredAt >= snapshot.staleAfterMs || now < snapshot.measuredAt);
-  const processStale = processData?.sampledAt == null || now - processData.sampledAt >= (snapshot?.staleAfterMs ?? 0);
+  const processStale = processData?.sampledAt == null || now - processData.sampledAt >= snapshot!.staleAfterMs;
   const updating = loading || refreshing || (!error && (stale || processStale
     || processData?.status === 'sampling' || storage?.status === 'scanning'));
   const rows = useMemo(() => {

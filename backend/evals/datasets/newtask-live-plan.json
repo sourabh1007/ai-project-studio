@@ -1,0 +1,293 @@
+{
+  "featureId": "newtask-live-plan",
+  "description": "Live planning from a console transcript: strict JSON with a mermaid-first, agent-ready plan and next-step suggestions.",
+  "cases": [
+    {
+      "id": "live-plan-full",
+      "featureId": "newtask-live-plan",
+      "description": "A rich discussion yields the full plan contract.",
+      "input": {
+        "transcript": "> we need uploads to survive flaky wifi\nAgent: src/upload/client.ts calls fetch directly; no retry exists.\n> only retry 5xx, never 4xx\n> keep it to 3 attempts"
+      },
+      "recorded": {
+        "text": "{\"title\":\"Add bounded retries to the upload client\",\"summary\":\"Retry transient upload failures up to 3 times; 4xx fails fast.\",\"problem\":\"Uploads fail permanently on flaky networks.\",\"plan\":\"## Goal\\nRetry transient upload failures without retrying client errors.\\n\\n## Flow\\n```mermaid\\nflowchart TD\\n  A[upload()] --> B[retryUpload]\\n  B --> C{Transient?}\\n  C -->|yes| D[Backoff + retry]\\n  C -->|no| E[Fail fast]\\n  D --> B\\n```\\n\\n## Steps\\n1. Add retryUpload helper\\n   **Files:** `src/upload/retry.ts` · **Risk:** low · **Done when:** unit tests pass\\n2. Route client.send through retryUpload\\n   **Files:** `src/upload/client.ts` · **Risk:** medium · **Done when:** existing tests pass\\n3. Cover 5xx and 4xx paths\\n   **Files:** `src/upload/client.test.ts` · **Risk:** low · **Done when:** both paths asserted\\n\\n## Acceptance criteria\\n- 5xx/network errors retry up to 3 times\\n- 4xx errors fail immediately\\n\\n## Open questions\\n- Is the upload endpoint idempotent?\",\"suggestions\":[{\"kind\":\"question\",\"text\":\"Is the upload endpoint idempotent?\",\"prompt\":\"Is POST /upload idempotent, or could a retry create duplicates?\"},{\"kind\":\"risk\",\"text\":\"Retries may duplicate uploads\",\"prompt\":\"How do we dedupe uploads if a retry succeeds after a timeout?\"},{\"kind\":\"next-step\",\"text\":\"Write the retry tests first\",\"prompt\":\"Write failing tests for 5xx retry and 4xx fail-fast in client.test.ts.\"}]}",
+        "latencyMs": 14000,
+        "inputTokens": 2600,
+        "outputTokens": 520,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "mermaid",
+          "path": "plan",
+          "minNodes": 3,
+          "maxNodes": 12
+        },
+        {
+          "type": "markdown-sections",
+          "path": "plan",
+          "sections": [
+            "Goal",
+            "Flow",
+            "Steps",
+            "Acceptance criteria",
+            "Open questions"
+          ],
+          "ordered": true
+        },
+        {
+          "type": "json-schema",
+          "schema": {
+            "type": "object",
+            "required": [
+              "title",
+              "summary",
+              "problem",
+              "plan",
+              "suggestions"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "maxLength": 72
+              },
+              "summary": {
+                "type": "string"
+              },
+              "problem": {
+                "type": "string"
+              },
+              "suggestions": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "text",
+                    "prompt"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "question",
+                        "next-step",
+                        "risk"
+                      ]
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "prompt": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "known-ids",
+          "path": "plan",
+          "extract": "`(src/[^`]+)`",
+          "allowed": [
+            "src/upload/retry.ts",
+            "src/upload/client.ts",
+            "src/upload/client.test.ts"
+          ],
+          "minCount": 2
+        },
+        {
+          "type": "judge",
+          "path": "plan",
+          "rubric": "An AI coding agent could execute this plan directly; it is grounded in the transcript."
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 120000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "live-plan-fenced-update",
+      "featureId": "newtask-live-plan",
+      "description": "Fenced JSON updating a previous plan with developer notes is tolerated.",
+      "input": {
+        "transcript": "> we need uploads to survive flaky wifi\nAgent: src/upload/client.ts calls fetch directly; no retry exists.\n> only retry 5xx, never 4xx\n> keep it to 3 attempts",
+        "notes": "Use exponential backoff starting at 250ms.",
+        "previousPlan": "## Goal\nRetry transient upload failures without retrying client errors.\n\n## Flow\n```mermaid\nflowchart TD\n  A[upload()] --> B[retryUpload]\n  B --> C{Transient?}\n  C -->|yes| D[Backoff + retry]\n  C -->|no| E[Fail fast]\n  D --> B\n```\n\n## Steps\n1. Add retryUpload helper\n   **Files:** `src/upload/retry.ts` · **Risk:** low · **Done when:** unit tests pass\n2. Route client.send through retryUpload\n   **Files:** `src/upload/client.ts` · **Risk:** medium · **Done when:** existing tests pass\n3. Cover 5xx and 4xx paths\n   **Files:** `src/upload/client.test.ts` · **Risk:** low · **Done when:** both paths asserted\n\n## Acceptance criteria\n- 5xx/network errors retry up to 3 times\n- 4xx errors fail immediately\n\n## Open questions\n- Is the upload endpoint idempotent?"
+      },
+      "recorded": {
+        "text": "```json\n{\"title\":\"Add bounded retries to the upload client\",\"summary\":\"Retry transient failures with 250ms exponential backoff.\",\"problem\":\"Uploads fail permanently on flaky networks.\",\"plan\":\"## Goal\\nRetry transient upload failures without retrying client errors.\\n\\n## Flow\\n```mermaid\\nflowchart TD\\n  A[upload()] --> B[retryUpload]\\n  B --> C{Transient?}\\n  C -->|yes| D[Backoff + retry]\\n  C -->|no| E[Fail fast]\\n  D --> B\\n```\\n\\n## Steps\\n1. Add retryUpload helper\\n   **Files:** `src/upload/retry.ts` · **Risk:** low · **Done when:** unit tests pass\\n2. Route client.send through retryUpload\\n   **Files:** `src/upload/client.ts` · **Risk:** medium · **Done when:** existing tests pass\\n3. Cover 5xx and 4xx paths\\n   **Files:** `src/upload/client.test.ts` · **Risk:** low · **Done when:** both paths asserted\\n\\n## Acceptance criteria\\n- 5xx/network errors retry up to 3 times\\n- 4xx errors fail immediately\\n\\n## Open questions\\n- Is the upload endpoint idempotent?\",\"suggestions\":[{\"kind\":\"question\",\"text\":\"Is the upload endpoint idempotent?\",\"prompt\":\"Is POST /upload idempotent, or could a retry create duplicates?\"},{\"kind\":\"risk\",\"text\":\"Retries may duplicate uploads\",\"prompt\":\"How do we dedupe uploads if a retry succeeds after a timeout?\"},{\"kind\":\"next-step\",\"text\":\"Write the retry tests first\",\"prompt\":\"Write failing tests for 5xx retry and 4xx fail-fast in client.test.ts.\"}]}\n```",
+        "latencyMs": 12000,
+        "inputTokens": 3400,
+        "outputTokens": 520,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "mermaid",
+          "path": "plan",
+          "minNodes": 3,
+          "maxNodes": 12
+        },
+        {
+          "type": "markdown-sections",
+          "path": "plan",
+          "sections": [
+            "Goal",
+            "Flow",
+            "Steps",
+            "Acceptance criteria",
+            "Open questions"
+          ],
+          "ordered": true
+        },
+        {
+          "type": "json-schema",
+          "schema": {
+            "type": "object",
+            "required": [
+              "title",
+              "summary",
+              "problem",
+              "plan",
+              "suggestions"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "maxLength": 72
+              },
+              "summary": {
+                "type": "string"
+              },
+              "problem": {
+                "type": "string"
+              },
+              "suggestions": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "text",
+                    "prompt"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "question",
+                        "next-step",
+                        "risk"
+                      ]
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "prompt": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "phrases",
+          "path": "summary",
+          "required": [
+            "250ms"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "live-plan-too-thin",
+      "featureId": "newtask-live-plan",
+      "description": "A thin discussion returns an empty plan and information-gathering questions.",
+      "input": {
+        "transcript": "> hi\n> let's plan something"
+      },
+      "recorded": {
+        "text": "{\"title\":\"\",\"summary\":\"\",\"problem\":\"\",\"plan\":\"\",\"suggestions\":[{\"kind\":\"question\",\"text\":\"What should change?\",\"prompt\":\"What feature or bug do you want to work on?\"},{\"kind\":\"question\",\"text\":\"Which area of the code?\",\"prompt\":\"Which files or module does this touch?\"}]}",
+        "latencyMs": 6000,
+        "inputTokens": 900,
+        "outputTokens": 80,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "plan",
+          "value": ""
+        },
+        {
+          "type": "equals",
+          "path": "title",
+          "value": null
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "suggestions.*.kind",
+          "value": [
+            "question",
+            "question"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "live-plan-markdown-fallback",
+      "featureId": "newtask-live-plan",
+      "description": "A talkative non-JSON reply is kept as the plan preview instead of failing.",
+      "replayOnly": true,
+      "input": {
+        "transcript": "> we need uploads to survive flaky wifi\nAgent: src/upload/client.ts calls fetch directly; no retry exists.\n> only retry 5xx, never 4xx\n> keep it to 3 attempts"
+      },
+      "recorded": {
+        "text": "```markdown\n## Goal\nRetry transient upload failures without retrying client errors.\n\n## Flow\n```mermaid\nflowchart TD\n  A[upload()] --> B[retryUpload]\n  B --> C{Transient?}\n  C -->|yes| D[Backoff + retry]\n  C -->|no| E[Fail fast]\n  D --> B\n```\n\n## Steps\n1. Add retryUpload helper\n   **Files:** `src/upload/retry.ts` · **Risk:** low · **Done when:** unit tests pass\n2. Route client.send through retryUpload\n   **Files:** `src/upload/client.ts` · **Risk:** medium · **Done when:** existing tests pass\n3. Cover 5xx and 4xx paths\n   **Files:** `src/upload/client.test.ts` · **Risk:** low · **Done when:** both paths asserted\n\n## Acceptance criteria\n- 5xx/network errors retry up to 3 times\n- 4xx errors fail immediately\n\n## Open questions\n- Is the upload endpoint idempotent?\n```",
+        "latencyMs": 11000,
+        "inputTokens": 2600,
+        "outputTokens": 400,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "mermaid",
+          "path": "plan",
+          "maxNodes": 12
+        },
+        {
+          "type": "equals",
+          "path": "suggestions",
+          "value": []
+        },
+        {
+          "type": "regex",
+          "path": "plan",
+          "pattern": "^## Goal"
+        }
+      ]
+    }
+  ]
+}

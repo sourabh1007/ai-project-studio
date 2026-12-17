@@ -92,6 +92,8 @@ import { createCommandCatalogRoutes } from './command-catalog-controller.js';
 import type { CommandCatalogEntry } from '../tools/command-catalog.js';
 import { createSettingsAssistantRoutes } from './settings-assistant-controller.js';
 import type { SettingsAssistant } from '../config/settings-assistant.js';
+import { createPromptImproverRoutes } from './prompt-improver-controller.js';
+import type { PromptImprover } from '../prompt-improver/prompt-improver.js';
 import type { FieldMeta } from '../config/config-schema-describe.js';
 import { createMetaPoolsRoutes, type MetaPoolsControllerDeps } from './meta-pools-controller.js';
 import { createMetaOperationsRoutes, type MetaOperationsControllerDeps } from './meta-operations-controller.js';
@@ -255,6 +257,8 @@ export interface ApiRoutesDeps {
   configOverrides: ConfigOverrideService;
   /** AI helper that explains settings and recommends values. */
   settingsAssistant: SettingsAssistant;
+  /** Rewrites a draft console prompt for clarity; never submits it. */
+  promptImprover?: PromptImprover;
   /** Lazily yields per-namespace schema metadata for the settings assistant. */
   configSchema: () => Record<string, FieldMeta>;
   /** Live warm metasession pool status for the Settings page. */
@@ -485,6 +489,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
       schema: deps.configSchema,
       current: deps.currentConfig,
     }),
+    ...(deps.promptImprover ? createPromptImproverRoutes({ improver: deps.promptImprover }) : []),
     ...createMetaOperationsRoutes({ ...deps.metaOperations, microsoftSignedIn: deps.microsoftSignedIn }),
     ...(deps.promptUsage ? createPromptUsageRoutes({
       usage: deps.promptUsage, maxEvents: deps.metaOperations.config.maxPageSize,

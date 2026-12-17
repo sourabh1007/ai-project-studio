@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { Session, TreeGroup } from '../../lib/types.js';
+import type { Feature, Session, TreeGroup } from '../../lib/types.js';
 import {
+  ExplorerRevealContext,
   FeatureTree,
   NodeDragStoreProvider,
   orderedChildren,
@@ -301,5 +302,168 @@ describe('FeatureTree', () => {
       expect.objectContaining({ type: 'session', id: 'sa', targetFeatureId: 'fB' }),
     );
     expect(onMoveA).not.toHaveBeenCalled();
+  });
+});
+
+describe('FeatureTree group interactions', () => {
+  function renderFull(overrides: Partial<Parameters<typeof FeatureTree>[0]> = {}) {
+    const props = {
+      featureId: 'f1',
+      groups: [group({ id: 'g1', name: 'Docs' })],
+      sessions: [session({ id: 's1' })],
+      ordinals: new Map<string, number>(),
+      onMove: vi.fn(),
+      onAddSubcategory: vi.fn(),
+      onAttachPr: vi.fn(),
+      onRenameGroup: vi.fn(),
+      onDeleteGroup: vi.fn(),
+      renderSession: (s: Session, ordinal: number) => <div data-testid={`row-${s.id}`}>{`${s.id}#${ordinal}`}</div>,
+      ...overrides,
+    };
+    render(<FeatureTree {...props} />);
+    return props;
+  }
+  const header = () => screen.getByRole('button', { name: 'Docs' }).closest('.tree-group-header') as HTMLElement;
+
+  it('numbers sessions by position when no ordinal is known', () => {
+    renderFull({ groups: [], sessions: [session({ id: 's1' }), session({ id: 's2', orderIndex: 1 })] });
+    expect(screen.getByTestId('row-s2')).toHaveTextContent('s2#2');
+  });
+
+  it('renames a group by double click or menu, committing only real changes', () => {
+    localStorage.clear();
+    const props = renderFull();
+    const row = header();
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'Docs' }));
+    const input = screen.getByRole('textbox', { name: 'Group name' });
+    expect(row).toHaveAttribute('draggable', 'false');
+    fireEvent.change(input, { target: { value: '  Guides ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(props.onRenameGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'g1' }), 'Guides');
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Docs' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Rename/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Group name' }), { target: { value: 'Draft' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Group name' }), { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Group name' })).toBeNull();
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'Docs' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Group name' }), { key: 'a' });
+    fireEvent.blur(screen.getByRole('textbox', { name: 'Group name' }));
+    expect(props.onRenameGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it('adds subcategories, collapses, and confirms or cancels deletion', () => {
+    localStorage.clear();
+    const props = renderFull({ sessions: [session({ id: 's1', groupId: 'g1' })] });
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Docs' }));
+    expect(screen.queryByTestId('row-s1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add subcategory in Docs' }));
+    expect(props.onAddSubcategory).toHaveBeenCalledWith('g1');
+    expect(screen.getByTestId('row-s1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Docs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Docs' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Add subcategory/ }));
+    expect(props.onAddSubcategory).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('row-s1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Docs' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete group/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel delete' }));
+    expect(props.onDeleteGroup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Docs' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete group/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete Docs' }));
+    expect(props.onDeleteGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'g1' }));
+  });
+
+  it('drags groups and sessions with move effects and clears targets on leave', () => {
+    localStorage.clear();
+    const props = renderFull();
+    const dataTransfer = { effectAllowed: '', dropEffect: 'move' };
+    fireEvent.dragOver(header());
+    expect(header()).not.toHaveClass('is-drop-target');
+    const body = header().parentElement!.querySelector('.tree-group-children') as HTMLElement;
+    fireEvent.dragOver(body);
+    expect(body).not.toHaveClass('is-drop-target');
+    fireEvent.drop(header());
+    expect(props.onMove).not.toHaveBeenCalled();
+
+    fireEvent.dragStart(header(), { dataTransfer });
+    expect(dataTransfer.effectAllowed).toBe('move');
+    fireEvent.dragOver(header());
+    expect(header()).toHaveClass('is-drop-target');
+    fireEvent.dragLeave(header());
+    expect(header()).not.toHaveClass('is-drop-target');
+    const slot = document.querySelector('.tree-drop-slot') as HTMLElement;
+    fireEvent.dragOver(slot);
+    expect(slot).toHaveClass('is-over');
+    fireEvent.dragLeave(slot);
+    expect(slot).not.toHaveClass('is-over');
+    fireEvent.dragEnd(header(), { dataTransfer });
+    expect(document.querySelector('.tree-drop-slot')).toBeNull();
+
+    const row = screen.getByTestId('row-s1').parentElement as HTMLElement;
+    const sessionTransfer = { effectAllowed: '', dropEffect: 'none' };
+    fireEvent.dragStart(row, { dataTransfer: sessionTransfer });
+    expect(sessionTransfer.effectAllowed).toBe('move');
+    fireEvent.dragEnd(row, { dataTransfer: sessionTransfer });
+    expect(row).toHaveClass('drag-cancel');
+    expect(document.querySelector('.tree-drop-slot')).toBeNull();
+  });
+
+  it('nests a dragged feature into a folder when allowed', () => {
+    localStorage.clear();
+    const moved = { id: 'f2', name: 'Moved' } as Feature;
+    const onMoveFeatureIntoGroup = vi.fn();
+    const props = renderFull({ draggingFeature: moved, onMoveFeatureIntoGroup });
+    fireEvent.dragOver(header());
+    expect(header()).toHaveClass('is-drop-target');
+    fireEvent.drop(header());
+    expect(onMoveFeatureIntoGroup).toHaveBeenCalledWith(moved, 'g1');
+    expect(props.onMove).not.toHaveBeenCalled();
+  });
+
+  it('refuses to nest a feature where the cycle guard forbids it', () => {
+    localStorage.clear();
+    const onMoveFeatureIntoGroup = vi.fn();
+    const canNestInto = vi.fn(() => false);
+    renderFull({ draggingFeature: { id: 'f2' } as Feature, onMoveFeatureIntoGroup, canNestInto });
+    fireEvent.dragOver(header());
+    expect(header()).not.toHaveClass('is-drop-target');
+    fireEvent.drop(header());
+    expect(canNestInto).toHaveBeenCalledWith('f1');
+    expect(onMoveFeatureIntoGroup).not.toHaveBeenCalled();
+  });
+
+  it('offers new features, pull requests, usage and nested features on folders and reveals collapsed ones', () => {
+    localStorage.setItem('explorer.group.g1.expanded', 'false');
+    const onNewFeature = vi.fn();
+    const props = renderFull({
+      onNewFeature,
+      renderGroupUsage: (g) => <span>usage {g.id}</span>,
+      renderGroupFeatures: (id) => <span>features in {id}</span>,
+    });
+    expect(screen.getByText('usage g1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Docs' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /New feature/ }));
+    expect(onNewFeature).toHaveBeenCalledWith('g1');
+    expect(screen.getByText('features in g1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Docs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Docs' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Open Pull Request/ }));
+    expect(props.onAttachPr).toHaveBeenCalledWith('g1');
+    expect(screen.getByText('features in g1')).toBeInTheDocument();
+  });
+
+  it('expands a collapsed folder when the explorer reveals it', () => {
+    localStorage.setItem('explorer.group.g1.expanded', 'false');
+    const reveal = (groupIds: string[]) => ({ nonce: 1, repoId: null, featureIds: [], groupIds, target: 's1' });
+    const props = {
+      featureId: 'f1', groups: [group({ id: 'g1', name: 'Docs' })], sessions: [session({ id: 's1', groupId: 'g1' })],
+      ordinals: new Map<string, number>(), onMove: noop, onAddSubcategory: noop, onAttachPr: noop, onRenameGroup: noop, onDeleteGroup: noop,
+      renderSession: (s: Session) => <div data-testid={`row-${s.id}`}>{s.id}</div>,
+    };
+    const view = render(<ExplorerRevealContext.Provider value={reveal(['other'])}><FeatureTree {...props} /></ExplorerRevealContext.Provider>);
+    expect(screen.queryByTestId('row-s1')).toBeNull();
+    view.rerender(<ExplorerRevealContext.Provider value={reveal(['g1'])}><FeatureTree {...props} /></ExplorerRevealContext.Provider>);
+    expect(screen.getByTestId('row-s1')).toBeInTheDocument();
   });
 });

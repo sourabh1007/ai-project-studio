@@ -73,4 +73,16 @@ describe('live review context', () => {
     expect(result.current.publications).toEqual([{ ...publication, key: 'server-key', status: 'posted' }]);
     expect(value.run?.revision).toBe(1);
   });
+
+  it('explains opaque live-context failures', async () => {
+    const api = {
+      getReviewBoardDiscussion: vi.fn().mockRejectedValue('opaque'),
+      getReviewBoardPublications: vi.fn().mockRejectedValue('opaque'),
+    } as unknown as ApiClient;
+    const value = board('run-two');
+    const wrapper = ({ children }: { children: ReactNode }) => <ApiProvider value={api}>{children}</ApiProvider>;
+    const { result } = renderHook(() => useReviewLiveContext('feature', value), { wrapper });
+    await waitFor(() => expect(result.current.publicationsError).toBe('Could not restore publication history.'));
+    expect(result.current.discussion?.warnings).toEqual(['Live PR discussion is unavailable.']);
+  });
 });

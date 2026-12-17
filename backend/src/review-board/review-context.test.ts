@@ -451,6 +451,9 @@ describe('pinned review context', () => {
     const missing = await createReviewContextCollector({ source: source({ pin: async () => { throw new Error('offline'); } }) }).inspectSkills!(review());
     expect(missing.skills).toEqual([]);
     expect(missing.warnings.join(' ')).toContain('Source revision lookup failed');
+    const pinned = source();
+    await createReviewContextCollector({ source: pinned }).collect({ ...review(), pinTargetRef: 'master' }, {});
+    expect(pinned.pin).toHaveBeenLastCalledWith(expect.any(String), expect.anything(), expect.anything(), undefined, 'master');
   });
   it('extracts versioned whole clauses from prioritized authorized sources, pinned docs, feature text and labelled PR intent', async () => {
     const port = source({ listFiles: async () => ({ files: [
@@ -735,7 +738,7 @@ describe('pinned review context', () => {
     const snapshot = await collector.collect(current, options);
     expect(snapshot.baseSha).toBe(base);
     expect(snapshot.mergeBaseSha).toBe(merge);
-    expect(port.pin).toHaveBeenCalledWith('C:\\repo', head, 'main', undefined);
+    expect(port.pin).toHaveBeenCalledWith('C:\\repo', head, 'main', undefined, undefined);
     expect(snapshot.skills.map((s) => s.source)).toEqual(expect.arrayContaining([
       `AGENTS.md@${base}`, `src/AGENTS.md@${base}`, `.github/copilot-instructions.md@${base}`,
       `.github/skills/tests/SKILL.md@${base}`, `.agents/skills/design/SKILL.md@${base}`, 'studio:chosen', 'shared:context',

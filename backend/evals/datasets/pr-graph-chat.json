@@ -1,0 +1,157 @@
+{
+  "featureId": "pr-graph-chat",
+  "description": "Change-graph chat: grounded prose plus an optional pr-graph overlay referencing only real nodes.",
+  "cases": [
+    {
+      "id": "graph-overview-with-overlay",
+      "featureId": "pr-graph-chat",
+      "description": "Overview answer with a valid overlay.",
+      "input": {
+        "graphSummary": "## Change graph (code)\nModule upload: src/upload/client.ts, src/upload/retry.ts\nReferences: src/upload/client.ts -> src/upload/retry.ts",
+        "validPaths": [
+          "src/upload/client.ts",
+          "src/upload/retry.ts",
+          "src/upload/client.test.ts"
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "Give me an overview."
+          }
+        ]
+      },
+      "recorded": {
+        "text": "The **upload** module changed: `src/upload/client.ts` now calls the new `src/upload/retry.ts`.\n\n```pr-graph\n{\"highlight\":[\"src/upload/client.ts\",\"src/upload/retry.ts\"],\"focusFlow\":[\"src/upload/client.ts\",\"src/upload/retry.ts\"],\"notes\":[{\"path\":\"src/upload/retry.ts\",\"text\":\"New retry helper\"}]}\n```",
+        "latencyMs": 3000,
+        "inputTokens": 1200,
+        "outputTokens": 90,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "known-ids",
+          "target": "raw",
+          "extract": "\"(src/[^\"]+)\"",
+          "allowed": [
+            "src/upload/client.ts",
+            "src/upload/retry.ts",
+            "src/upload/client.test.ts"
+          ],
+          "minCount": 2
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "annotations.highlight",
+          "value": [
+            "src/upload/client.ts",
+            "src/upload/retry.ts"
+          ]
+        },
+        {
+          "type": "regex",
+          "path": "answer",
+          "pattern": "pr-graph",
+          "expect": "no-match"
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "graph-invented-path-filtered",
+      "featureId": "pr-graph-chat",
+      "description": "An invented node path is dropped from the overlay.",
+      "replayOnly": true,
+      "input": {
+        "graphSummary": "## Change graph (code)\nModule upload: src/upload/client.ts, src/upload/retry.ts\nReferences: src/upload/client.ts -> src/upload/retry.ts",
+        "validPaths": [
+          "src/upload/client.ts",
+          "src/upload/retry.ts",
+          "src/upload/client.test.ts"
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "Where is backoff configured?"
+          }
+        ]
+      },
+      "recorded": {
+        "text": "Backoff lives in `src/upload/retry.ts`.\n```pr-graph\n{\"highlight\":[\"src/upload/retry.ts\",\"src/upload/backoff-config.ts\"]}\n```",
+        "latencyMs": 2500,
+        "inputTokens": 1200,
+        "outputTokens": 50,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "annotations",
+          "value": {
+            "highlight": [
+              "src/upload/retry.ts"
+            ],
+            "focusFlow": [],
+            "notes": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "graph-no-overlay",
+      "featureId": "pr-graph-chat",
+      "description": "A plain answer has no overlay.",
+      "input": {
+        "graphSummary": "## Change graph (code)\nModule upload: src/upload/client.ts, src/upload/retry.ts\nReferences: src/upload/client.ts -> src/upload/retry.ts",
+        "validPaths": [
+          "src/upload/client.ts",
+          "src/upload/retry.ts",
+          "src/upload/client.test.ts"
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hi"
+          },
+          {
+            "role": "assistant",
+            "content": "Hello"
+          },
+          {
+            "role": "user",
+            "content": "Any tests changed?"
+          }
+        ]
+      },
+      "recorded": {
+        "text": "No test files appear in this code-category graph.",
+        "latencyMs": 1800,
+        "inputTokens": 1100,
+        "outputTokens": 15,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "annotations",
+          "value": null
+        },
+        {
+          "type": "length",
+          "path": "answer",
+          "max": 1200
+        }
+      ]
+    }
+  ]
+}

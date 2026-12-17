@@ -73,7 +73,6 @@ export function useAgentUsage(
     return () => {
       disposed = true;
       clearInterval(timer);
-      reload.current = () => {};
       source?.removeEventListener('meta.usage.updated', updated);
       source?.removeEventListener('open', refresh);
       source?.close();

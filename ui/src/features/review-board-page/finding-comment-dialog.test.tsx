@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import { ApiProvider } from '../../app/api-context.js';
 import type { ApiClient } from '../../lib/api.js';
+import { ApiError } from '../../lib/api.js';
 import type { FindingCommentAnchor } from '../../lib/finding-comment.js';
 import type { AddPrCommentInput, PrCommentThread, ReviewFinding, ReviewPublication } from '../../lib/types.js';
 import { FindingCommentDialog } from './finding-comment-dialog.js';
@@ -33,6 +34,7 @@ function setup(options: {
   publicationHistoryUnavailable?: boolean;
   getPublications?: ReturnType<typeof vi.fn>;
   reconcile?: ReturnType<typeof vi.fn>;
+  onUncertain?: () => void;
 } = {}) {
   const post = options.post ?? vi.fn().mockResolvedValue(created);
   const api: Partial<ApiClient> = {
@@ -52,6 +54,7 @@ function setup(options: {
         initialPublicationUncertain={options.initialPublicationUncertain}
         findingGroupId={options.findingGroupId} publicationRecords={options.publicationRecords}
         publicationHistoryUnavailable={options.publicationHistoryUnavailable} onPublicationChange={onPublicationChange}
+        onUncertain={options.onUncertain}
         onPosted={onPosted} onClose={onClose} />
     </ApiProvider>,
   );
@@ -296,4 +299,146 @@ describe('FindingCommentDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Leave comment' }));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     expect(post.mock.calls[0][1]).toMatchObject({ path: anchor.path, line: 2647 });
-  });});
+  });
+
+  describe('durable publication recovery', () => {
+    const prefix = '["run-one","group-one",';
+    const savedInput: AddPrCommentInput = {
+      body: 'Saved PR comment', expectedHeadSha: 'reviewed-sha', expectedRunId: 'run-one', publicationKey: `${prefix}"abc"]`,
+    };
+    const saved = (status: ReviewPublication['status'], startedAt: string, key = `op-${startedAt}`): ReviewPublication =>
+      ({ key, status, startedAt, input: savedInput });
+
+    it('restores the most urgent saved operation and explains every reconcile outcome', async () => {
+      let current = true;
+      const getPublications = vi.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ ...saved('pending', 'x'), key: 'renamed' }])
+        .mockResolvedValueOnce([{ key: 'prefix-match', status: 'pending', startedAt: 'y',
+          input: { ...savedInput, publicationKey: `${prefix}"zzz"]` } }])
+        .mockResolvedValueOnce([saved('pending', 't2')]);
+      const reconcile = vi.fn()
+        .mockResolvedValueOnce({ ...saved('pending', 't2'), input: { body: 'Saved PR comment' } })
+        .mockRejectedValueOnce('opaque')
+        .mockResolvedValueOnce({ ...saved('posted', 't2') });
+      const { onPosted, post } = setup({
+        expectedRunId: 'run-one', findingGroupId: 'group-one', current: () => current, getPublications, reconcile,
+        publicationRecords: [saved('posted', 't3'), saved('pending', 't1'), saved('pending', 't2'),
+          { ...saved('pending', 't9'), input: { ...savedInput, expectedRunId: 'other-run' } }],
+      });
+      expect(screen.getByText('Started t2 · PR-level comment')).toBeInTheDocument();
+      expect(screen.getByLabelText('Comment')).toHaveValue('Saved PR comment');
+
+      const reconcileButton = () => screen.getByRole('button', { name: /Reconcile publication|Checking publication/ });
+      await act(async () => { reconcileButton().click(); reconcileButton().click(); });
+      expect(getPublications).toHaveBeenCalledOnce();
+      expect(screen.getByText(/No durable publication operation was found/)).toBeInTheDocument();
+
+      await act(async () => { fireEvent.click(reconcileButton()); });
+      expect(reconcile).toHaveBeenLastCalledWith('feature-7', 'renamed');
+      expect(screen.getByText('Publication remains pending. No comment was resent.')).toBeInTheDocument();
+
+      await act(async () => { fireEvent.click(reconcileButton()); });
+      expect(reconcile).toHaveBeenLastCalledWith('feature-7', 'prefix-match');
+      expect(screen.getByText('Could not reconcile publication. No comment was resent.')).toBeInTheDocument();
+
+      current = false;
+      await act(async () => { fireEvent.click(reconcileButton()); });
+      expect(screen.getByText(/Comment posted, but the review changed. The current finding/)).toBeInTheDocument();
+      expect(onPosted).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('shows an uncertain publication before any operation is restored', () => {
+      setup({ expectedRunId: 'run-one', initialPublicationUncertain: true });
+      expect(screen.getByText('Publication uncertain. This status does not fix or dismiss the finding.')).toBeInTheDocument();
+      expect(screen.queryByText(/^Started/)).not.toBeInTheDocument();
+    });
+
+    it('lets a rejected publication be edited again but treats timeouts as uncertain', async () => {
+      const onUncertain = vi.fn();
+      const post = vi.fn()
+        .mockRejectedValueOnce(new ApiError(409, 'Review revision changed'))
+        .mockRejectedValueOnce(new ApiError(408, 'Request timeout'));
+      const getPublications = vi.fn().mockRejectedValue(new Error('history offline'));
+      const { onPublicationChange } = setup({ expectedRunId: 'run-one', findingGroupId: 'group-one', post, getPublications, onUncertain });
+      fireEvent.click(screen.getByRole('button', { name: 'Leave comment' }));
+      await screen.findByText('Review revision changed');
+      expect(screen.getByLabelText('Comment')).toBeEnabled();
+      expect(onUncertain).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByLabelText('Comment'), { target: { value: 'Retry text' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Leave comment' }));
+      await screen.findByText('Request timeout');
+      expect(onUncertain).toHaveBeenCalledOnce();
+      expect(onPublicationChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'uncertain', error: 'Request timeout' }));
+    });
+
+    it.each([
+      { status: 'posted' as const, current: true, posted: true, uncertain: false },
+      { status: 'posted' as const, current: false, posted: false, uncertain: false },
+      { status: 'pending' as const, current: true, posted: false, uncertain: false },
+      { status: 'uncertain' as const, current: true, posted: false, uncertain: true },
+      { status: null, current: true, posted: false, uncertain: true },
+    ])('recovers a $status operation after an opaque failure (current: $current)', async (outcome) => {
+      let current = true;
+      const onUncertain = vi.fn();
+      const post = vi.fn(async (_id: string, input: AddPrCommentInput) => {
+        current = outcome.current;
+        const unrelated = { key: 'unrelated', status: 'posted', input: { ...input, publicationKey: 'other' }, startedAt: 'then' };
+        const match = outcome.current
+          ? { key: 'server-key', status: outcome.status, input, startedAt: 'now' }
+          : { key: input.publicationKey, status: outcome.status, input: { ...input, publicationKey: undefined }, startedAt: 'now' };
+        getPublications.mockResolvedValue(outcome.status ? [unrelated, match] : [unrelated]);
+        throw 'opaque';
+      });
+      const getPublications = vi.fn();
+      const { onPosted } = setup({ expectedRunId: 'run-one', post, getPublications, onUncertain, current: () => current });
+      fireEvent.click(screen.getByRole('button', { name: 'Leave comment' }));
+      await waitFor(() => expect(getPublications).toHaveBeenCalled());
+      await act(async () => {});
+      expect(onPosted).toHaveBeenCalledTimes(outcome.posted ? 1 : 0);
+      expect(onUncertain).toHaveBeenCalledTimes(outcome.uncertain ? 1 : 0);
+      if (outcome.status === 'posted' && !outcome.current) {
+        expect(screen.getByText(/Comment posted, but the review changed. The current finding/)).toBeInTheDocument();
+      }
+    });
+
+    it('stops before sending when the review changes while the publication identity is computed', async () => {
+      let current = true;
+      vi.stubGlobal('crypto', { subtle: { digest: async (algorithm: string, data: BufferSource) => {
+        current = false;
+        return webcrypto.subtle.digest(algorithm, data);
+      } } });
+      const { post } = setup({ expectedRunId: 'run-one', current: () => current });
+      fireEvent.click(screen.getByRole('button', { name: 'Leave comment' }));
+      await screen.findByText('The review changed before posting. No comment was sent.');
+      expect(post).not.toHaveBeenCalled();
+    });
+  });
+
+  it('ignores submissions that are not allowed and supports the keyboard shortcut', async () => {
+    let current = true;
+    const onUncertain = vi.fn();
+    const post = vi.fn().mockRejectedValueOnce(new Error('Network down')).mockResolvedValue(created);
+    const { onClose } = setup({ current: () => current, post, onUncertain });
+    const form = screen.getByRole('button', { name: 'Leave comment' }).closest('form')!;
+    current = false;
+    fireEvent.submit(form);
+    expect(post).not.toHaveBeenCalled();
+    current = true;
+
+    const body = screen.getByLabelText('Comment');
+    fireEvent.change(body, { target: { value: '   ' } });
+    fireEvent.keyDown(body, { key: 'Enter', ctrlKey: true });
+    fireEvent.submit(form);
+    expect(post).not.toHaveBeenCalled();
+
+    fireEvent.change(body, { target: { value: 'Shortcut comment' } });
+    await act(async () => { fireEvent.keyDown(body, { key: 'Enter', ctrlKey: true }); });
+    expect(post).toHaveBeenCalledOnce();
+    expect(onUncertain).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+});

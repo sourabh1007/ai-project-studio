@@ -32,3 +32,35 @@ describe('interface load recovery', () => {
     expect(screen.queryByRole('button', { name: 'Reload app' })).toBeNull();
   });
 });
+
+describe('error boundary recovery', () => {
+  it('renders a custom fallback that can reset the subtree', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let broken = true;
+    function Maybe() { if (broken) throw new Error('flaky'); return <p>Recovered</p>; }
+    render(<ErrorBoundary label="Panel" fallback={(error, reset) => <button onClick={reset}>Retry {error.message}</button>}><Maybe /></ErrorBoundary>);
+    broken = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry flaky' }));
+    expect(screen.getByText('Recovered')).toBeInTheDocument();
+  });
+
+  it('retries ordinary failures in place and reloads the window for stale assets by default', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let broken = true;
+    function Maybe() { if (broken) throw new Error('bad state'); return <p>Fine</p>; }
+    const view = render(<ErrorBoundary><Maybe /></ErrorBoundary>);
+    broken = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.getByText('Fine')).toBeInTheDocument();
+    view.unmount();
+    render(<ErrorBoundary><Broken message="Failed to fetch dynamically imported module: /a.js" /></ErrorBoundary>);
+    expect(() => fireEvent.click(screen.getByRole('button', { name: 'Reload app' }))).not.toThrow();
+  });
+
+  it('reports failures without a stack or component stack', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const error = new Error('no stack');
+    error.stack = undefined;
+    expect(() => new ErrorBoundary({ children: null }).componentDidCatch(error, { componentStack: '' })).not.toThrow();
+  });
+});

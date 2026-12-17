@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { Button, ErrorText, Modal } from '../../components/ui.js';
-import { CheckIcon, ChevronIcon, CloseIcon, InfoIcon, ProviderIcon } from '../../components/icons.js';
+import { CheckIcon, ChevronIcon, CloseIcon, InfoIcon, ProviderIcon, RefreshIcon, SessionIcon, SettingsIcon, StopIcon, WarningIcon } from '../../components/icons.js';
 import { providerLabel } from '../../lib/meta-model.js';
 import type { ProviderSelectionInfo } from '../../lib/api.js';
 import { ProviderInstallGate } from '../bootstrap/provider-install-gate.js';
@@ -20,7 +20,7 @@ export function CliSection({ onProviders, renderProviderSettings }: {
   renderProviderSettings?: (provider: CliProvider) => ReactNode;
 }) {
   const api = useApi();
-  const { data, loading, error, reload } = useAsync(() => api.getProviderBootstrap(), []);
+  const { data, loading, error, reload } = useAsync(() => api.getProviderBootstrap(), [], 'settings-cli-bootstrap');
   const [selected, setSelected] = useState<ProviderSelectionInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -51,27 +51,37 @@ export function CliSection({ onProviders, renderProviderSettings }: {
   return (
     <section aria-label="CLI selection" className="cli-settings">
       <header className="cli-settings-header">
-        <h2 className="page-title">CLIs</h2>
+        <span className="cli-settings-badge" aria-hidden><SessionIcon size={18} /></span>
+        <div className="cli-settings-heading">
+          <h2 className="page-title">CLIs</h2>
+          <span className="cli-settings-sub">One CLI powers every new session and AI feature.</span>
+        </div>
         <button type="button" className="cli-info-button" aria-label="About CLI settings"
           aria-haspopup="dialog" onClick={() => setHelp('cli')}><InfoIcon size={14} /></button>
-        <Button variant="secondary" disabled={busy || loading} onClick={() => { setSelected(null); reload(); }}>Refresh CLI status</Button>
+        <Button variant="secondary" disabled={busy || loading} onClick={() => { setSelected(null); reload(); }}>
+          <RefreshIcon size={13} className={loading ? 'is-spinning' : undefined} /> Refresh CLI status
+        </Button>
       </header>
-      {loading && <p role="status">Checking installed CLIs…</p>}
+      {loading && !info && <p role="status" className="cli-settings-loading">Checking installed CLIs…</p>}
       <ErrorText error={error} />
       <ErrorText error={failure} />
       {info && (
         <>
-          <p className="cli-settings-active">Active CLI: <strong>{info.selectionRequired ? 'Not selected' : providerLabel(info.defaultProvider)}</strong></p>
+          <p className="cli-settings-active">
+            {!info.selectionRequired && <span className="cli-settings-active-icon" aria-hidden><ProviderIcon providerId={info.defaultProvider} size={14} /></span>}
+            Active CLI: <strong>{info.selectionRequired ? 'Not selected' : providerLabel(info.defaultProvider)}</strong>
+          </p>
           {[true, false].map((installed) => {
             const providers = info.providers.filter((provider) => provider.installed === installed);
             if (!providers.length) return null;
             return <section key={String(installed)} className="cli-settings-group"
               aria-label={installed ? 'Installed CLIs' : 'Uninstalled CLIs'}>
-              <h3>{installed ? 'Installed' : 'Not installed'}</h3>
+              <h3>{installed ? 'Installed' : 'Not installed'}<span className="cli-settings-group-count">{providers.length}</span></h3>
               {providers.map((provider) => {
                 const label = provider.label ?? providerLabel(provider.id);
                 const open = expanded[provider.id] ?? false;
-                return <section key={provider.id} className="cli-settings-provider">
+                const active = !info.selectionRequired && info.defaultProvider === provider.id;
+                return <section key={provider.id} className={`cli-settings-provider${active ? ' is-active' : ''}${open ? ' is-open' : ''}`}>
                   <div className="cli-settings-provider-head">
                     <button type="button" className="cli-settings-toggle" aria-label={`${label} settings`}
                       aria-expanded={open} onClick={() => setExpanded((current) => ({ ...current, [provider.id]: !open }))}>
@@ -84,7 +94,7 @@ export function CliSection({ onProviders, renderProviderSettings }: {
                         {installed ? <CheckIcon size={13} /> : <CloseIcon size={13} />}
                         {installed ? 'Installed' : 'Not installed'}
                       </span>
-                      {!info.selectionRequired && info.defaultProvider === provider.id && <span className="cli-settings-current">Active</span>}
+                      {active && <span className="cli-settings-current">Active</span>}
                     </button>
                     <button type="button" className="cli-info-button" aria-label={`About ${label}`}
                       aria-haspopup="dialog" onClick={() => setHelp(provider)}><InfoIcon size={14} /></button>
@@ -103,10 +113,13 @@ export function CliSection({ onProviders, renderProviderSettings }: {
               })}
             </section>;
           })}
-          {Boolean(info.blockers?.length) && <details className="cli-settings-options">
-            <summary>Switching requirements ({info.blockers!.length})</summary>
+          {Boolean(info.blockers?.length) && <details className="cli-settings-options cli-settings-blockers">
+            <summary><WarningIcon size={14} />Switching requirements ({info.blockers!.length})</summary>
             <div className="cli-settings-options-body">
-              {info.blockers?.map((blocker) => <p key={`${blocker.kind}:${blocker.id}`}>Stop {blocker.label} before switching.</p>)}
+              <ul className="cli-blocker-list">
+                {info.blockers?.map((blocker) => <li key={`${blocker.kind}:${blocker.id}`}><StopIcon size={12} />
+                  <p>Stop {blocker.label} before switching.</p></li>)}
+              </ul>
               {info.blockers?.every((blocker) => /warm|probe|pool/i.test(blocker.kind)) && (
                 <Button disabled={busy} onClick={() => void stopIdle()}>Stop idle background CLI workers</Button>
               )}
@@ -115,7 +128,7 @@ export function CliSection({ onProviders, renderProviderSettings }: {
         </>
       )}
       <details className="cli-settings-options">
-        <summary>CLI preferences</summary>
+        <summary><SettingsIcon size={14} />CLI preferences</summary>
         <div className="cli-settings-options-body">
           <button type="button" className="cli-info-button" aria-label="About CLI preferences"
             aria-haspopup="dialog" onClick={() => setHelp('preferences')}><InfoIcon size={14} /></button>

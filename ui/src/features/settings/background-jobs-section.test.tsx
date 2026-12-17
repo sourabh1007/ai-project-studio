@@ -74,3 +74,30 @@ describe('Background jobs', () => {
     expect(screen.queryByText('Status unavailable')).not.toBeInTheDocument();
   });
 });
+
+describe('Background job details and action failures', () => {
+  it('describes unscheduled and pausing jobs', async () => {
+    await setup(vi.fn().mockResolvedValue(snapshot([
+      { ...job, id: 'a', label: 'Managed job', nextRunAt: null, intervalMs: null },
+      { ...job, id: 'b', label: 'Stopped job', nextRunAt: null },
+      { ...job, id: 'c', label: 'Pausing job', state: 'running', paused: true },
+    ])));
+    expect(screen.getByText('On demand / subsystem managed')).toBeVisible();
+    expect(screen.getByText('Not scheduled')).toBeVisible();
+    expect(screen.getByText(/pausing after this pass/)).toBeVisible();
+  });
+  it('reports failed actions and admits only one action at a time', async () => {
+    const { api } = await setup(vi.fn().mockResolvedValue(snapshot([job, { ...job, id: 'other', label: 'Other job' }])));
+    api.backgroundJobAction.mockRejectedValueOnce(new Error('Pause refused')).mockRejectedValueOnce('nope');
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Pause Memory optimization' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Pause Other job' }));
+    });
+    await act(async () => {});
+    expect(api.backgroundJobAction).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Pause refused')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Run now Other job' }));
+    await act(async () => {});
+    expect(screen.getByText('Background job action failed.')).toBeVisible();
+  });
+});

@@ -8,6 +8,9 @@ import { withOperationKey } from '../../lib/operation-keys.js';
 import { ApiError } from '../../lib/api.js';
 import { PROVIDER_CHANGED } from '../../lib/provider-selection.js';
 import { announceTerminalPermission } from '../../components/terminal-permissions.js';
+import { AdministratorIcon, CloseIcon, PlayIcon, ProviderIcon, SessionIcon, WarningIcon } from '../../components/icons.js';
+import { Spinner } from '../../components/loading.js';
+import { providerLabel } from '../../lib/meta-model.js';
 
 /**
  * Launches the active CLI; provider selection and account management belong in Settings.
@@ -118,12 +121,23 @@ export function NewSessionForm({
     }
   }
 
+  const cliLabel = providerId ? providerLabel(providerId) : null;
+  const shortcut = /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl';
   return (
-    <div className="new-session glass" onKeyDown={onKeyDown}>
-      <div className="new-session-title">New session</div>
-      {providerId && <span className="field-hint" title="Uses the active CLI selected in Settings">CLI: {providerId}</span>}
-      <label className="field" htmlFor={promptId}>
-        <span>Initial prompt (optional)</span>
+    <div className="new-session glass" role="group" aria-labelledby={`${promptId}-title`} onKeyDown={onKeyDown}>
+      <div className="new-session-head">
+        <span className="new-session-badge" aria-hidden><SessionIcon size={14} /></span>
+        <div id={`${promptId}-title`} className="new-session-title">New session</div>
+        <button type="button" className="new-session-close" aria-label="Close new session" title="Close (Esc)"
+          disabled={starting} onClick={onCancel}><CloseIcon size={14} /></button>
+      </div>
+      {cliLabel ? <span className="new-session-cli" aria-label={`CLI: ${cliLabel}`} title="Uses the active CLI selected in Settings">
+        <ProviderIcon providerId={providerId} size={13} />
+        <span>{cliLabel}</span>
+        <span className="new-session-cli-note">active CLI</span>
+      </span> : bootstrap.loading && <span className="new-session-cli is-loading"><Spinner size={12} label="Checking active CLI" showLabel={false} /> Checking CLI…</span>}
+      <label className="new-session-field" htmlFor={promptId}>
+        <span className="new-session-label">Initial prompt <span className="new-session-optional">optional</span></span>
         <textarea
           id={promptId}
           ref={promptRef}
@@ -131,25 +145,35 @@ export function NewSessionForm({
           rows={3}
           value={prompt}
           readOnly={starting || createdSession !== null}
-          placeholder="Sent to the session when it opens. Ctrl/Cmd+Enter to open."
+          placeholder="What should this session work on?"
+          aria-describedby={`${promptId}-hint`}
           onChange={(event) => setPrompt(event.target.value)}
         />
+        <span id={`${promptId}-hint`} className="new-session-hint">Sent when the session opens. Press <kbd>{shortcut}</kbd>+<kbd>Enter</kbd> to open.</span>
       </label>
-      <label className="field">
-        <span><input type="checkbox" checked={administrator} disabled={starting || createdSession !== null}
-          onChange={(event) => setAdministrator(event.target.checked)} /> Run as administrator (Windows, this session only)</span>
+      <label className={`new-session-switch${administrator ? ' is-on' : ''}`}>
+        <input type="checkbox" className="new-session-switch-input" checked={administrator}
+          disabled={starting || createdSession !== null}
+          aria-describedby={`${promptId}-admin`}
+          onChange={(event) => setAdministrator(event.target.checked)} />
+        <span className="new-session-switch-track" aria-hidden><span /></span>
+        <span className="new-session-switch-text">
+          <span className="new-session-switch-title"><AdministratorIcon size={13} /> Run as administrator</span>
+          <span id={`${promptId}-admin`} className="new-session-switch-desc">Windows only · this session only</span>
+        </span>
       </label>
-      {administrator && <p>Windows will ask for UAC approval before this session starts. Its tools will have administrator access; the app and other sessions remain unchanged.</p>}
-      {createdSession && error && <p>The session record was created but administrator launch did not complete. Retry reuses that session; Cancel leaves its record in the workspace.</p>}
-      {createdSession && !providerAvailable && !bootstrap.loading && <p>This session belongs to {createdSession.provider}. Choose it as the active CLI before retrying administrator launch.</p>}
+      {administrator && <p className="new-session-callout"><WarningIcon size={13} />
+        <span>Windows will ask for UAC approval before this session starts. Its tools will have administrator access; the app and other sessions remain unchanged.</span></p>}
+      {createdSession && error && <p className="new-session-callout">The session record was created but administrator launch did not complete. Retry reuses that session; Cancel leaves its record in the workspace.</p>}
+      {createdSession && !providerAvailable && !bootstrap.loading && <p className="new-session-callout">This session belongs to {createdSession.provider}. Choose it as the active CLI before retrying administrator launch.</p>}
       <ErrorText error={bootstrap.error ?? error} />
-      {!bootstrap.loading && !bootstrap.error && available.length === 0 && <p>Select and install an active CLI in Settings → CLI before creating a session.</p>}
+      {!bootstrap.loading && !bootstrap.error && available.length === 0 && <p className="new-session-callout">Select and install an active CLI in Settings → CLI before creating a session.</p>}
       <div className="new-session-actions">
         <Button variant="ghost" onClick={onCancel} disabled={starting}>
           Cancel
         </Button>
         <Button onClick={create} disabled={starting || !canCreate}>
-          {starting ? 'Opening…' : 'Open session'}
+          {starting ? <><Spinner size={12} label="Opening session" showLabel={false} /> Opening…</> : <><PlayIcon size={12} /> Open session</>}
         </Button>
       </div>
     </div>

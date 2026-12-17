@@ -172,3 +172,56 @@ it('renders retained image controls without the title when embedded', async () =
   expect(await screen.findByText(first.name)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Refresh images' })).toBeInTheDocument();
 });
+
+it('labels unknown dates, toggles selection and admits one deletion at a time', async () => {
+  const api = bridge();
+  api.list.mockResolvedValue(snapshot([{ ...first, createdAt: 'not-a-date' }]));
+  render(<RetainedImagesSection bridge={api} />);
+  expect(await screen.findByText('Unknown date')).toBeInTheDocument();
+  await selectFirst();
+  fireEvent.click(screen.getByRole('checkbox'));
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+  expect(screen.getByRole('button', { name: 'Delete selected' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox'));
+  const remove = screen.getByRole('button', { name: 'Delete selected' });
+  act(() => {
+    fireEvent.click(remove);
+    fireEvent.click(remove);
+  });
+  expect(api.remove).toHaveBeenCalledTimes(1);
+  await act(async () => {});
+});
+
+it('counts several deleted images and reports a refresh failure after a confirmed deletion', async () => {
+  const api = bridge();
+  api.remove.mockResolvedValue({ status: 'deleted', deleted: 2 });
+  api.list.mockResolvedValueOnce(snapshot()).mockRejectedValueOnce(new Error('offline'));
+  render(<RetainedImagesSection bridge={api} />);
+  await selectFirst();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }));
+  expect(await screen.findByText('Deleted 2 retained images.')).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent(/^Could not refresh retained images/);
+});
+
+it('treats an unrecognised removal reply as unconfirmed', async () => {
+  const api = bridge();
+  api.remove.mockResolvedValue({ status: 'deleted', deleted: -1 });
+  render(<RetainedImagesSection bridge={api} />);
+  await selectFirst();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Deletion was not confirmed');
+});
+
+it.each(['resolve', 'reject'] as const)('ignores a removal that settles (%s) after the section closes', async (outcome) => {
+  const api = bridge();
+  let settle!: () => void;
+  api.remove.mockReturnValue(new Promise((resolve, reject) => {
+    settle = () => outcome === 'resolve' ? resolve({ status: 'deleted', deleted: 1 }) : reject(new Error('late'));
+  }));
+  const view = render(<RetainedImagesSection bridge={api} />);
+  await selectFirst();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }));
+  view.unmount();
+  await act(async () => { settle(); });
+  expect(api.list).toHaveBeenCalledTimes(1);
+});

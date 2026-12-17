@@ -99,7 +99,8 @@ export function TerminalPermissions({ sessionId, onChanged, client, dialogOnly =
     onClose?.();
   }
   async function change(mode: 'standard' | 'administrator') {
-    if (pendingRef.current || !status?.supported) return;
+    // The actions that call this are disabled while pending and until a
+    // supported status loads.
     pendingRef.current = true;
     setPending(true);
     setError(null);

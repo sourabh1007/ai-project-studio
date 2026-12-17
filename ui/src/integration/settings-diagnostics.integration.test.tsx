@@ -107,7 +107,7 @@ afterEach(() => {
 });
 
 describe('Settings renderer journeys', () => {
-  it('restores the compact live metasession dashboard before secondary model settings', async () => {
+  it('keeps metasession essentials compact and reveals worker diagnostics under Advanced', async () => {
     const sessions = Array.from({ length: 12 }, (_, index) => ({
       id: `s${index + 1}`, state: 'idle', served: index < 6 ? 1 : 0,
       startedAt: 1000, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [],
@@ -131,10 +131,14 @@ describe('Settings renderer journeys', () => {
       updateConfig, resizeMetaPool,
     });
     renderSettings(api);
+    fireEvent.click(await screen.findByRole('tab', { name: 'AI & tools' }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Metasession' }));
     expect(await screen.findByRole('checkbox', { name: 'Keep metasessions warm' })).toBeChecked();
     expect(screen.getByRole('spinbutton', { name: 'Parallel metasessions' })).toHaveValue(15);
-    expect(screen.getByText('Ready')).toBeVisible();
+    expect(screen.queryByText(/Headless process budget:/)).toBeNull();
+    expect(screen.queryByText('Provider and model', { selector: 'summary' })).toBeNull();
+    fireEvent.click(screen.getByText('Advanced: credentials, worker status & model', { selector: 'summary' }));
+    expect(await screen.findByText('Ready')).toBeVisible();
     expect(screen.getByText(/Headless process budget:/)).toHaveTextContent('13/16 processes, 12/12 warm; queue 0/32');
     expect(screen.getByText(/Waiting for shared process capacity —/)).toHaveTextContent('12 of 15 ready, 0 warming');
     expect(await screen.findByLabelText('Metasession s1: Idle, 1 turns. View details')).toBeVisible();
@@ -174,14 +178,14 @@ describe('Settings renderer journeys', () => {
     };
 
     const first = renderSettings(api);
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual([
-      'Tools & CLIs', 'Prompts & Commands', 'Metasession', 'Console control', 'Workspace context', 'Configuration',
-      'Appearance', 'Network', 'Background jobs', 'System',
+    expect(within(screen.getByRole('tablist', { name: 'Settings categories' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Search', 'AI & tools', 'Workspace', 'Appearance', 'Privacy & network', 'System', 'Advanced',
     ]);
-    expect(screen.getByRole('tab', { name: 'Tools & CLIs' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Search' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('searchbox', { name: 'Find a setting' })).toHaveFocus();
     expect(screen.queryByText('Agency CLI')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Tools & CLIs' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'AI & tools' }));
     const cli = within(await screen.findByRole('region', { name: 'CLI selection' }));
     await waitFor(() => expect(cli.getByText('Active CLI:')).toHaveTextContent('Active CLI: Copilot'));
     expect(cli.getByRole('button', { name: 'Copilot settings' })).toHaveAttribute('aria-expanded', 'false');
@@ -201,8 +205,8 @@ describe('Settings renderer journeys', () => {
     expect(cli.getByRole('button', { name: 'Use Copilot' })).toBeEnabled();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
-    const appearance = await screen.findByRole('heading', { name: 'Appearance' });
-    expect(appearance).toBeInTheDocument();
+    const appearance = await screen.findAllByRole('heading', { name: 'Appearance' });
+    expect(appearance.length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Reset to defaults' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Text size' }), { target: { value: 'large' } });
@@ -211,11 +215,14 @@ describe('Settings renderer journeys', () => {
     });
     await waitFor(() => expect(window.localStorage.getItem('cw-theme')).toBe('dark'));
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Network' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Privacy & network' }));
     expect(await screen.findByRole('heading', { name: 'Network activity' })).toBeInTheDocument();
-    expect(screen.getByText(/integrations/)).toBeInTheDocument();
+    expect(screen.getAllByText(/integrations/).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole('tab', { name: 'System' }));
+    for (const name of ['Backend & renderer diagnostics', 'Retained clipboard images', 'Review worktrees']) {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(name) }));
+    }
     expect(await screen.findByRole('heading', { name: 'Diagnostics & recovery' })).toBeInTheDocument();
     expect(screen.getByText('Software updates')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Retained clipboard images' })).toBeInTheDocument();
@@ -233,7 +240,7 @@ describe('Settings renderer journeys', () => {
 
     first.unmount();
     renderSettings(api);
-    fireEvent.click(screen.getByRole('tab', { name: 'Tools & CLIs' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'AI & tools' }));
     await waitFor(() => expect(
       within(screen.getByRole('region', { name: 'CLI selection' })).getByText('Active CLI:'),
     ).toHaveTextContent('Active CLI: Claude Code'));
@@ -258,7 +265,7 @@ describe('Settings renderer journeys', () => {
       }),
     });
     renderSettings(api);
-    fireEvent.click(screen.getByRole('tab', { name: 'Tools & CLIs' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'AI & tools' }));
     const cli = within(screen.getByRole('region', { name: 'CLI selection' }));
     await waitFor(() => expect(cli.getByText('Active CLI:')).toHaveTextContent('Active CLI: Copilot'));
     fireEvent.click(cli.getByRole('button', { name: 'Copilot settings' }));
@@ -281,6 +288,7 @@ describe('Settings renderer journeys', () => {
     renderSettings(api);
 
     fireEvent.click(await screen.findByRole('tab', { name: 'System' }));
+    fireEvent.click(screen.getByRole('button', { name: /Review worktrees/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
 
     expect(await screen.findByText('worktree is busy')).toBeInTheDocument();
@@ -326,6 +334,7 @@ describe('Settings renderer journeys', () => {
 
     renderSettings(api);
     fireEvent.click(await screen.findByRole('tab', { name: 'System' }));
+    fireEvent.click(screen.getByRole('button', { name: /Backend & renderer diagnostics/ }));
     expect(await screen.findByText('Backend exited with code 1')).toBeInTheDocument();
     expect(screen.getByText('Error: backend crashed')).toBeInTheDocument();
     expect(screen.getByText('Renderer journey')).toBeInTheDocument();

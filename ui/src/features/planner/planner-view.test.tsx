@@ -1,4 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect } from 'react';
+import { useUiPreferences } from '../../hooks/use-ui-preferences.js';
+import type { UiPreferences } from '../../lib/ui-preferences.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import { ApiError, type ApiClient } from '../../lib/api.js';
@@ -7,6 +10,8 @@ import type { PlannerTask, Repository } from '../../lib/types.js';
 import { addDays, todayIso } from '../../lib/planner-dates.js';
 import { actionsForTask, PlannerView } from './planner-view.js';
 import { AutomationReadinessProvider } from '../../app/automation-readiness.js';
+import { PROVIDER_CHANGED } from '../../lib/provider-selection.js';
+import { launchRegistryFor, MAX_RETAINED_LAUNCHES } from '../../lib/planner-launch.js';
 
 function task(overrides: Partial<PlannerTask> = {}): PlannerTask {
   return {
@@ -706,3 +711,435 @@ describe('PlannerView launch ownership across remounts', () => {
     const keys = createTerminalSession.mock.calls.map((call) => (call as unknown[])[2]);
     expect(keys[1]).toEqual(keys[0]);
   });});
+
+describe('PlannerView summaries, exports and editing', () => {
+  const readBlob = (blob: unknown) => new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsText(blob as Blob);
+  });
+  function stubDownloads() {
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:x');
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    return { createObjectURL, click };
+  }
+
+  it('downloads a summary with its dated task list as Markdown and HTML', async () => {
+    const { createObjectURL, click } = stubDownloads();
+    const today = todayIso();
+    const tasks = [task({ id: 'a', title: 'Ship', status: 'done' }), task({ id: 'b', title: 'Alpha' }),
+      task({ id: 'c', title: 'Parked', backloggedAt: today })];
+    const api = client({
+      generatePlannerSummary: vi.fn()
+        .mockRejectedValueOnce('nope')
+        .mockResolvedValueOnce({ scope: 'month', date: today, range: today.slice(0, 7), content: 'Month', taskCount: 1, createdAt: '' })
+        .mockResolvedValueOnce({ scope: 'year', date: today, range: today.slice(0, 4), content: 'Year', taskCount: 2, createdAt: '' })
+        .mockResolvedValueOnce({ scope: 'day', date: '1999-01-01', range: '1999-01-01', content: 'Empty', taskCount: 0, createdAt: '' }),
+    }, tasks);
+    renderView(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'AI summary' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
+    expect(await screen.findByText('Could not generate the summary.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Month' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
+    expect(await screen.findByText(/1 task$/)).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog', { name: 'AI task summary' })).getByText('Ship').closest('li')).toHaveClass('is-done');
+    fireEvent.click(screen.getByTitle('Download the summary as Markdown'));
+    const markdown = await readBlob(createObjectURL.mock.calls[0]![0]);
+    expect(markdown).toContain('## Tasks (2)');
+    expect(markdown).toContain(`- [x] \`${today}\` — Ship`);
+    expect(markdown).toContain(`- [ ] \`${today}\` — Alpha`);
+    expect(markdown).not.toContain('Parked');
+    fireEvent.click(screen.getByTitle('Download the summary as HTML'));
+    const html = await readBlob(createObjectURL.mock.calls[1]![0]);
+    expect(html).toContain('<!doctype html>');
+    fireEvent.click(screen.getByRole('tab', { name: 'Year' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
+    expect(await screen.findByText(/2 tasks/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Day' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
+    await screen.findByText('Empty');
+    fireEvent.click(screen.getByTitle('Download the summary as Markdown'));
+    const empty = await readBlob(createObjectURL.mock.calls[2]![0]);
+    expect(empty).not.toContain('## Tasks');
+    expect(click).toHaveBeenCalledTimes(3);
+    click.mockRestore();
+  });
+
+  it('closes the export menu on outside clicks and validates tracked-work export dates', async () => {
+    const { click } = stubDownloads();
+    renderView(client({}, [task()]));
+    fireEvent.click(await screen.findByTitle('Export work'));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('menu'));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(screen.getByTitle('Export work'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tracked work by period...' }));
+    const dialog = screen.getByRole('dialog', { name: 'Export tracked work' });
+    fireEvent.change(within(dialog).getByLabelText('Reference date'), { target: { value: '' } });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Choose a valid reference date.');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export tracked work' })).toBeNull());
+    click.mockRestore();
+  });
+
+  it('navigates days, ignores invalid dates and toggles task details', async () => {
+    renderView(client({}, [task()]));
+    await screen.findByText('Fix the login bug');
+    fireEvent.change(screen.getByLabelText('Jump to date'), { target: { value: '' } });
+    expect(screen.getByText('Today')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next day' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    expect(await screen.findByText('Fix the login bug')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add details' }));
+    fireEvent.change(screen.getByLabelText('Task details'), { target: { value: 'More context' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Hide details' }));
+    expect(screen.queryByLabelText('Task details')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Repository for launches'), { target: { value: '' } });
+    expect(screen.getByLabelText('Repository for launches')).toHaveValue('r1');
+  });
+
+  it('edits with the keyboard, discards blank edits, toggles done and unlinks a launch', async () => {
+    const tasks = [task({ notes: 'Initial notes' }), task({ id: 't2', title: 'Launched', launchKind: 'session', sessionId: 's1', launchLabel: 'Deck' })];
+    const api = client({}, tasks);
+    renderView(api);
+    expect(await screen.findByText('Initial notes')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Fix the login bug' }));
+    const notes = screen.getByLabelText('Edit task notes');
+    fireEvent.keyDown(notes, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(api.updatePlannerTask).toHaveBeenCalledWith('t1', { title: 'Fix the login bug', notes: 'Initial notes' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit "Fix the login bug"' }));
+    fireEvent.keyDown(screen.getByLabelText('Edit task notes'), { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(screen.getByLabelText('Edit task notes'), { key: 'Escape' });
+    expect(screen.queryByLabelText('Edit task notes')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit "Fix the login bug"' }));
+    fireEvent.keyDown(screen.getByLabelText('Edit task title'), { key: 'a', isComposing: true });
+    fireEvent.keyDown(screen.getByLabelText('Edit task title'), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit "Fix the login bug"' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit "Fix the login bug"' }));
+    fireEvent.change(screen.getByLabelText('Edit task title'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.queryByLabelText('Edit task title')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mark "Fix the login bug" done' }));
+    await waitFor(() => expect(api.updatePlannerTask).toHaveBeenCalledWith('t1', { status: 'done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Unlink' }));
+    await waitFor(() => expect(api.updatePlannerTask).toHaveBeenCalledWith('t2', { launchKind: null, featureId: null, sessionId: null, launchLabel: null }));
+  });
+
+  it('marks a finished task open again and deletes from the backlog', async () => {
+    const today = todayIso();
+    const api = client({}, [task({ status: 'done' }), task({ id: 'b1', title: 'Parked', backloggedAt: today })]);
+    renderView(api);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Mark "Fix the login bug" done' }));
+    await waitFor(() => expect(api.updatePlannerTask).toHaveBeenCalledWith('t1', { status: 'open' }));
+    fireEvent.click(screen.getByTitle('Open the backlog'));
+    fireEvent.change(screen.getByLabelText('Restore date for "Parked"'), { target: { value: 'not-a-date' } });
+    fireEvent.change(screen.getByLabelText('Restore date for "Parked"'), { target: { value: '2030-01-02' } });
+    expect(screen.getByLabelText('Restore date for "Parked"')).toHaveValue('2030-01-02');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete "Parked"' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(api.removePlannerTask).toHaveBeenCalledWith('b1'));
+  });
+
+  it('opens and closes the import dialog from the hero', async () => {
+    renderView(client({ listPlannerImportSources: vi.fn().mockResolvedValue([]) } as Partial<ApiClient>));
+    await screen.findByText('Nothing planned for this day');
+    fireEvent.click(screen.getAllByTitle('Import tasks from Azure DevOps or GitHub')[1]!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close import' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Close import' })).toBeNull());
+  });
+});
+
+describe('PlannerView quick add and launch details', () => {
+  function Prefs({ values }: { values: Partial<UiPreferences> }) {
+    const { setPrefs } = useUiPreferences();
+    useEffect(() => { setPrefs(values); }, []);
+    return null;
+  }
+
+  it('autocorrects as words complete, requires a title and reports unexpected add failures', async () => {
+    const api = client({ createPlannerTask: vi.fn().mockRejectedValue('offline') });
+    renderView(api);
+    const input = await screen.findByLabelText('New task');
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(screen.getByText('Type a task to get started.')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'fix teh ' } });
+    expect(input).toHaveValue('fix the ');
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText('Could not add the task.')).toBeInTheDocument();
+  });
+
+  it('keeps titles as typed when autoformat and suggestions are off', async () => {
+    const api = client({}, [task({ title: 'write docs' })]);
+    render(<ApiProvider value={api}><Prefs values={{ plannerAutoformat: false, plannerAutosuggest: false, plannerAutocorrect: false }} /><PlannerView onLaunch={vi.fn()} /></ApiProvider>);
+    const input = await screen.findByLabelText('New task');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'write teh ' } });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(api.createPlannerTask).toHaveBeenCalledWith(expect.objectContaining({ title: 'write teh' })));
+    fireEvent.click(screen.getByRole('button', { name: 'write docs' }));
+    fireEvent.change(screen.getByLabelText('Edit task title'), { target: { value: 'lower case' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.updatePlannerTask).toHaveBeenCalledWith('t1', { title: 'lower case', notes: '' }));
+    render(<Prefs values={{ plannerAutoformat: true, plannerAutosuggest: true, plannerAutocorrect: true }} />);
+  });
+
+  it('picks a suggestion with the mouse and closes suggestions on blur', async () => {
+    renderView(client({}, [task({ title: 'Deploy the release' })]));
+    const input = await screen.findByLabelText('New task');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'Depl' } });
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'Deploy the release' }));
+    expect(input).toHaveValue('Deploy the release');
+    fireEvent.blur(input);
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+  });
+
+  it('launches a pull-request review and reports a failed New Task launch', async () => {
+    const onLaunch = vi.fn();
+    const pr = task({ kind: 'pr', prUrl: 'https://github.com/acme/app/pull/9', title: 'Review PR 9' });
+    const api = launchApi({ createPrFeature: vi.fn().mockResolvedValue({ id: 'f-pr', name: 'PR 9' }) } as Partial<ApiClient>, [pr]);
+    const view = render(<ApiProvider value={api}><PlannerView onLaunch={onLaunch} /></ApiProvider>);
+    fireEvent.click(await screen.findByTitle('Review the pull request'));
+    await waitFor(() => expect(onLaunch).toHaveBeenCalledWith({ kind: 'review-board', feature: { id: 'f-pr', name: 'PR 9' } }));
+    view.unmount();
+    const failing = launchApi({ createFeature: vi.fn().mockRejectedValue(new ApiError(500, 'feature store down')) }, [task({ id: 'agent-task' })]);
+    render(<ApiProvider value={failing}><PlannerView onLaunch={onLaunch} /></ApiProvider>);
+    fireEvent.click(await screen.findByTitle('Plan with the New Task agent'));
+    expect(await screen.findByText(/feature store down/)).toBeInTheDocument();
+  });
+  it('ignores a second change to a task while one is saving and warns that linked work is kept on delete', async () => {
+    let finish!: () => void;
+    const updatePlannerTask = vi.fn(() => new Promise<PlannerTask>((resolve) => { finish = () => resolve(task()); }));
+    const api = client({ updatePlannerTask }, [task({ launchKind: 'agent', featureId: 'f1', launchLabel: 'Agent run' })]);
+    renderView(api);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Mark "Fix the login bug" done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Defer "Fix the login bug" to backlog' }));
+    expect(updatePlannerTask).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete "Fix the login bug"' }));
+    expect(screen.getByText(/Its linked workspace feature and sessions are not deleted/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(api.removePlannerTask).not.toHaveBeenCalled();
+    await act(async () => { finish(); });
+  });
+
+  it('renames launched features, skips unchanged names and keeps labels for missing targets', async () => {
+    const renameFeature = vi.fn().mockRejectedValueOnce(new ApiError(404, 'gone')).mockResolvedValue({});
+    const updatePlannerTask = vi.fn().mockResolvedValue(task());
+    renderView(client({ renameFeature, updatePlannerTask } as Partial<ApiClient>, [
+      task({ launchKind: 'agent', featureId: 'f1', launchLabel: null, title: 'Agent work' }),
+      task({ id: 't2', title: 'Orphan', launchKind: 'session', sessionId: null, featureId: null, launchLabel: 'Orphaned' }),
+    ]));
+    const renameButtons = await screen.findAllByRole('button', { name: 'Rename' });
+    fireEvent.click(renameButtons[0]!);
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Rename' }), { key: 'a', isComposing: true });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Rename' }), { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Rename' })).toBeNull());
+    expect(renameFeature).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Rename' })[0]!);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rename' }), { target: { value: 'New name' } });
+    fireEvent.blur(screen.getByRole('textbox', { name: 'Rename' }));
+    await waitFor(() => expect(updatePlannerTask).toHaveBeenCalledWith('t1', { launchLabel: 'New name' }));
+    expect(renameFeature).toHaveBeenCalledWith('f1', 'New name');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Rename' })[1]!);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rename' }), { target: { value: 'Label only' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Rename' }), { key: 'Enter' });
+    await waitFor(() => expect(updatePlannerTask).toHaveBeenCalledWith('t2', { launchLabel: 'Label only' }));
+  });
+
+  it('jumps to a picked date and shows an empty backlog', async () => {
+    renderView(client());
+    await screen.findByText('Nothing planned for this day');
+    fireEvent.change(screen.getByLabelText('Jump to date'), { target: { value: '2030-05-06' } });
+    expect(screen.getByRole('button', { name: 'Today' })).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('Open the backlog'));
+    expect(screen.getByText('The backlog is empty')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to planner' }));
+    expect(screen.getByLabelText('New task')).toBeInTheDocument();
+  });
+});
+
+describe('PlannerView remaining interactions', () => {
+  it('keeps typed guidance and ignores guidance that arrives after closing', async () => {
+    let guide!: (value: { day: string; month: string; year: string }) => void;
+    const getPlannerSummaryGuidance = vi.fn(() => new Promise<{ day: string; month: string; year: string }>((resolve) => { guide = resolve; }));
+    renderView(client({ getPlannerSummaryGuidance } as Partial<ApiClient>));
+    fireEvent.click(await screen.findByRole('button', { name: 'AI summary' }));
+    fireEvent.change(screen.getByLabelText('Summary guidance'), { target: { value: 'My own prompt' } });
+    await act(async () => { guide({ day: 'Day guide', month: 'Month guide', year: 'Year guide' }); });
+    expect(screen.getByLabelText('Summary guidance')).toHaveValue('My own prompt');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('drops guidance that resolves after the dialog closed', async () => {
+    let guide!: (value: { day: string; month: string; year: string }) => void;
+    const getPlannerSummaryGuidance = vi.fn(() => new Promise<{ day: string; month: string; year: string }>((resolve) => { guide = resolve; }));
+    renderView(client({ getPlannerSummaryGuidance } as Partial<ApiClient>));
+    fireEvent.click(await screen.findByRole('button', { name: 'AI summary' }));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(async () => { guide({ day: 'Day guide', month: 'Month guide', year: 'Year guide' }); });
+    fireEvent.click(screen.getByRole('button', { name: 'AI summary' }));
+    await waitFor(() => expect(getPlannerSummaryGuidance).toHaveBeenCalledTimes(2));
+  });
+
+  it('starts keyboard suggestion navigation from the last item with ArrowUp', async () => {
+    renderView(client({}, [task({ title: 'Deploy alpha' }), task({ id: 't2', title: 'Deploy beta' })]));
+    const input = await screen.findByLabelText('New task');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'Deploy' } });
+    await screen.findByRole('listbox');
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    const options = screen.getAllByRole('option');
+    expect(options.at(-1)).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('uses generic messages for unexpected save and delete failures', async () => {
+    const api = client({ updatePlannerTask: vi.fn().mockRejectedValue('nope'), removePlannerTask: vi.fn().mockRejectedValue(new Error('')) }, [task()]);
+    renderView(api);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Mark "Fix the login bug" done' }));
+    expect(await screen.findByText('That change could not be saved.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete "Fix the login bug"' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Could not delete the task.')).toBeInTheDocument();
+  });
+
+  it('opens import from the toolbar', async () => {
+    renderView(client({ listPlannerImportSources: vi.fn().mockResolvedValue([]) } as Partial<ApiClient>));
+    await screen.findByText('Nothing planned for this day');
+    fireEvent.click(screen.getAllByTitle('Import tasks from Azure DevOps or GitHub')[0]!);
+    expect(await screen.findByRole('button', { name: 'Close import' })).toBeInTheDocument();
+  });
+});
+
+describe('PlannerView launch and import edge cases', () => {
+  const ready = {
+    defaultProvider: 'cli',
+    providers: [{ id: 'cli', installed: true, automation: { supported: true, reason: null } }],
+  };
+  const blocked = {
+    ...ready,
+    providers: [{ id: 'cli', installed: true, automation: { supported: false, reason: 'Automation is now blocked.' } }],
+  };
+
+  it('re-checks readiness before generating a summary or rebuilding an automated launch', async () => {
+    const api = launchApi({
+      getProviderBootstrap: vi.fn().mockResolvedValue(ready),
+      getFeature: vi.fn().mockRejectedValue(new ApiError(404, 'gone')),
+    } as Partial<ApiClient>, [task({ launchKind: 'agent', featureId: 'f9', launchLabel: 'Agent run' })]);
+    render(<ApiProvider value={api}><AutomationReadinessProvider><PlannerView onLaunch={vi.fn()} /></AutomationReadinessProvider></ApiProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'AI summary' }));
+    await screen.findByLabelText('Summary guidance');
+    act(() => { window.dispatchEvent(new CustomEvent(PROVIDER_CHANGED, { detail: blocked })); });
+    fireEvent.click(screen.getByText('Generate summary'));
+    expect(api.generatePlannerSummary).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByTitle('Open New Task'));
+    await waitFor(() => expect(api.getFeature).toHaveBeenCalledWith('f9'));
+    await act(async () => {});
+    expect(api.createFeature).not.toHaveBeenCalled();
+  });
+
+  it('reopens a launched session that still exists', async () => {
+    const onLaunch = vi.fn();
+    const api = launchApi({ getSession: vi.fn().mockResolvedValue(startedSession) } as Partial<ApiClient>, [
+      task({ launchKind: 'session', sessionId: 's1', featureId: 'f1', launchLabel: 'Login fix' }),
+    ]);
+    render(<ApiProvider value={api}><PlannerView onLaunch={onLaunch} /></ApiProvider>);
+    fireEvent.click(await screen.findByTitle('Open Session'));
+    await waitFor(() => expect(onLaunch).toHaveBeenCalledWith({ kind: 'session', session: startedSession, label: 'Login fix' }));
+    expect(api.createTerminalSession).not.toHaveBeenCalled();
+  });
+
+  it('starts over instead of reusing a launch target that disappeared mid-launch', async () => {
+    const createTerminalSession = vi.fn()
+      .mockRejectedValueOnce(new ApiError(404, 'feature vanished'))
+      .mockResolvedValue(startedSession);
+    const api = launchApi({ createTerminalSession });
+    renderView(api);
+    fireEvent.click(await screen.findByTitle('Start a working session'));
+    expect(await screen.findByText(/feature vanished|no longer exists/i)).toBeInTheDocument();
+    const featuresBefore = vi.mocked(api.createFeature).mock.calls.length;
+    fireEvent.click(await screen.findByTitle('Start a working session'));
+    await waitFor(() => expect(createTerminalSession).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.createFeature).mock.calls.length).toBe(featuresBefore * 2);
+  });
+
+  it('refuses a new launch while earlier launches have unconfirmed results', async () => {
+    const api = launchApi();
+    const registry = launchRegistryFor(api);
+    for (let index = 0; index < MAX_RETAINED_LAUNCHES; index += 1) {
+      registry.retained.set(`other-${index}`, { attempt: { op: 'session', answered: false } });
+    }
+    renderView(api);
+    fireEvent.click(await screen.findByTitle('Start a working session'));
+    expect(await screen.findByText(/Too many earlier launches have an unconfirmed result/)).toBeInTheDocument();
+    expect(api.createFeature).not.toHaveBeenCalled();
+  });
+
+  it('admits only the first of two launches requested in the same tick', async () => {
+    let release: (value: Session) => void = () => {};
+    const createTerminalSession = vi.fn(() => new Promise<Session>((resolve) => { release = resolve; }));
+    const api = launchApi({ createTerminalSession }, [task(), task({ id: 't2', title: 'Write the docs' })]);
+    renderView(api);
+    await screen.findByText('Write the docs');
+    const [first, second] = screen.getAllByTitle('Start a working session');
+    act(() => {
+      fireEvent.click(first!);
+      fireEvent.click(second!);
+    });
+    await waitFor(() => expect(createTerminalSession).toHaveBeenCalledTimes(1));
+    release(startedSession);
+    await waitFor(() => expect(api.updatePlannerTask).toHaveBeenCalledTimes(1));
+    expect(api.updatePlannerTask).toHaveBeenCalledWith('t1', expect.anything());
+    expect(createTerminalSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('renames a launched feature that still exists', async () => {
+    const renameFeature = vi.fn().mockResolvedValue({});
+    const api = client({ renameFeature } as Partial<ApiClient>, [
+      task({ launchKind: 'agent', featureId: 'f1', launchLabel: 'Agent run' }),
+    ]);
+    renderView(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Rename' }), { target: { value: 'Better name' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Rename' }), { key: 'Enter' });
+    await waitFor(() => expect(api.updatePlannerTask).toHaveBeenCalledWith('t1', { launchLabel: 'Better name' }));
+    expect(renameFeature).toHaveBeenCalledWith('f1', 'Better name');
+  });
+
+  it('refreshes tasks while importing and closes the dialog once the import completes', async () => {
+    const api = client({
+      listRepos: vi.fn().mockResolvedValue([{ id: 'g1', provider: 'github', name: 'gh/app' }]),
+      listRepoIssues: vi.fn().mockResolvedValue([{
+        provider: 'github', number: 7, title: 'Imported issue', url: 'https://gh/issues/7', state: 'open',
+        author: 'bob', assignees: [], labels: [], createdAt: null,
+      }]),
+    } as Partial<ApiClient>);
+    renderView(api);
+    await screen.findByText('Nothing planned for this day');
+    fireEvent.click(screen.getAllByTitle('Import tasks from Azure DevOps or GitHub')[0]!);
+    fireEvent.click(await screen.findByRole('tab', { name: 'GitHub Issues' }));
+    fireEvent.click(await screen.findByText('Imported issue'));
+    const loads = vi.mocked(api.listPlannerTasks).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 to Planner' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Import tasks' })).toBeNull());
+    expect(api.createPlannerTask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Imported issue' }));
+    await waitFor(() => expect(vi.mocked(api.listPlannerTasks).mock.calls.length).toBeGreaterThan(loads));
+  });
+
+  it('offers tracked-work evidence for automatically tracked backlog tasks', async () => {
+    renderView(client({}, [task({ id: 'b1', title: 'Parked', backloggedAt: todayIso(), automaticallyTracked: true })]));
+    await screen.findByText('Nothing planned for this day');
+    fireEvent.click(screen.getByTitle('Open the backlog'));
+    expect(screen.getByRole('button', { name: 'Show tracked work evidence' })).toBeInTheDocument();
+  });
+});

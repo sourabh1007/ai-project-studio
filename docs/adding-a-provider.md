@@ -50,7 +50,7 @@ Look at the three existing adapters as templates:
    readiness/health and execution availability. Advertise only supported
    capabilities; registration alone is not complete onboarding.
 3. **Usage ingestion:** if the tool emits telemetry in a different location/format, add a reader under `provider/cli-store/` (or a new store) and feed it through `usage/` — keep `usage-recorder`/`credit`/`aggregation` unchanged by conforming to the existing `UsageEvent` shape.
-4. **Tests:** unit-test the command builder, env mapper, model lister, and provider (mirror the Copilot/Agency tests). Maintain 100% backend coverage.
+4. **Tests:** unit-test the command builder, env mapper, model lister, and provider (mirror the Copilot/Agency tests), and apply the shared [contract suite](#contract-suite). Maintain 100% backend coverage.
 
 History/import is capability-driven: Agency and Claude expose native import
 hooks, but not every registered adapter supplies a standalone import list.
@@ -268,8 +268,80 @@ native readiness checks before command construction. The terminal retains its
 execution lease while awaiting readiness; startup and switching never race the
 Claude version/authentication probes.
 
+## Contract suite
+
+Every adapter must pass the shared contract in
+`backend/src/provider/provider-contract-suite.ts`. Add one
+`provider/<tool>-adapter/<tool>.contract.test.ts` that calls
+`describeProviderContract(name, factory, fixtures)`:
+
+- `factory(deps)` wires the adapter as `main.ts` does, from the injected
+  `platform`, scripted `spawner`, `logger`, `baseEnv`, `mcpPolicy` and
+  `mcpServers`.
+- `fixtures` declares the expected identity and capabilities, executable and
+  passthrough prefix, credential env keys, model/`auto` args, no-tools and MCP
+  isolation args, how isolation and non-UUID session ids are handled, warm
+  (ACP) args or `null`, and the PATH prefix per platform. It also supplies
+  parsers and bootstrap ports for the recorded fixtures.
+
+The suite checks the following:
+
+- Identity and registration.
+- Model listing without a process launch, and catalog parsing with malformed
+  catalogs.
+- Usage parsing from recorded telemetry. Malformed and partial records must be
+  skipped or reported, never invented.
+- Recorded failures. The suite replays each one through `startSession`,
+  expects a non-zero exit, and classifies it with `classifyMetaFailure`. The
+  fixtures must cover the auth, quota, network and unknown categories. There
+  is no dedicated network kind, so record the kind the classifier actually
+  returns.
+- A planted secret never appears in argv, install commands or logs.
+- Version parsing.
+- Install detection and installation through the bootstrap port. Install
+  commands must be platform-specific and non-elevated; provider launches never
+  add `sudo`/`runas`/admin flags, because elevation belongs to the terminal
+  module.
+- For each of `win32`, `darwin` and `linux`, with `process.platform` stubbed
+  and restored:
+  - Interactive, headless, no-tools (prompt over stdin), MCP policy and warm
+    commands. Each must carry the model, effort and UUID `--session-id` args
+    and the `STUDIO_PROVIDER_ID`/`STUDIO_SESSION_ID`/`STUDIO_FEATURE_ID`
+    identity env.
+
+Recorded fixtures live in `backend/src/provider/__fixtures__/<provider>/`:
+
+| File | Contents |
+| --- | --- |
+| `usage.jsonl` | CLI telemetry as recorded. Include truncated and non-JSON lines and partial records. |
+| `usage.expected.json` | Normalized output of the provider's usage reader. |
+| `failures.json` | `{ name, category, stdout, stderr, exitCode, kind }[]` |
+| `models.json` | Recorded model catalog. |
+| `version.txt` | `--version` output. |
+
+Copilot/Agency usage dumps are `assistant_usage_events` rows that the test
+loads into a scratch database through `cli-store/cli-usage-fixture.ts`.
+After changing a fixture, review `usage.expected.json` by hand. Do not
+regenerate it blindly.
+
+### Live smoke (optional)
+
+`provider/provider-live-smoke.test.ts` runs the real CLI. It is skipped unless
+`CW_LIVE_CLI` names a provider and its executable resolves. It runs
+`--version`, `--help` and one billable text-only headless prompt, each bounded
+by `CW_LIVE_CLI_TIMEOUT_MS` (default 120000). Because it is a thin IO test, it
+is not part of the coverage gate.
+
+```powershell
+cd backend
+$env:CW_LIVE_CLI = 'copilot'   # or agency | claude
+npx vitest run src/provider/provider-live-smoke.test.ts
+# Non-billable subset: add -t 'prints its'
+```
+
 ## Checklist
 - [ ] `IAIProvider` fully implemented.
+- [ ] `describeProviderContract` applied with recorded fixtures under `provider/__fixtures__/<provider>/`.
 - [ ] Config namespace/schema/defaults added and registered.
 - [ ] Provider registered in `main.ts`.
 - [ ] Telemetry conforms to `UsageEvent` (or a new reader added) so analytics work.

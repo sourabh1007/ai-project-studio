@@ -43,3 +43,9 @@ describe('Avatar', () => {
     expect(screen.getByRole('img', { name: 'Bob' })).toHaveAttribute('src', 'data:image/png;base64,iVBORw0KGgo');
   });
 });
+
+it('labels anonymous authors and falls back to a placeholder for punctuation-only names', () => {
+  expect(initialsOf('._-')).toBe('?');
+  render(<Avatar name={null} />);
+  expect(screen.getByRole('img', { name: 'Unknown author' })).toHaveTextContent('?');
+});

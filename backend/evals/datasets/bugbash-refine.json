@@ -1,0 +1,209 @@
+{
+  "featureId": "bugbash-refine",
+  "description": "Scenario refinement chat: revised is the complete scenario list or null.",
+  "cases": [
+    {
+      "id": "refine-adds-scenario",
+      "featureId": "bugbash-refine",
+      "description": "Adds one scenario and returns the complete list.",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "scenarios": [
+          {
+            "id": "scenario-1",
+            "title": "Export with a model filter",
+            "status": "pass",
+            "ran": true,
+            "actualOutput": "12 rows, all gpt-5",
+            "reproScript": "npm run e2e -- export-filter"
+          },
+          {
+            "id": "scenario-2",
+            "title": "Model name with a comma",
+            "status": "fail",
+            "ran": true,
+            "actualOutput": "foo, bar split into two columns",
+            "diagnostics": "row 4 has 6 columns"
+          },
+          {
+            "id": "scenario-3",
+            "title": "Export 100k rows",
+            "status": "blocked",
+            "blockedReason": "environment",
+            "observations": "Seed script missing"
+          }
+        ],
+        "message": "Add a scenario for an empty filter result."
+      },
+      "recorded": {
+        "text": "```json\n{\"reply\":\"Added an empty-result scenario.\",\"revised\":{\"scenarios\":[{\"title\":\"Export with a model filter\",\"input\":\"Filter model = gpt-5\",\"steps\":[\"Open Usage\",\"Filter model to gpt-5\",\"Click Export CSV\"],\"expectedOutput\":\"CSV contains only gpt-5 rows\",\"confirmation\":\"\"},{\"title\":\"Model name with a comma\",\"input\":\"Row with model \\\"foo, bar\\\"\",\"steps\":[\"Seed a row with model \\\"foo, bar\\\"\",\"Export\"],\"expectedOutput\":\"Field is quoted: \\\"foo, bar\\\"\",\"confirmation\":\"Confirm seeding custom rows is allowed\"},{\"title\":\"Filter with no matches\",\"input\":\"Model = none\",\"steps\":[\"Filter to a model with no rows\",\"Export\"],\"expectedOutput\":\"Header-only CSV\",\"confirmation\":\"\"}]}}\n```",
+        "latencyMs": 10000,
+        "inputTokens": 3000,
+        "outputTokens": 260,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "json-schema",
+          "path": "revisedScenarios",
+          "schema": {
+            "type": "array",
+            "minItems": 3,
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "input",
+                "steps",
+                "expectedOutput",
+                "confirmation"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "steps": {
+                  "type": "array",
+                  "minItems": 1
+                },
+                "expectedOutput": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "phrases",
+          "path": "revisedScenarios",
+          "required": [
+            "Filter with no matches"
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "refine-answer-only",
+      "featureId": "bugbash-refine",
+      "description": "A question keeps the scenarios (no revision).",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "scenarios": [
+          {
+            "id": "scenario-1",
+            "title": "Export with a model filter",
+            "status": "pass",
+            "ran": true,
+            "actualOutput": "12 rows, all gpt-5",
+            "reproScript": "npm run e2e -- export-filter"
+          },
+          {
+            "id": "scenario-2",
+            "title": "Model name with a comma",
+            "status": "fail",
+            "ran": true,
+            "actualOutput": "foo, bar split into two columns",
+            "diagnostics": "row 4 has 6 columns"
+          },
+          {
+            "id": "scenario-3",
+            "title": "Export 100k rows",
+            "status": "blocked",
+            "blockedReason": "environment",
+            "observations": "Seed script missing"
+          }
+        ],
+        "message": "Why is scenario 3 blocked?"
+      },
+      "recorded": {
+        "text": "```json\n{\"reply\":\"It needs a seed script for 100k rows, which the environment lacks.\",\"revised\":null}\n```",
+        "latencyMs": 5000,
+        "inputTokens": 3000,
+        "outputTokens": 40,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "revisedScenarios",
+          "value": []
+        },
+        {
+          "type": "phrases",
+          "path": "reply",
+          "required": [
+            "seed script"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "refine-prose",
+      "featureId": "bugbash-refine",
+      "description": "Prose reply is kept; no scenarios are replaced.",
+      "replayOnly": true,
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "scenarios": [
+          {
+            "id": "scenario-1",
+            "title": "Export with a model filter",
+            "status": "pass",
+            "ran": true,
+            "actualOutput": "12 rows, all gpt-5",
+            "reproScript": "npm run e2e -- export-filter"
+          },
+          {
+            "id": "scenario-2",
+            "title": "Model name with a comma",
+            "status": "fail",
+            "ran": true,
+            "actualOutput": "foo, bar split into two columns",
+            "diagnostics": "row 4 has 6 columns"
+          },
+          {
+            "id": "scenario-3",
+            "title": "Export 100k rows",
+            "status": "blocked",
+            "blockedReason": "environment",
+            "observations": "Seed script missing"
+          }
+        ],
+        "message": "ok"
+      },
+      "recorded": {
+        "text": "Sounds good — nothing to change.",
+        "latencyMs": 3000,
+        "inputTokens": 3000,
+        "outputTokens": 10,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "value": {
+            "reply": "Sounds good — nothing to change.",
+            "revisedScenarios": []
+          }
+        }
+      ]
+    }
+  ]
+}

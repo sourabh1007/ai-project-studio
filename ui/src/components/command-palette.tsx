@@ -49,11 +49,7 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
     if (!present) {
       return undefined;
     }
-    const panel = panelRef.current;
-    if (!panel) {
-      return undefined;
-    }
-    return attachDialogFocusOwnership(panel, {
+    return attachDialogFocusOwnership(panelRef.current!, {
       initialFocus: inputRef.current,
     });
   }, [present]);

@@ -3,10 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ResourceStatus } from './resource-status.js';
 import type { MeasuredConnectionStatus } from '../../hooks/use-connection-status.js';
 
+const processes = vi.hoisted(() => ({ current: { status: 'ready', sampledAt: 1000, cpuPercent: 7 as number | null, memoryBytes: 1024 as number | null } }));
 vi.mock('../resources/use-resource-monitor.js', () => ({
   useResourceMonitor: () => ({
     snapshot: { measuredAt: 1000, staleAfterMs: 30_000,
-      processes: { status: 'ready', sampledAt: 1000, cpuPercent: 7, memoryBytes: 1024 }, storage: null },
+      processes: processes.current, storage: null },
     error: null, loading: false, refresh: vi.fn(),
   }),
 }));
@@ -23,7 +24,7 @@ const connection: MeasuredConnectionStatus = {
     cpuPercent: 99, freeMemoryBytes: 8e9, totalMemoryBytes: 16e9, eventLoopDelayMs: 20,
   },
 };
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); processes.current = { status: 'ready', sampledAt: 1000, cpuPercent: 7, memoryBytes: 1024 }; });
 
 describe('compact resource indicator', () => {
   it('does not treat a sample arriving between clock ticks as a future or stale measurement', () => {
@@ -61,4 +62,18 @@ describe('compact resource indicator', () => {
     expect(onManageWorktrees).toHaveBeenCalledOnce();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
-});
+  it('fills the bar from app RAM share when CPU is unmeasured and closes details', () => {
+    vi.useFakeTimers(); vi.setSystemTime(1000);
+    processes.current = { status: 'ready', sampledAt: 1000, cpuPercent: null, memoryBytes: 4e9 };
+    const view = render(<ResourceStatus connection={connection} />);
+    const bar = () => view.container.querySelector('.resource-usage-track span') as HTMLElement;
+    expect(bar().style.width).toBe('25%');
+    view.rerender(<ResourceStatus connection={{ ...connection, resources: { ...connection.resources!, totalMemoryBytes: null } }} />);
+    expect(bar().style.width).toBe('0%');
+    fireEvent.click(screen.getByRole('button', { name: 'App resource usage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'App resource usage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Manage worktrees' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });});

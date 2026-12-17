@@ -74,3 +74,28 @@ it('shows the source of other files, images, missing and oversized files, and re
   expect(await screen.findByText('This file is too large to show here.')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Preview' })).toBeVisible();
 });
+
+it('keeps unchanged source, clears a recovered error, switches back to the preview and ignores late reads', async () => {
+  const getSessionFileContent = vi.fn().mockResolvedValue(file('# Notes'));
+  const api = { getSessionFileContent } as unknown as ApiClient;
+  const onModeChange = vi.fn();
+  const view = render(<ApiProvider value={api}><SessionFileView session={session} path="notes.md" mode="source" onModeChange={onModeChange} /></ApiProvider>);
+  const source = await screen.findByText('# Notes');
+  fireEvent.click(screen.getByRole('button', { name: 'Reload file' }));
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.getByText('# Notes')).toBe(source);
+  getSessionFileContent.mockRejectedValueOnce(new Error('busy'));
+  fireEvent.click(screen.getByRole('button', { name: 'Reload file' }));
+  expect(await screen.findByText('Showing the last copy: busy')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Reload file' }));
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByRole('alert')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+  expect(onModeChange).toHaveBeenCalledWith('preview');
+  let settle!: (value: unknown) => void;
+  getSessionFileContent.mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reload file' }));
+  view.unmount();
+  await act(async () => { settle(file('# Late')); });
+  expect(screen.queryByText('# Late')).toBeNull();
+});

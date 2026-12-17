@@ -108,7 +108,7 @@ export function McpToolsView({ providerId, serverName, onOpenAuth, onBackgroundE
               : authRequired ? authHeadline
               : failed ? 'Tool discovery failed' : discovery?.status === 'ok'
                 ? showAuth ? `Connected — signed in and listed ${tools.length} tool${tools.length === 1 ? '' : 's'}.` : 'Available tools'
-                  : showAuth && canConnect ? 'Ready to connect' : 'Check unavailable'}
+                  : 'Check unavailable'}
           </p>
           {!showAuth && !loading && tools.length > 0 && <span className="mcp-tools-count-chip">
             {tools.length} tool{tools.length === 1 ? '' : 's'}
@@ -150,7 +150,7 @@ export function McpToolsView({ providerId, serverName, onOpenAuth, onBackgroundE
       {!showAuth && authRequired && onRequestAuth && <Button variant="danger" onClick={onRequestAuth}>Open authentication</Button>}
       {showAuth && canConnect && !authPending && (
         <Button variant="danger" loading={authentication.busy} onClick={() => void authentication.start()}>
-          {authRequired ? 'Continue Agency sign-in' : 'Connect and authenticate'}
+          Continue Agency sign-in
         </Button>
       )}
       {showAuth && server?.authentication?.reason && <p className="field-hint">{server.authentication.reason}</p>}

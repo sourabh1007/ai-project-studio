@@ -59,7 +59,9 @@ describe('Toaster', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument();
     hidden.mockReturnValue(false);
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
-    advance(5000);
+    advance(9999);
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    advance(1);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     hidden.mockRestore();
   });
@@ -71,26 +73,45 @@ describe('Toaster', () => {
     act(() => { notify({ kind: 'error', title: 'Saving failed' }); });
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.getByLabelText('2 times')).toHaveTextContent('×2');
-    advance(5999);
+    advance(9999);
     expect(screen.getByText('Saving failed')).toBeInTheDocument();
     advance(1);
     expect(screen.queryByText('Saving failed')).not.toBeInTheDocument();
   });
 
-  it('keeps critical errors until dismissed and runs actions once', () => {
+  it('dismisses critical errors on their own after 10 seconds and runs actions once', () => {
     render(<Toaster />);
     const onSelect = vi.fn();
     act(() => {
       notify({ kind: 'error', title: 'Clone failed', critical: true });
       notify({ kind: 'info', title: 'Update ready', action: { label: 'Restart', onSelect } });
     });
-    expect(screen.getByText('Clone failed').closest('.toast')?.querySelector('.toast-progress')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Restart' }));
     expect(onSelect).toHaveBeenCalledOnce();
     expect(screen.queryByText('Update ready')).not.toBeInTheDocument();
-    advance(60_000);
+    advance(9999);
     expect(screen.getByText('Clone failed')).toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('alert'), { key: 'Escape' });
+    advance(1);
     expect(screen.queryByText('Clone failed')).not.toBeInTheDocument();
+  });
+
+  it('keeps an explicit progress toast until it is dismissed', () => {
+    render(<Toaster />);
+    act(() => { notify({ kind: 'info', title: 'Cloning acme/app…', durationMs: null }); });
+    expect(screen.getByText('Cloning acme/app…').closest('.toast')?.querySelector('.toast-progress')).toBeNull();
+    advance(60_000);
+    expect(screen.getByText('Cloning acme/app…')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('status'), { key: 'Escape' });
+    expect(screen.queryByText('Cloning acme/app…')).not.toBeInTheDocument();
+  });
+});
+
+describe('Toaster dismissal', () => {
+  it('dismisses a toast with its close button', () => {
+    render(<Toaster />);
+    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+    advance(1_000);
+    expect(screen.queryByText('Heads up')).not.toBeInTheDocument();
   });
 });

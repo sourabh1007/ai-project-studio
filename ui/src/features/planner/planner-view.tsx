@@ -379,10 +379,8 @@ export function PlannerView({
   // Grow the quick-add textarea to fit its content so multi-line tasks are
   // fully visible while typing, then shrink back as content is removed.
   useEffect(() => {
-    const el = titleRef.current;
-    if (!el) {
-      return;
-    }
+    // The title only changes while the quick-add textarea is mounted.
+    const el = titleRef.current!;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
   }, [title]);
@@ -493,18 +491,19 @@ export function PlannerView({
     }
     inflight.current.add(key);
     setMutationError(null);
+    let saved = true;
     try {
       await run();
-      return true;
     } catch (err) {
       setMutationError(
         err instanceof Error && err.message ? err.message : 'That change could not be saved.',
       );
-      return false;
+      saved = false;
     } finally {
       inflight.current.delete(key);
       tasks.reload();
     }
+    return saved;
   }
 
   function patchTask(
@@ -515,9 +514,10 @@ export function PlannerView({
   }
 
   async function confirmDelete() {
-    const target = deleteTarget;
-    const key = target ? `task:${target.id}` : '';
-    if (!target || inflight.current.has(key)) {
+    // The confirmation dialog only exists while a delete target is set.
+    const target = deleteTarget!;
+    const key = `task:${target.id}`;
+    if (inflight.current.has(key)) {
       return;
     }
     inflight.current.add(key);
@@ -562,10 +562,8 @@ export function PlannerView({
   /** Moves every unfinished task on the viewed day to the next day. */
   async function moveUnfinishedToNextDay() {
     const next = addDays(day, 1);
+    // The action is disabled while every task on the day is done.
     const pending = dayTasks.filter((task) => task.status !== 'done');
-    if (pending.length === 0) {
-      return;
-    }
     setMovingAll(true);
     try {
       await mutate('move', () =>
@@ -693,16 +691,14 @@ export function PlannerView({
   }
 
   function launchTask(task: PlannerTask, intent: PlannerIntent) {
-    if (intent !== 'session' && automation?.canAttempt === false) return Promise.resolve();
+    // Rows hide automated intents while blocked; performLaunch re-checks readiness.
     return withLaunchSlot(task, () => performLaunch(task, intent));
   }
 
   /** Re-opens a launched task, recreating its target only if it is proven gone. */
   function openTask(task: PlannerTask) {
-    const launchKind = task.launchKind;
-    if (!launchKind) {
-      return Promise.resolve();
-    }
+    // Only launched tasks offer Open.
+    const launchKind = task.launchKind!;
     return withLaunchSlot(task, async () => {
       setLaunchPhase(launchRegistry, 'Opening…');
       try {

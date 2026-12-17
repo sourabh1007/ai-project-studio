@@ -154,3 +154,32 @@ describe('UsageBreakdownModal', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });
+
+describe('UsageBreakdownModal large sessions', () => {
+  it('virtualizes long turn lists, groups unnamed models and keeps unavailable spend last', async () => {
+    const events = Array.from({ length: 200 }, (_, turnIndex) => usage({
+      turnIndex,
+      resolvedModel: turnIndex === 0 ? '' : turnIndex % 2 ? 'model-a' : 'model-b',
+      requestedModel: turnIndex === 0 ? '' : 'auto',
+      nanoAiu: turnIndex === 2 || turnIndex === 0 ? null : 1_000_000_000,
+    }));
+    const { container } = render(
+      <ApiProvider value={{ getSessionUsageEvents: vi.fn().mockResolvedValue(events) } as unknown as ApiClient}>
+        <UsageBreakdownModal scope={{ kind: 'session', id: 's1', label: 'Long session' }} onClose={vi.fn()} />
+      </ApiProvider>,
+    );
+    await screen.findByText('unknown');
+    const scroller = document.querySelector('.usage-table-scroll') as HTMLDivElement;
+    expect(scroller.querySelectorAll('tbody tr').length).toBeLessThan(200);
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 250 });
+    scroller.scrollTop = 2_500;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(scroller.querySelector('tbody tr[aria-hidden="true"]')).toBeInTheDocument());
+    expect(scroller.querySelectorAll('tbody tr[aria-hidden="true"]')).toHaveLength(2);
+    const details = screen.getByText('Usage trends').closest('details')!;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    expect(details.querySelector('.monitor-body')).toBeInTheDocument();
+    expect(container).toBeDefined();
+  });
+});

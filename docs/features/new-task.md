@@ -18,13 +18,19 @@ automation; attaching New Task does not bypass that restriction.
 
 ```
 Describe ─▶ Plan ─▶ Review ─▶ Implement ─▶ Summary
- problem    (AI)    read it    (AI team)    PR + diffs
- + context                     in parallel
+ console     (AI)    read it    (AI team)    PR + diffs
+ or brief            ▲          in parallel
+   └── adopt the live plan ──┘
 ```
 
-1. **Describe** — write the problem and any context; choose a **Base branch**
-   when offered. **Clarify & suggest** proposes a clearer problem statement and
-   missing-information chips so you can supply details before planning.
+1. **Describe** — choose how to describe the task:
+   - **Plan with console** (the default when you add New Task) opens the
+     **plan studio**, described below. Adopting its plan skips straight to
+     Review.
+   - **Write a brief**: write the problem and any context, and choose a
+     **Base branch** when offered. **Clarify & suggest** proposes a clearer
+     problem statement and missing-information chips so you can supply
+     details before planning.
 2. **Plan** — a planner metasession reads the repo and produces a concrete,
    reviewable implementation plan. Live logs stream as it works.
 3. **Review** — read the plan. Use **Refine with the planner** to discuss
@@ -42,6 +48,46 @@ Use the plan's **Download** control to export the reviewed plan. **New
 session** hands the task's context and checkout to an interactive CLI session;
 it is not a second automatic implementation run. Changed-file links open a
 diff modal, including the full-file view where available.
+
+## Plan studio
+
+The plan studio is a split view for planning by conversation:
+
+```
+┌ Planning console ───────────┬ Live discussion (real time) ┐
+│ interactive CLI session     ├ Plan (agent-ready, Mermaid) ┤
+│ (plan only, no edits)       ├ Suggested next ─ chips      ┤
+└─────────────────────────────┴ Update · Download · Use ────┘
+```
+
+- **Planning console**: a normal CLI session for this feature. Its first message
+  asks the CLI to plan with you without editing files. It starts automatically
+  for a newly added task and is remembered per task. If it ends, **Start a new
+  console** opens another; the current plan stays.
+- **Live discussion**: what you and the CLI write appears within about a second,
+  with terminal chrome stripped out.
+- **Plan**: whenever the discussion pauses and has moved on meaningfully, one
+  shared **metasession** turns the newest console text, plus the previous plan,
+  into a compact plan. The plan has a one-line **Goal**, a **Flow** Mermaid
+  diagram, 3–8 high-level **Steps** (each listing key **Files**, **Risk** and
+  **Done when**), **Acceptance criteria** and **Open questions**. At most one
+  turn runs at a time; it never runs per keystroke. **Update now** forces a
+  turn. If a turn comes back too thin, the last good plan stays visible.
+- **Suggested next**: 2–5 questions, risks and next steps based on the latest
+  state of the discussion. Clicking a chip types it into the console (replacing
+  the current draft) for you to edit or send.
+- **Download plan** saves an **agent-ready** Markdown file. It contains YAML
+  front matter (`kind: agent-task-plan`, title, summary, generated time), the
+  problem, the plan and explicit agent instructions, so any coding agent can
+  execute it as-is.
+- **Use this plan** adopts the plan without a separate planning turn: it saves
+  the distilled problem, prepares the isolated worktree and branch, and opens
+  Review. Implement then works exactly as for a generated plan.
+
+The console transcript is sent to the planner as untrusted data. Only a running
+console of the same feature can be read. The prompt (**Live planning console**)
+is editable in the agent's settings. Its time budget and transcript size are
+`newTask.livePlanTimeoutMs` and `newTask.livePlanMaxTranscriptChars`.
 
 ## The agent team
 

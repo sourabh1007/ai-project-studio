@@ -116,4 +116,58 @@ describe('clipboard DOM adapters', () => {
     expect(await copyText('x')).toMatchObject({ ok: false, error: 'legacy-write-failed' });
     expect(document.querySelector('textarea')).toBeNull();
   });
+  it('leaves terminal, already-handled and empty copies alone and copies document selections', async () => {
+    const native = vi.fn(async () => ({ ok: true }));
+    bridge(native);
+    const { container } = render(<><Input /><div className="xterm"><span>term</span></div><p>page text</p><textarea defaultValue="notes" /></>);
+    const fire = (target: Element, init: EventInit = {}) => {
+      const event = new Event('copy', { bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(event);
+      return event;
+    };
+    await act(async () => { fire(container.querySelector('.xterm span')!); });
+    const handled = new Event('copy', { bubbles: true, cancelable: true });
+    handled.preventDefault();
+    await act(async () => { container.querySelector('p')!.dispatchEvent(handled); });
+    (document.activeElement as HTMLElement | null)?.blur();
+    vi.spyOn(window, 'getSelection').mockReturnValueOnce(null);
+    expect(fire(container.querySelector('p')!).defaultPrevented).toBe(false);
+    expect(native).not.toHaveBeenCalled();
+    vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'page text' } as Selection);
+    await act(async () => { fire(container.querySelector('p')!); });
+    expect(native).toHaveBeenLastCalledWith('page text');
+    const area = container.querySelector('textarea')!;
+    area.focus();
+    area.setSelectionRange(0, 5);
+    await act(async () => { fire(area); });
+    expect(native).toHaveBeenLastCalledWith('notes');
+  });
+  it('marks only the synchronous transfer to the fallback textarea as internal', async () => {
+    const { isInternalClipboardFocusTransfer } = await import('./clipboard-write.js');
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => { throw new DOMException('', 'NotSupportedError'); } } });
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    field.focus();
+    const internal: boolean[] = [];
+    field.addEventListener('focusout', (event) => internal.push(isInternalClipboardFocusTransfer(event)));
+    document.execCommand = vi.fn(() => true);
+    expect(await copyText('x')).toEqual({ ok: true });
+    expect(internal).toEqual([true]);
+    field.blur();
+    expect(internal).toEqual([true, false]);
+  });
+  it('copies without a document selection and when the focused element disappears', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => { throw new DOMException('', 'SecurityError'); } } });
+    expect(await copyText('x')).toMatchObject({ ok: false, error: 'browser-write-failed' });
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => undefined } });
+    expect(await copyText('x')).toEqual({ ok: true });
+    vi.stubGlobal('navigator', {});
+    vi.spyOn(window, 'getSelection').mockReturnValue(null);
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    field.focus();
+    document.execCommand = vi.fn(() => { field.remove(); return true; });
+    expect(await copyText('x')).toEqual({ ok: true });
+    expect(document.querySelector('textarea')).toBeNull();
+  });
 });

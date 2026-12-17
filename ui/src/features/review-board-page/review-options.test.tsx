@@ -121,4 +121,24 @@ describe('per-review options', () => {
     await screen.findByText('Model unavailable. Choose a new model.');
     expect(screen.getByLabelText('Acceptance criteria')).toHaveValue('Existing requirements');
   });
+
+  it('drops a saved unavailable skill, reports opaque failures and shows busy state', async () => {
+    let settle!: (value: never[]) => void;
+    const pending = { getMetaModels: vi.fn(() => new Promise((resolve) => { settle = resolve; })), listSkills: vi.fn().mockResolvedValue([]) } as unknown as ApiClient;
+    const early = render(<ApiProvider value={pending}><ReviewOptionsForm board={value} busy={false} onPrepare={vi.fn()} /></ApiProvider>);
+    early.unmount();
+    settle([]);
+
+    const api = { getMetaModels: vi.fn().mockResolvedValue([]), listSkills: vi.fn().mockResolvedValue([]) } as unknown as ApiClient;
+    const saved = { ...value, run: { options: { skillIds: ['old-skill'] } } } as ReviewBoard;
+    const onPrepare = vi.fn().mockRejectedValue('opaque');
+    const view = render(<ApiProvider value={api}><ReviewOptionsForm board={saved} busy={false} onPrepare={onPrepare} /></ApiProvider>);
+    fireEvent.click(screen.getByLabelText(/old-skill/));
+    expect(screen.queryByLabelText(/old-skill/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save review options' }));
+    await screen.findByText('Could not prepare review.');
+    expect(onPrepare).toHaveBeenCalledWith({ perspectiveIds: ['security', 'business'], skillIds: [] });
+    view.rerender(<ApiProvider value={api}><ReviewOptionsForm board={saved} busy onPrepare={onPrepare} /></ApiProvider>);
+    expect(screen.getByRole('button', { name: 'Preparing…' })).toBeDisabled();
+  });
 });

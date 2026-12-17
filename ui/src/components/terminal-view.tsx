@@ -32,7 +32,7 @@ import {
   type TerminalInputRecord,
   type TerminalInputSource,
 } from '../lib/terminal-input-diagnostics.js';
-import { ActivityIcon, TrashIcon } from './icons.js';
+import { ActivityIcon, AiIcon, TrashIcon } from './icons.js';
 import { BrandedLoader, LoadingGlyph } from './loading.js';
 import { Button, Modal } from './ui.js';
 import {
@@ -57,7 +57,10 @@ import {
 import { resolveTerminalScheme, terminalTheme } from '../lib/terminal-schemes.js';
 import { resizeWithoutReflow } from '../lib/terminal-reflow.js';
 import { CURSOR_SETTLED_SHOW, createCursorSettleGate } from '../lib/terminal-cursor.js';
-import { clearControlRow } from '../lib/terminal-prompt-anchor.js';
+import { clearControlRow, readPromptDraft } from '../lib/terminal-prompt-anchor.js';
+import { HANDSHAKE_TIMEOUT_CLOSE, HEARTBEAT_TIMEOUT_CLOSE, reconnectDelay, shouldReconnect } from '../lib/terminal-reconnect.js';
+import { onTerminalInsert } from '../lib/terminal-insert.js';
+import { PromptImproveDialog } from './prompt-improve-dialog.js';
 import { TerminalPermissions, TERMINAL_PERMISSION_CHANGED } from './terminal-permissions.js';
 
 type ThemeMode = 'light' | 'dark';
@@ -71,9 +74,6 @@ interface PendingTextPaste {
 
 /** Reads the app theme from the `data-theme` attribute set on `<html>`. */
 function currentThemeMode(): ThemeMode {
-  if (typeof document === 'undefined') {
-    return 'dark';
-  }
   return document.documentElement.getAttribute('data-theme') === 'light'
     ? 'light'
     : 'dark';
@@ -247,8 +247,27 @@ export function TerminalView({
   const [inputTrace] = useState(() => createTerminalInputDiagnostics(() => performance.now()));
   const [traceEnabled, setTraceEnabled] = useState(false);
   const [inputRecords, setInputRecords] = useState<TerminalInputRecord[]>([]);
+  // Set by the console effect below for as long as the view is mounted.
   const sendEscapeRef = useRef<(() => void) | null>(null);
   const clearInputRef = useRef<(() => boolean) | null>(null);
+  const readDraftRef = useRef<(() => string) | null>(null);
+  const insertPromptRef = useRef<((text: string) => boolean) | null>(null);
+  const improveApiRef = useRef<((draft: string) => Promise<string>) | null>(null);
+  const [improveDraft, setImproveDraft] = useState<string | null>(null);
+  const pendingInsertRef = useRef<string | null>(null);
+  // Plan-studio suggestion chips (and similar panels) type into this console.
+  useEffect(() => onTerminalInsert(sessionId, (text) => insertPromptRef.current!(text)), [sessionId]);
+  useEffect(() => {
+    if (improveDraft !== null || pendingInsertRef.current === null) return;
+    const text = pendingInsertRef.current;
+    pendingInsertRef.current = null;
+    const frame = requestAnimationFrame(() => {
+      if (!insertPromptRef.current?.(text)) {
+        setAttachmentError('The improved prompt was not inserted because the console was not ready. Open Improve prompt again, or copy it.');
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [improveDraft]);
   const diagnosticsShown = showDiagnostics || diagnosticsOpen;
   const healthProblem = health?.connection === 'unresponsive' || (health?.pendingInputSeconds ?? 0) >= 10;
   const preparing = ['connecting', 'bootstrapping', 'reconnecting'].includes(connectionStatus.state);
@@ -323,10 +342,8 @@ export function TerminalView({
   }, [appearance.fontFamily, appearance.fontSize, appearance.fontWeight, appearance.fontWeightBold, appearance.lineHeight, appearance.foreground, appearance.scheme, appearance.palette]);
 
   useEffect(() => {
-    const host = hostRef.current;
-    if (!host) {
-      return;
-    }
+    // The host div is always rendered, so React has attached it before effects run.
+    const host = hostRef.current!;
     setAttachmentError(null);
     setSavingTextPaste(false);
     setTextPasteNotice(null);
@@ -456,17 +473,16 @@ export function TerminalView({
           if (disposed || webglRecoveries >= MAX_WEBGL_RECOVERIES) return;
           webglRecoveries += 1;
           window.clearTimeout(webglRetryTimer);
+          // Unmount clears this timer, and only it reloads, so no addon is live here.
           webglRetryTimer = window.setTimeout(() => {
-            if (disposed || webgl) return;
             loadWebgl();
-            repaintRef.current?.();
+            repaintViewport();
           }, 500);
         });
         term.loadAddon(addon);
         webgl = addon;
       } catch {
-        webgl?.dispose();
-        webgl = null;
+        /* WebGL unavailable: xterm keeps its DOM renderer */
       }
     };
     loadWebgl();
@@ -521,19 +537,22 @@ export function TerminalView({
     const cursorGate = createCursorSettleGate({
       schedule: scheduleTimeout,
       cancel: cancelTrackedTimeout,
+      row: () => term.buffer.active.cursorY,
       show: () => { if (!disposed) term.write(CURSOR_SETTLED_SHOW); },
     });
     term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => cursorGate.mode(params, true));
     term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => cursorGate.mode(params, false));
 
     const base = resolveApiBase(
-      typeof window !== 'undefined' ? window.__CW_API_BASE__ : undefined,
+      window.__CW_API_BASE__,
       import.meta.env.VITE_API_BASE,
     );
     const pasteApi = createApiClient({ baseUrl: base });
     let ws: WebSocket;
     let disposed = false;
     let reconnects = 0;
+    // The CLI exited; its socket closing afterwards is final, not a drop.
+    let sessionClosed = false;
     let reconnectTimer: number | undefined;
     let handshakeTimer: number | undefined;
     let healthMonitor = createTerminalHealth(Date.now);
@@ -586,7 +605,11 @@ export function TerminalView({
         try { ws.send(encodeClientMessage(probe)); }
         catch { setConnectionStatus((previous) => ({ ...previous, notice: 'Connection health check could not be sent. Reconnect to check the existing CLI.' })); }
       }
-      setHealth(healthMonitor.snapshot());
+      const snapshot = healthMonitor.snapshot();
+      setHealth(snapshot);
+      // A socket that silently stopped answering heartbeats never fires close;
+      // drop it so the backoff reattaches to the same CLI (input is not replayed).
+      if (snapshot.connection === 'unresponsive') ws.close(HEARTBEAT_TIMEOUT_CLOSE, 'Heartbeat timed out');
     }, 1000);
 
     const sendResize = () => {
@@ -820,23 +843,26 @@ export function TerminalView({
     // clear button, instead of in a reserved gutter beside the console.
     let clearPlacementScheduled = false;
     const placeClearInput = () => {
-      const viewport = host.parentElement;
-      const button = viewport?.querySelector<HTMLElement>('.terminal-clear-input');
+      const viewport = host.parentElement!;
+      const button = viewport.querySelector<HTMLElement>('.terminal-clear-input')!;
+      const improve = viewport.querySelector<HTMLElement>('.terminal-improve-input')!;
       const screen = host.querySelector<HTMLElement>('.xterm-screen');
-      if (!viewport || !button || !screen || term.rows <= 0) return;
+      if (!screen || term.rows <= 0) return;
       const buffer = term.buffer.active;
       const rows = Array.from({ length: term.rows }, (_, row) =>
         buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '');
       const cellWidth = screen.clientWidth / term.cols;
-      const covered = Math.ceil((screen.getBoundingClientRect().right - button.getBoundingClientRect().left) / cellWidth);
+      const covered = Math.ceil((screen.getBoundingClientRect().right - improve.getBoundingClientRect().left) / cellWidth);
       const cursor = { x: buffer.cursorX, y: buffer.baseY + buffer.cursorY - buffer.viewportY };
       // Never cover typed text or the caret: move above/below the input line, or hide.
       const row = clearControlRow(rows, term.cols, Number.isFinite(covered) && covered > 0 ? covered : 3, cursor);
-      button.style.visibility = row === null ? 'hidden' : '';
+      for (const control of [button, improve]) control.style.visibility = row === null ? 'hidden' : '';
       if (row === null) return;
       const cell = screen.clientHeight / term.rows;
       const offset = screen.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-      button.style.top = `${Math.max(0, offset + row * cell + (cell - button.offsetHeight) / 2)}px`;
+      const top = `${Math.max(0, offset + row * cell + (cell - button.offsetHeight) / 2)}px`;
+      button.style.top = top;
+      improve.style.top = top;
     };
     const scheduleClearPlacement = () => {
       if (clearPlacementScheduled) return;
@@ -980,6 +1006,23 @@ export function TerminalView({
       if (!host.contains(document.activeElement)) return false;
       return delivery.offer('\x01\x0b');
     };
+    readDraftRef.current = () => {
+      const buffer = term.buffer.active;
+      const rows = Array.from({ length: term.rows }, (_, row) =>
+        buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '');
+      return readPromptDraft(rows, term.cols);
+    };
+    // Called after the dialog closes: replace the input line, never submit.
+    insertPromptRef.current = (text) => {
+      if (!clearInputRef.current?.()) return false;
+      try {
+        paste(text, null);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    improveApiRef.current = async (draft) => (await pasteApi.improvePrompt(draft)).prompt;
 
     // Bridge-based paste for the right-click path only (a context-menu paste
     // fires no native `paste` event, so xterm won't handle it). This path is
@@ -1121,9 +1164,7 @@ export function TerminalView({
     };
     host.addEventListener('paste', onPaste, { capture: true });
     const onInputEvent = (event: Event) => {
-      if (event.type !== 'beforeinput' && event.type !== 'input' &&
-          event.type !== 'compositionstart' && event.type !== 'compositionend') return;
-      observeInput(event.type, {
+      observeInput(event.type as TerminalInputSource, {
         operation: inputTrace.operation(event), trusted: event.isTrusted,
         composing: event instanceof InputEvent && event.isComposing,
         fromPaste: event instanceof InputEvent && event.inputType === 'insertFromPaste',
@@ -1277,19 +1318,18 @@ export function TerminalView({
     let renderedOutput = false;
     const connect = () => {
       setWorktreeSelection(null);
-      let handshakeTimedOut = false;
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
       healthMonitor = createTerminalHealth(Date.now);
       setHealth(null);
       ws = new WebSocket(buildTerminalWsUrl(base, sessionId, window.location));
       setStartupDetail('');
       handshakeTimer = window.setTimeout(() => {
-        handshakeTimedOut = true;
         invalidateClipboardRead();
         invalidateFocusToken();
         cancelReplayBarrier();
-        delivery.disconnect(false);
-        setStartupDetail('The backend did not acknowledge the terminal connection within 30 seconds. Reconnect to retry.');
-        ws.close(4408, 'Terminal handshake timed out');
+        setStartupDetail('The backend did not acknowledge the terminal connection within 30 seconds. Retrying automatically.');
+        ws.close(HANDSHAKE_TIMEOUT_CLOSE, 'Terminal handshake timed out');
       }, 30_000);
       ws.onopen = () => {
         requestFit();
@@ -1338,6 +1378,7 @@ export function TerminalView({
             cancelReplayBarrier();
           }
           if (message.state === 'closed') {
+            sessionClosed = true;
             invalidateClipboardRead();
             invalidateFocusToken();
           }
@@ -1412,13 +1453,9 @@ export function TerminalView({
           // xterm processes writes FIFO: this finite fence also covers any
           // replay or live output already queued before the exit footer.
           beginReplayBarrier();
-          const onWritten = trackReplayWrite();
-          if (onWritten) {
-            term.write(footer, onWritten);
-            sealReplayBarrier();
-          } else {
-            term.write(footer);
-          }
+          // A just-begun, unsealed barrier always tracks the write.
+          term.write(footer, trackReplayWrite()!);
+          sealReplayBarrier();
           onExitRef.current?.(message.code);
         }
       };
@@ -1439,12 +1476,20 @@ export function TerminalView({
         observeInput('socket-close');
         invalidateFocusToken();
         cancelReplayBarrier();
-        const retry = !handshakeTimedOut && event.code < 4400 && reconnects++ < 3;
+        const retry = !sessionClosed && shouldReconnect(event.code);
         delivery.disconnect(retry);
-        if (retry) reconnectTimer = window.setTimeout(connect, 1000);
+        if (retry) reconnectTimer = window.setTimeout(connect, reconnectDelay(reconnects++));
       };
     };
     connect();
+    // A dropped console reattaches as soon as the window is visible again or the
+    // network returns, instead of waiting out its backoff.
+    const reconnectNow = () => {
+      if (disposed || reconnectTimer === undefined || document.visibilityState === 'hidden') return;
+      connect();
+    };
+    window.addEventListener('online', reconnectNow);
+    document.addEventListener('visibilitychange', reconnectNow);
 
     const observer =
       typeof ResizeObserver !== 'undefined'
@@ -1474,7 +1519,12 @@ export function TerminalView({
       window.clearInterval(healthTimer);
       sendEscapeRef.current = null;
       clearInputRef.current = null;
+      readDraftRef.current = null;
+      insertPromptRef.current = null;
+      improveApiRef.current = null;
       window.clearTimeout(reconnectTimer);
+      window.removeEventListener('online', reconnectNow);
+      document.removeEventListener('visibilitychange', reconnectNow);
       window.clearTimeout(handshakeTimer);
       window.clearTimeout(webglRetryTimer);
       invalidateClipboardRead();
@@ -1621,6 +1671,14 @@ export function TerminalView({
         onClick={() => {
           if (!clearInputRef.current?.()) setAttachmentError('Clear input was not sent. Wait for the terminal to be ready and retry explicitly.');
         }}><TrashIcon size={13} /></Button>
+      <Button variant="ghost" className="terminal-improve-input" ariaLabel="Improve prompt"
+        title="Improve the prompt you are typing with AI. You review it before it replaces the input line; nothing is submitted."
+        disabled={connectionStatus.state !== 'ready' || savingTextPaste}
+        onClick={() => setImproveDraft(readDraftRef.current!())}><AiIcon size={13} /></Button>
     </div>
+    {improveDraft !== null && <PromptImproveDialog initialDraft={improveDraft}
+      improve={(draft) => improveApiRef.current!(draft)}
+      onInsert={(text) => { pendingInsertRef.current = text; return true; }}
+      onClose={() => setImproveDraft(null)} />}
   </div>;
 }

@@ -201,7 +201,7 @@ export function createNewTaskService(
     }
   }
 
-  return {
+  const service: NewTaskService = {
     get(attachmentId) {
       return deps.repo.get(attachmentId);
     },
@@ -379,6 +379,32 @@ export function createNewTaskService(
         throw new ValidationError('A non-empty plan is required.');
       }
       return touch(run, { plan: text });
+    },
+
+    async adoptPlan(attachmentId, featureId, input) {
+      const planText = input.plan.trim();
+      if (planText.length === 0) throw new ValidationError('A non-empty plan is required.');
+      let run = service.saveInputs(attachmentId, featureId, { problem: input.problem, context: input.context ?? '' });
+      const workspace = deps.workspace.resolve(run.featureId);
+      const worktree = await deps.git.prepareWorktree({
+        repoLocalPath: workspace.repoLocalPath,
+        baseBranch: input.baseBranch?.trim() || workspace.baseBranch,
+        runId: run.id,
+        name: run.problem,
+        previousBranch: run.branch ?? undefined,
+        resume: false,
+      });
+      const title = input.title?.trim() || deriveTitle(run.problem);
+      deps.feature.rename(run.featureId, title);
+      run = touch(run, {
+        branch: worktree.branch,
+        plan: planText,
+        title,
+        summary: input.summary?.trim() || null,
+        status: 'planned',
+        planLog: ['🗣️ Plan agreed in the planning console and adopted without a separate planning turn.'],
+      });
+      return run;
     },
 
     async plan(attachmentId, signal, sink, options) {
@@ -613,4 +639,5 @@ export function createNewTaskService(
       }
     },
   };
+  return service;
 }

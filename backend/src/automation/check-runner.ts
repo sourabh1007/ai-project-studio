@@ -24,8 +24,16 @@ export function attributionFeatureId(ctx: RunContext): string {
   return ctx.origin.featureId ?? `automation:${ctx.automationId}`;
 }
 
-/** True when free-form AI text reads as an affirmative verdict. */
+/**
+ * True when free-form AI text reads as an affirmative verdict. An explicit
+ * yes/no (or true/false) leading the first non-empty line — the format the
+ * check prompt asks for — wins, so "No, the build is not complete" is a no.
+ * Otherwise affirmative words anywhere in the reply count as yes.
+ */
 export function isAffirmative(text: string): boolean {
+  const firstLine = text.split(/\r?\n/).find((line) => line.trim().length > 0) ?? '';
+  const explicit = /^[\s"'`*_>#-]*(yes|true|no|false)\b/i.exec(firstLine);
+  if (explicit) return /^(yes|true)$/i.test(explicit[1]);
   return /\byes\b|\btrue\b|\bdone\b|\bcomplete/i.test(text);
 }
 

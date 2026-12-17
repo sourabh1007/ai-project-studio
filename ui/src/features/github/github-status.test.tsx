@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import type { ApiClient } from '../../lib/api.js';
@@ -45,6 +45,28 @@ describe('GithubStatusBadge', () => {
     expect(await screen.findByText('GitHub · octocat')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Add account' })).toBeEnabled();
+  });
+
+  it('keeps saved account management collapsed with compact, account-specific actions', async () => {
+    const login = 'a-long-saved-github-account';
+    const client = makeClient({
+      getGithubStatus: vi.fn().mockResolvedValue({ authenticated: true, login }),
+      listGithubAccounts: vi.fn().mockResolvedValue([{ login, active: true }]),
+    });
+    renderBadge(client);
+    await screen.findByText(`GitHub · ${login}`);
+    const manage = screen.getByRole('button', { name: 'Manage GitHub accounts' });
+    expect(manage).toHaveTextContent('Manage accounts');
+    expect(manage).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('region', { name: 'Saved GitHub accounts' })).toBeNull();
+    expect(client.listGithubAccounts).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(manage); });
+    const signOut = await screen.findByRole('button', { name: `Sign out ${login}` });
+    expect(signOut).toHaveTextContent('Sign out');
+    expect(screen.getByText(`${login} (default)`)).toHaveAttribute('title', `${login} (GitHub CLI default)`);
+    await act(async () => { fireEvent.click(manage); });
+    expect(screen.queryByRole('region', { name: 'Saved GitHub accounts' })).toBeNull();
+    expect(client.githubSignOut).not.toHaveBeenCalled();
   });
 
   it('signs out and re-checks status', async () => {
@@ -143,5 +165,43 @@ describe('GithubStatusBadge', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(rejected ? 'Sign-out unavailable.' : 'sign-out did not complete');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled());
+  });
+
+  it('labels a signed-in status without a login and reports account-list failures', async () => {
+    const client = makeClient({
+      getGithubStatus: vi.fn().mockResolvedValue({ authenticated: true, login: null }),
+      listGithubAccounts: vi.fn().mockRejectedValue(new Error('Accounts unavailable.')),
+    });
+    renderBadge(client);
+    expect(await screen.findByText('GitHub · signed in')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Manage GitHub accounts' }));
+    expect(await screen.findByText('Accounts unavailable.')).toBeTruthy();
+  });
+
+  it('uses a generic message when sign-out fails unexpectedly', async () => {
+    const client = makeClient({
+      getGithubStatus: vi.fn().mockResolvedValue({ authenticated: true, login: 'octocat' }),
+      githubSignOut: vi.fn().mockRejectedValue('nope'),
+    });
+    renderBadge(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('GitHub sign-out failed.');
+  });
+
+  it('closes the sign-in dialog when dismissed or after signing in, then re-checks status', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    const getGithubStatus = vi.fn().mockResolvedValue({ authenticated: false, login: null });
+    const client = makeClient({ getGithubStatus, githubSignInStart: vi.fn().mockResolvedValue({ ...startCode, interval: 0.01 }),
+      githubSignInPoll: vi.fn().mockResolvedValue({ status: 'success' }) });
+    renderBadge(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
+    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Sign in to GitHub' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const calls = getGithubStatus.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(getGithubStatus.mock.calls.length).toBeGreaterThan(calls));
+    vi.restoreAllMocks();
   });
 });

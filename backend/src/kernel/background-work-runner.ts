@@ -1,4 +1,5 @@
 import { backgroundWorkDefaults, type BackgroundWorkConfig } from './background-work-config.js';
+import type { WorkerAdmission } from './worker-admission.js';
 
 export interface BackgroundWorker<T> {
   result: Promise<T>;
@@ -16,6 +17,8 @@ export interface BackgroundWorkOptions {
 export function createBackgroundWorkRunner<Input, Output>(deps: {
   config: BackgroundWorkConfig;
   spawn(input: Input, progress: (message: string) => void): BackgroundWorker<Output>;
+  /** Process-wide isolate gate shared by every runner (see worker-admission.ts). */
+  admission?: WorkerAdmission;
 }) {
   type Job = { start(): void; stop(error: Error): void; done: Promise<void>; settled(): boolean };
   const terminateTimeoutMs = deps.config.terminateTimeoutMs ?? backgroundWorkDefaults.terminateTimeoutMs;
@@ -107,9 +110,22 @@ export function createBackgroundWorkRunner<Input, Output>(deps: {
             active.add(job);
             void (async () => {
               let worker: BackgroundWorker<Output> | undefined;
+              let release: (() => void) | undefined;
               try {
                 options.onState?.('running');
                 if (stopped) throw new Error('Background analysis cancelled.');
+                if (deps.admission) {
+                  const waiting = new AbortController();
+                  const acquiring = deps.admission.acquire(waiting.signal);
+                  try {
+                    release = await Promise.race([acquiring, stopSignal]);
+                  } catch (error) {
+                    waiting.abort();
+                    // A slot granted in the same tick as the stop must still be returned.
+                    void acquiring.then((late) => late(), () => {});
+                    throw error;
+                  }
+                }
                 worker = deps.spawn(input, (message) => {
                   if (!stopped) {
                     try {
@@ -138,7 +154,10 @@ export function createBackgroundWorkRunner<Input, Output>(deps: {
               } finally {
                 stopped = true;
                 cleanup();
-                if (!worker) active.delete(job);
+                if (!worker) {
+                  active.delete(job);
+                  release?.();
+                }
                 finish();
                 pump();
               }

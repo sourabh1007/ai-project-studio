@@ -27,6 +27,7 @@ function legacyCopy(text: string): ClipboardResult {
   area.value = text;
   area.readOnly = true;
   area.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+  let result: ClipboardResult;
   try {
     document.body.appendChild(area);
     const previousTransfer = internalFocusTransfer;
@@ -37,17 +38,18 @@ function legacyCopy(text: string): ClipboardResult {
       internalFocusTransfer = previousTransfer;
     }
     area.select();
-    return document.execCommand('copy')
+    result = document.execCommand('copy')
       ? { ok: true }
       : { ok: false, error: 'unavailable', writeState: 'not-written' };
   } catch {
-    return { ok: false, error: 'legacy-write-failed', writeState: 'unknown' };
+    result = { ok: false, error: 'legacy-write-failed', writeState: 'unknown' };
   } finally {
     area.remove();
     if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
     selection?.removeAllRanges();
     for (const range of ranges) selection?.addRange(range);
   }
+  return result;
 }
 
 export async function copyText(text: string): Promise<ClipboardResult> {

@@ -20,7 +20,7 @@ export interface ToastInput {
   kind: ToastKind;
   title: string;
   message?: string | null;
-  /** A critical error stays until the user dismisses it. */
+  /** Marks a high-priority error; it still leaves after its duration (hover pauses it). */
   critical?: boolean;
   /** Overrides auto-dismiss: a duration in ms, or null to stay until dismissed. */
   durationMs?: number | null;
@@ -46,12 +46,17 @@ export interface Toast {
   leaving: boolean;
 }
 
-/** Default visibility per kind; actionable or critical errors stay until dismissed. */
+/**
+ * Default visibility per kind. Every notification leaves on its own — errors
+ * included — so the app never accumulates banners; timers pause while a toast
+ * is hovered or focused. Only an explicit `durationMs: null` (live progress
+ * that is replaced on completion) stays until dismissed.
+ */
 export const TOAST_DURATIONS: Record<ToastKind, number> = {
   success: 3000,
   info: 4000,
-  warning: 5000,
-  error: 6000,
+  warning: 10_000,
+  error: 10_000,
 };
 
 /** Toasts shown at once; older ones gracefully leave to make room. */
@@ -69,7 +74,6 @@ export function toastDuration(input: Pick<ToastInput, 'kind' | 'critical' | 'dur
   if (input.durationMs !== undefined) {
     return input.durationMs === null ? null : Math.max(MIN_DURATION_MS, input.durationMs);
   }
-  if (input.kind === 'error' && (input.critical || input.action)) return null;
   return TOAST_DURATIONS[input.kind];
 }
 

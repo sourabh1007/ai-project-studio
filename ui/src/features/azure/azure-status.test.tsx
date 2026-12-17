@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import type { ApiClient } from '../../lib/api.js';
 import type { AzureDevOpsStatus } from '../../lib/types.js';
 import { AzureStatusBadge } from './azure-status.js';
+import { AZURE_AUTH_CHANGED_EVENT } from '../../hooks/use-microsoft-identity.js';
 
 function makeClient(overrides: Partial<ApiClient>): ApiClient {
   return {
@@ -74,7 +75,7 @@ describe('AzureStatusBadge', () => {
       azureSignIn: vi.fn().mockResolvedValue(signedIn),
     });
     renderBadge(client);
-    await screen.findByText('Azure DevOps · same-account');
+    await screen.findByText('same-account');
     fireEvent.click(screen.getByRole('button', { name: 'Add organization' }));
     fireEvent.change(screen.getByLabelText('Azure DevOps organization or repository URL'), {
       target: { value: 'https://fabrikam.visualstudio.com/Platform/_git/app' },
@@ -83,8 +84,8 @@ describe('AzureStatusBadge', () => {
     await waitFor(() => expect(client.azureSignIn).toHaveBeenCalledWith('fabrikam'));
     const first = screen.getByRole('region', { name: 'Azure DevOps organization contoso' });
     const second = await screen.findByRole('region', { name: 'Azure DevOps organization fabrikam' });
-    await waitFor(() => expect(within(second).getByText('Azure DevOps · same-account')).toBeInTheDocument());
-    expect(within(first).getByText('Azure DevOps · same-account')).toBeInTheDocument();
+    await waitFor(() => expect(within(second).getByText('same-account')).toBeInTheDocument());
+    expect(within(first).getByText('same-account')).toBeInTheDocument();
     expect(window.localStorage.getItem('azureDevOpsOrg')).toBe('contoso');
     expect(JSON.parse(window.localStorage.getItem('azureDevOpsConnections')!)).toEqual(['contoso', 'fabrikam']);
     expect(client.azureSignOut).not.toHaveBeenCalled();
@@ -99,7 +100,7 @@ describe('AzureStatusBadge', () => {
     const second = await screen.findByRole('region', { name: 'Azure DevOps organization fabrikam' });
     fireEvent.click(await within(second).findByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('fabrikam: Consent is required.')).toBeInTheDocument();
-    expect(within(screen.getByRole('region', { name: 'Azure DevOps organization contoso' })).getByText('Azure DevOps · same-account')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Azure DevOps organization contoso' })).getByText('same-account')).toBeInTheDocument();
     expect(client.azureSignOut).not.toHaveBeenCalled();
   });
   it('deduplicates hosted URL aliases and does not apply the remembered account to a different organization', async () => {
@@ -110,8 +111,8 @@ describe('AzureStatusBadge', () => {
     ]));
     const client = makeClient({ getAzureStatus: vi.fn().mockResolvedValue({ authenticated: true, account: null, message: null }) });
     renderBadge(client);
-    expect(await screen.findByText('Azure DevOps · remembered-account')).toBeInTheDocument();
-    expect(await screen.findByText('Azure DevOps · fabrikam')).toBeInTheDocument();
+    expect(await screen.findByText('remembered-account')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'fabrikam: Azure DevOps · fabrikam' })).toBeInTheDocument();
     expect(screen.getAllByRole('region', { name: /Azure DevOps organization/ })).toHaveLength(2);
     expect(client.getAzureStatus).toHaveBeenCalledWith('contoso');
     expect(client.getAzureStatus).toHaveBeenCalledWith('fabrikam');
@@ -124,7 +125,7 @@ describe('AzureStatusBadge', () => {
       listRepos: vi.fn().mockResolvedValue([{ provider: 'azure-devops', remoteUrl: 'https://dev.azure.com/contoso/Platform/_git/app' }]),
     });
     const { unmount } = renderBadge(client);
-    await screen.findAllByText('Azure DevOps · same-account');
+    await screen.findAllByText('same-account');
     fireEvent.click(screen.getByRole('button', { name: 'Forget contoso' }));
     expect(screen.queryByRole('region', { name: 'Azure DevOps organization contoso' })).not.toBeInTheDocument();
     expect(client.azureSignOut).not.toHaveBeenCalled();
@@ -173,7 +174,7 @@ describe('AzureStatusBadge', () => {
         .mockResolvedValue({ authenticated: true, account: 'alice', message: null }),
     });
     renderBadge(client);
-    expect(await screen.findByText('Azure DevOps · alice')).toBeTruthy();
+    expect(await screen.findByText('alice')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
   });
 
@@ -186,7 +187,7 @@ describe('AzureStatusBadge', () => {
         .mockResolvedValue({ authenticated: true, account: null, message: null }),
     });
     renderBadge(client);
-    expect(await screen.findByText('Azure DevOps · alice')).toBeTruthy();
+    expect(await screen.findByText('alice')).toBeTruthy();
   });
 
   it('falls back to the org when no username is known', async () => {
@@ -197,7 +198,7 @@ describe('AzureStatusBadge', () => {
         .mockResolvedValue({ authenticated: true, account: null, message: null }),
     });
     renderBadge(client);
-    expect(await screen.findByText('Azure DevOps · contoso')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'contoso: Azure DevOps · contoso' })).toBeTruthy();
   });
 
   it('signs out and re-checks status', async () => {
@@ -257,7 +258,7 @@ describe('AzureStatusBadge', () => {
       ]),
     });
     renderBadge(client);
-    expect(await screen.findByText('Azure DevOps · alice')).toBeTruthy();
+    expect(await screen.findByText('alice')).toBeTruthy();
     expect(getAzureStatus).toHaveBeenCalledWith('contoso');
   });
 
@@ -287,7 +288,7 @@ describe('AzureStatusBadge', () => {
     await waitFor(() => expect(recheck).toBeEnabled());
     fireEvent.click(recheck);
     expect(await screen.findByRole('alert')).toHaveTextContent('Stored credentials could not be checked.');
-    expect(screen.getByText('Azure DevOps · alice')).toBeTruthy();
+    expect(screen.getByText('alice')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
     expect(client.azureSignIn).not.toHaveBeenCalled();
   });
@@ -300,8 +301,185 @@ describe('AzureStatusBadge', () => {
     const client = makeClient({ getAzureStatus });
     renderBadge(client);
     fireEvent.click(await screen.findByRole('button', { name: 'Retry account check' }));
-    expect(await screen.findByText('Azure DevOps · alice')).toBeTruthy();
+    expect(await screen.findByText('alice')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(client.azureSignIn).not.toHaveBeenCalled();
+  });
+
+  it('keeps organization rows compact and puts connection guidance behind a disclosure', async () => {
+    const org = 'a-long-organization-name';
+    const account = 'a.long.account.name@company.example';
+    window.localStorage.setItem('azureDevOpsConnections', JSON.stringify([org]));
+    const client = makeClient({
+      getAzureStatus: vi.fn().mockResolvedValue({ authenticated: true, account, message: null }),
+    });
+    renderBadge(client);
+    const row = await screen.findByRole('button', { name: `${org}: Azure DevOps · ${account}` });
+    expect(within(row).getByText(account)).toHaveAttribute('title', account);
+    const forget = screen.getByRole('button', { name: `Forget ${org}` });
+    expect(forget).toHaveTextContent('');
+    expect(forget).toHaveAttribute('title', expect.stringContaining('shared Microsoft credentials are kept'));
+    const guidance = screen.getByText('Connection details').closest('details')!;
+    expect(guidance).not.toHaveAttribute('open');
+    fireEvent.click(screen.getByText('Connection details'));
+    expect(guidance).toHaveAttribute('open');
+    expect(within(guidance).getByText(/Access is checked separately/)).toBeInTheDocument();
+    expect(client.azureSignIn).not.toHaveBeenCalled();
+    expect(client.azureSignOut).not.toHaveBeenCalled();
+  });
+});
+
+describe('AzureStatusBadge failure handling', () => {
+  it('stays usable for this window when browser storage is unavailable', async () => {
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('denied'); });
+    try {
+      const client = makeClient({});
+      renderBadge(client);
+      fireEvent.change(screen.getByLabelText('Azure DevOps organization or repository URL'), { target: { value: 'contoso' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      await waitFor(() => expect(client.azureSignIn).toHaveBeenCalledWith('contoso'));
+      await waitFor(() => expect(client.getAzureStatus).toHaveBeenCalledWith('contoso'));
+      act(() => { window.dispatchEvent(new Event(AZURE_AUTH_CHANGED_EVENT)); });
+      expect(screen.getByRole('region', { name: 'Azure DevOps organization contoso' })).toBeInTheDocument();
+      expect(screen.getByText('(1)')).toBeInTheDocument();
+    } finally {
+      get.mockRestore(); set.mockRestore(); remove.mockRestore();
+    }
+  });
+
+  it('reports thrown and incomplete sign-in attempts', async () => {
+    const azureSignIn = vi.fn()
+      .mockRejectedValueOnce(new Error('Browser closed.'))
+      .mockRejectedValueOnce('boom')
+      .mockResolvedValueOnce({ authenticated: false, account: null, message: null });
+    const client = makeClient({ azureSignIn });
+    renderBadge(client);
+    const input = screen.getByLabelText('Azure DevOps organization or repository URL');
+    fireEvent.change(input, { target: { value: 'contoso' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(await screen.findByText('Browser closed.')).toBeInTheDocument();
+    await waitFor(() => expect(input).toBeEnabled());
+    fireEvent.submit(input.closest('form')!);
+    expect(await screen.findByText('Sign-in failed.')).toBeInTheDocument();
+    await waitFor(() => expect(input).toBeEnabled());
+    fireEvent.submit(input.closest('form')!);
+    expect(await screen.findByText('contoso: Sign-in did not complete. Please try again.')).toBeInTheDocument();
+  });
+
+  it('reports organizations whose sign-out failed and keeps the shared account', async () => {
+    window.localStorage.setItem('azureDevOpsConnections', JSON.stringify(['contoso', 'fabrikam']));
+    window.localStorage.setItem('azureDevOpsAccount', 'alice');
+    const client = makeClient({
+      getAzureStatus: vi.fn().mockResolvedValue({ authenticated: true, account: 'alice', message: null }),
+      azureSignOut: vi.fn().mockRejectedValueOnce(new Error('Locked')).mockRejectedValueOnce('nope'),
+    });
+    renderBadge(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out saved organizations' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm sign out' }));
+    expect(await screen.findByText('contoso: Locked fabrikam: Sign-out failed.')).toBeInTheDocument();
+    expect(window.localStorage.getItem('azureDevOpsAccount')).toBe('alice');
+  });
+
+  it('closes the sign-out confirmation without signing out', async () => {
+    window.localStorage.setItem('azureDevOpsConnections', JSON.stringify(['contoso', 'fabrikam']));
+    const client = makeClient({ getAzureStatus: vi.fn().mockResolvedValue({ authenticated: true, account: 'alice', message: null }) });
+    renderBadge(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out saved organizations' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out saved organizations' }));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(client.azureSignOut).not.toHaveBeenCalled();
+  });
+
+  it('cancels adding an organization and keeps a generic message for unexpected check failures', async () => {
+    window.localStorage.setItem('azureDevOpsConnections', JSON.stringify(['contoso']));
+    const client = makeClient({ getAzureStatus: vi.fn().mockRejectedValue('weird') });
+    renderBadge(client);
+    expect(await screen.findByText('Account check failed.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'contoso: Azure DevOps · Status unavailable' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add organization' }));
+    expect(screen.getByLabelText('Azure DevOps organization or repository URL')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByLabelText('Azure DevOps organization or repository URL')).toBeNull();
+  });
+
+  it('follows organizations saved by another account surface', async () => {
+    window.localStorage.setItem('azureDevOpsConnections', JSON.stringify(['contoso']));
+    const client = makeClient({});
+    renderBadge(client);
+    await screen.findByRole('region', { name: 'Azure DevOps organization contoso' });
+    window.localStorage.setItem('azureDevOpsConnections', JSON.stringify(['contoso', 'fabrikam']));
+    act(() => { window.dispatchEvent(new Event(AZURE_AUTH_CHANGED_EVENT)); });
+    expect(await screen.findByRole('region', { name: 'Azure DevOps organization fabrikam' })).toBeInTheDocument();
+  });
+
+  it('ignores repository discovery and checks that finish after unmounting', async () => {
+    let repos!: (value: unknown[]) => void;
+    let status!: (value: AzureDevOpsStatus) => void;
+    const client = makeClient({
+      listRepos: vi.fn(() => new Promise<unknown[]>((resolve) => { repos = resolve; })),
+    } as Partial<ApiClient>);
+    const view = renderBadge(client);
+    view.unmount();
+    repos([{ provider: 'azure-devops', remoteUrl: 'https://dev.azure.com/contoso/p/_git/r' }]);
+    window.localStorage.setItem('azureDevOpsConnections', JSON.stringify(['contoso']));
+    const slow = makeClient({ getAzureStatus: vi.fn(() => new Promise<AzureDevOpsStatus>((resolve) => { status = resolve; })) } as Partial<ApiClient>);
+    const second = renderBadge(slow);
+    await waitFor(() => expect(slow.getAzureStatus).toHaveBeenCalled());
+    second.unmount();
+    status({ authenticated: true, account: 'late', message: null });
+    await Promise.resolve();
+    expect(window.localStorage.getItem('azureDevOpsAccount:contoso')).toBeNull();
+    let fail!: (reason: unknown) => void;
+    const failing = makeClient({ getAzureStatus: vi.fn(() => new Promise<AzureDevOpsStatus>((_, reject) => { fail = reject; })) } as Partial<ApiClient>);
+    const third = renderBadge(failing);
+    await waitFor(() => expect(failing.getAzureStatus).toHaveBeenCalled());
+    third.unmount();
+    fail(new Error('late'));
+    await Promise.resolve();
+  });
+
+  it('starts one sign-in at a time and ignores a sign-in that finishes after unmounting', async () => {
+    let finish!: (value: AzureDevOpsStatus) => void;
+    const client = makeClient({ azureSignIn: vi.fn(() => new Promise<AzureDevOpsStatus>((resolve) => { finish = resolve; })) } as Partial<ApiClient>);
+    const view = renderBadge(client);
+    const input = screen.getByLabelText('Azure DevOps organization or repository URL');
+    fireEvent.change(input, { target: { value: 'contoso' } });
+    fireEvent.submit(input.closest('form')!);
+    fireEvent.submit(input.closest('form')!);
+    expect(client.azureSignIn).toHaveBeenCalledOnce();
+    view.unmount();
+    finish({ authenticated: true, account: 'late', message: null });
+    await Promise.resolve();
+    expect(window.localStorage.getItem('azureDevOpsAccount:contoso')).toBeNull();
+  });
+
+  it('does not sign out while a sign-in is still running', async () => {
+    window.localStorage.setItem('azureDevOpsConnections', JSON.stringify(['contoso', 'fabrikam']));
+    const client = makeClient({
+      getAzureStatus: vi.fn().mockResolvedValue({ authenticated: true, account: 'alice', message: null }),
+      azureSignIn: vi.fn(() => new Promise<AzureDevOpsStatus>(() => undefined)),
+    } as Partial<ApiClient>);
+    renderBadge(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out saved organizations' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add organization' }));
+    const input = screen.getByLabelText('Azure DevOps organization or repository URL');
+    fireEvent.change(input, { target: { value: 'northwind' } });
+    fireEvent.submit(input.closest('form')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm sign out' }));
+    expect(client.azureSignOut).not.toHaveBeenCalled();
+  });
+
+  it('reopens the add form after forgetting the last organization', async () => {
+    window.localStorage.setItem('azureDevOpsOrg', 'contoso');
+    const client = makeClient({});
+    renderBadge(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Forget contoso' }));
+    expect(screen.getByLabelText('Azure DevOps organization or repository URL')).toBeInTheDocument();
+    expect(window.localStorage.getItem('azureDevOpsOrg')).toBeNull();
   });
 });

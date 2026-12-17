@@ -1,0 +1,156 @@
+name: AI evals
+
+# Replay: deterministic, recorded model outputs scored through the production
+# prompt builders/parsers (also part of the backend coverage gate in ci.yml).
+# Live: on demand or nightly only, never on pull requests — runs real CLI
+# providers and fails closed when credentials are missing. See docs/evals.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      live:
+        description: Also run live evals against a real CLI provider
+        type: boolean
+        default: false
+      provider:
+        description: Live provider
+        type: choice
+        options: [copilot, claude, agency]
+        default: copilot
+      features:
+        description: Comma-separated feature ids (empty = all)
+        type: string
+        default: ''
+      judge:
+        description: Enable the rubric LLM judge in live mode
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    name: Replay evals (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24.20.0'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Replay every AI feature dataset
+        shell: bash
+        env:
+          FEATURES: ${{ inputs.features }}
+        run: npm run eval --workspace backend -- --out evals/reports/replay ${FEATURES:+--feature "$FEATURES"}
+
+      - name: Upload replay report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-replay-${{ matrix.os }}
+          path: backend/evals/reports/replay
+          if-no-files-found: ignore
+          retention-days: 14
+
+  live-gate:
+    name: Live eval gate
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.gate.outputs.enabled }}
+      provider: ${{ steps.gate.outputs.provider }}
+    steps:
+      - id: gate
+        shell: bash
+        env:
+          LIVE_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.live }}
+          NIGHTLY: ${{ secrets.EVALS_LIVE_NIGHTLY }}
+          PROVIDER: ${{ inputs.provider || vars.EVALS_LIVE_PROVIDER || 'copilot' }}
+        run: |
+          enabled=false
+          if [ "$LIVE_INPUT" = "true" ]; then enabled=true; fi
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ -n "$NIGHTLY" ]; then enabled=true; fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          echo "provider=$PROVIDER" >> "$GITHUB_OUTPUT"
+          echo "Live evals enabled: $enabled (provider: $PROVIDER)"
+
+  live:
+    name: Live evals (${{ needs.live-gate.outputs.provider }})
+    needs: [replay, live-gate]
+    if: needs.live-gate.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PROVIDER: ${{ needs.live-gate.outputs.provider }}
+    steps:
+      - name: Require provider credentials (fail closed)
+        shell: bash
+        env:
+          COPILOT_TOKEN: ${{ secrets.EVALS_COPILOT_TOKEN }}
+          ANTHROPIC_KEY: ${{ secrets.EVALS_ANTHROPIC_API_KEY }}
+        run: |
+          case "$PROVIDER" in
+            copilot)
+              [ -n "$COPILOT_TOKEN" ] || { echo "::error::Live evals for Copilot need the EVALS_COPILOT_TOKEN secret (a token with Copilot Requests access). Refusing to run without credentials."; exit 1; } ;;
+            claude)
+              [ -n "$ANTHROPIC_KEY" ] || { echo "::error::Live evals for Claude Code need the EVALS_ANTHROPIC_API_KEY secret. Refusing to run without credentials."; exit 1; } ;;
+            *)
+              echo "::error::Provider '$PROVIDER' cannot run on hosted runners (Agency is Microsoft-internal). Run 'npm run eval:live --workspace backend -- --provider $PROVIDER' on a signed-in machine instead."
+              exit 1 ;;
+          esac
+
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24.20.0'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install provider CLI
+        shell: bash
+        run: |
+          if [ "$PROVIDER" = "copilot" ]; then npm install -g @github/copilot; else npm install -g @anthropic-ai/claude-code; fi
+
+      - name: Run live evals
+        shell: bash
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.EVALS_COPILOT_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.EVALS_ANTHROPIC_API_KEY }}
+          FEATURES: ${{ inputs.features }}
+          JUDGE: ${{ inputs.judge && '--judge' || '' }}
+        run: >-
+          npm run eval:live --workspace backend --
+          --provider "$PROVIDER" --require-provider --out evals/reports/live $JUDGE
+          ${FEATURES:+--feature "$FEATURES"}
+
+      - name: Upload live report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-live-${{ env.PROVIDER }}
+          path: backend/evals/reports/live
+          if-no-files-found: ignore
+          retention-days: 30

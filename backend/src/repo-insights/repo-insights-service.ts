@@ -433,11 +433,17 @@ export function createRepoInsightsService(
     forceCold: boolean,
     signal: AbortSignal | undefined,
   ): Promise<string> {
-    const prompt = config.enrichment.promptTemplate
-      .replaceAll('{section}', section)
-      .replaceAll('{repository}', deps.repos.get(repositoryId).name)
-      .replaceAll('{branch}', branch)
-      .replaceAll('{evidence}', evidence);
+    const vars: Record<string, string> = {
+      section,
+      repository: deps.repos.get(repositoryId).name,
+      branch,
+      evidence,
+    };
+    // One pass with a replacer: values are inserted literally and never re-scanned.
+    const prompt = config.enrichment.promptTemplate.replace(
+      /\{(section|repository|branch|evidence)\}/g,
+      (_match, key: string) => vars[key]!,
+    );
     const result = await runAnalysis(async () => {
       if (analysisBlocked) {
         throw new Error('Background analysis paused: provider termination is unconfirmed. Restart the app before retrying analysis.');

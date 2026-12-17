@@ -18,6 +18,9 @@ describe('Tools & CLIs', () => {
     expect(screen.getByText('Direct argv')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open MCP definitions', hidden: true }));
     expect((listener.mock.calls[0][0] as CustomEvent).detail).toBe('mcp');
+    rerender(<ToolsSection entries={[...entries, { ...entries[1]!, id: 'auto', label: 'Automations', settingsLink: 'automations' }]} query="" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open automations', hidden: true }));
+    expect((listener.mock.calls[1][0] as CustomEvent).detail).toBe('automations');
     rerender(<ToolsSection entries={entries} query="native" />);
     expect(screen.queryByText('gitRun')).toBeNull();
     window.removeEventListener(OPEN_TOOL_OWNER_EVENT, listener);

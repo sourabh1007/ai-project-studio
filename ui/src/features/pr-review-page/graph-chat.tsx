@@ -259,14 +259,13 @@ export function FindingChat({
     void ask(question);
   }
 
-  async function comment() {
-    if (!onComment || posting) {
-      return;
-    }
+  // Only reachable from the Comment button, which exists only with `onComment`
+  // and is disabled while posting.
+  async function comment(send: FindingCommentSend) {
     setPosting(true);
     setError(null);
     try {
-      const ok = await onComment(finding);
+      const ok = await send(finding);
       setPosted(ok);
       if (!ok) {
         setError('Could not post the comment on the pull request.');
@@ -334,7 +333,7 @@ export function FindingChat({
           <button
             type="button"
             className="cg-finding-action"
-            onClick={() => void comment()}
+            onClick={() => void comment(onComment)}
             disabled={posting || posted}
           >
             {posted ? '✓ Commented on PR' : posting ? 'Posting…' : 'Comment on PR'}

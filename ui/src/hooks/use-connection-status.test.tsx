@@ -5,7 +5,8 @@ import type { HealthStatus } from '../lib/types.js';
 
 const api = vi.hoisted(() => ({ checkHealth: vi.fn() }));
 vi.mock('../app/api-context.js', () => ({ useApi: () => api }));
-vi.mock('../lib/desktop-bridge.js', () => ({ desktopBridge: () => undefined }));
+const shell = vi.hoisted(() => ({ bridge: undefined as undefined | { onBackendUnavailable: (cb: () => void) => () => void } }));
+vi.mock('../lib/desktop-bridge.js', () => ({ desktopBridge: () => shell.bridge }));
 
 const health: HealthStatus = {
   status: 'ok', uptimeMs: 1,
@@ -16,7 +17,7 @@ const health: HealthStatus = {
   },
 };
 
-beforeEach(() => { api.checkHealth.mockReset(); });
+beforeEach(() => { api.checkHealth.mockReset(); shell.bridge = undefined; });
 afterEach(() => vi.useRealTimers());
 
 describe('shared health measurements', () => {
@@ -50,5 +51,27 @@ describe('shared health measurements', () => {
     unmount();
     await act(async () => { resolve(health); });
     expect(result.current.resources).toBeUndefined();
+  });
+  it('reports a backend the shell gave up on, follows browser connectivity and skips probes offline', async () => {
+    vi.useFakeTimers();
+    let unavailable!: () => void;
+    shell.bridge = { onBackendUnavailable: (cb) => { unavailable = cb; return () => {}; } };
+    let reject!: (error: unknown) => void;
+    api.checkHealth.mockReturnValue(new Promise((_, r) => { reject = r; }));
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const { result, unmount } = renderHook(() => useConnectionStatus());
+    act(() => { online.mockReturnValue(false); window.dispatchEvent(new Event('offline')); });
+    const offlineState = result.current.state;
+    act(() => { online.mockReturnValue(true); window.dispatchEvent(new Event('online')); });
+    expect(result.current.state).not.toBe(offlineState);
+    act(() => unavailable());
+    expect(result.current.state).not.toBe('online');
+    online.mockReturnValue(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(api.checkHealth).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => { reject(new Error('late')); });
+    expect(result.current.probeFailed).toBe(false);
+    online.mockRestore();
   });
 });

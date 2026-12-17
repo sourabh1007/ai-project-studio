@@ -166,3 +166,21 @@ describe('ChangesView', () => {
     fireEvent.click(screen.getByText('spec.docx'));
   });
 });
+
+describe('ChangesView file kinds', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ['added', 'Added', '+const created = true;'],
+    ['untracked', 'New file', '+const created = true;'],
+    ['deleted', 'Deleted', '-const removed = true;'],
+  ] as const)('shows a whole %s file as one-sided hunks', async (kind, label, line) => {
+    const hunk = { id: 'h1', header: '@@ -0,0 +1 @@', oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: [line] };
+    const api = client({ getWorkingFileDiff: vi.fn().mockResolvedValue(diff({ kind, unstaged: [hunk], staged: [] })) });
+    const view = renderView(api);
+    expect(await screen.findByRole('region', { name: 'Changes hunks (1)' })).toBeInTheDocument();
+    expect(screen.getByText(`${label}:`, { exact: false })).toBeInTheDocument();
+    expect(view.container.textContent).toContain(line.slice(1));
+  });
+});

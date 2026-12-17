@@ -106,7 +106,7 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
   }, [api, attempt, bypassed, forceChoose]);
 
   async function choose(provider: ProviderSelectionInfo['providers'][number]) {
-    if (choosing.current || installMayBeRunning.current) return;
+    if (choosing.current) return;
     choosing.current = true;
     setPhase('selecting');
     setError(null);
@@ -145,7 +145,6 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
   }
 
   async function stopIdle() {
-    if (choosing.current) return;
     choosing.current = true;
     setPhase('selecting');
     setError(null);
@@ -178,7 +177,7 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
       watchdog = setTimeout(() => setStalled(true), PROGRESS_TIMEOUT_MS);
     };
     const base = resolveApiBase(
-      typeof window !== 'undefined' ? window.__CW_API_BASE__ : undefined,
+      window.__CW_API_BASE__,
       import.meta.env.VITE_API_BASE,
     );
     const source = new EventSource(`${base}/${target}/install`);
@@ -274,7 +273,7 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
               {phase === 'checking'
                 ? 'Checking your AI CLI setup…'
                 : phase === 'error' || phase === 'uncertain'
-                  ? (error ?? 'Something went wrong.')
+                  ? error
                   : phase === 'choosing' || phase === 'selecting'
                     ? 'Use one CLI at a time. Nothing is installed until you choose Install and use.'
                     : `Setting up ${label}.`}

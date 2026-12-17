@@ -57,18 +57,21 @@ export function PerspectivePromptPreview({
     let active = true;
     setLoading(true);
     setError(null);
+    // Settle loading together with the result: storing the config re-runs this
+    // effect, whose cleanup would otherwise suppress a separate `finally`.
     api
       .getConfig()
       .then((res) => {
-        if (active) setConfig(res);
+        if (active) {
+          setConfig(res);
+          setLoading(false);
+        }
       })
       .catch((err: unknown) => {
         if (active) {
           setError(err instanceof Error ? err.message : String(err));
+          setLoading(false);
         }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
     return () => {
       active = false;
@@ -78,7 +81,7 @@ export function PerspectivePromptPreview({
   useEffect(() => {
     if (!open) return;
     const onDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+      if (!rootRef.current!.contains(event.target as Node)) {
         setOpen(false);
       }
     };

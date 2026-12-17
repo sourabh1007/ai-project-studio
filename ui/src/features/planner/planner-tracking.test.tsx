@@ -271,3 +271,48 @@ describe('quiet incremental Planner tracking', () => {
     visibility.mockRestore();
   });
 });
+
+describe('Planner tracking details', () => {
+  it('observes layout changes when ResizeObserver exists and disconnects on unmount', async () => {
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', vi.fn(() => ({ observe, disconnect, unobserve: vi.fn() })));
+    try {
+      const { unmount } = render(<ApiProvider value={api() as unknown as ApiClient}><PlannerTrackingControl onUpdated={vi.fn()} /></ApiProvider>);
+      await screen.findByRole('button', { name: 'Auto tracking' });
+      expect(observe).toHaveBeenCalledWith(screen.getByRole('button', { name: 'Auto tracking' }).closest('details'));
+      unmount();
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('shows an active job as stopping while paused and counts refreshed tasks', async () => {
+    const client = api();
+    client.plannerTrackingStatus.mockResolvedValue({
+      ...status, enabled: false, running: true, queued: 0, currentJob: { ...job, phase: 'reading' },
+      lastRun: { job, finishedAt: job.queuedAt, outcome: 'updated', taskCount: 3 },
+    });
+    render(<ApiProvider value={client as unknown as ApiClient}><PlannerTrackingControl onUpdated={vi.fn()} /></ApiProvider>);
+    await screen.findByText('3 tasks refreshed');
+    expect(within(screen.getByRole('region', { name: 'Tracking jobs' })).getByText('Stopping')).toBeInTheDocument();
+  });
+  it('reports missing evidence, ongoing work without session details, and closes', async () => {
+    const client = api();
+    const view = render(<ApiProvider value={client as unknown as ApiClient}><PlannerTaskEvidence taskId="none" /></ApiProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Show tracked work evidence' }));
+    expect(await screen.findByText('No recorded tracking evidence.')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    view.unmount();
+
+    client.plannerTaskEvidence.mockResolvedValue({
+      featureId: 'f', updatedAt: '', completion: 'requested-or-ongoing',
+      evidence: [{ id: 'p', kind: 'prompt', label: 'Ask', text: 'Do it', at: '', sessionId: null, completed: false, truncated: false }],
+    });
+    render(<ApiProvider value={client as unknown as ApiClient}><PlannerTaskEvidence taskId="task" /></ApiProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Show tracked work evidence' }));
+    expect(await screen.findByText(/Requested or ongoing work\./)).toBeInTheDocument();
+    expect(screen.getByText('Time unavailable')).toBeInTheDocument();
+  });
+});

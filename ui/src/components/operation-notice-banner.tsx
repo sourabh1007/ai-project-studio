@@ -4,12 +4,14 @@ import {
   getOperationNotices,
   subscribeOperationNotices,
 } from '../lib/operation-notices.js';
+import { TransientNotice } from './transient-notice.js';
 
-/** Persistent, dismissible banner for notices that must survive dialogs closing and navigation. */
+/** Notices that must survive dialogs closing and navigation; float and leave on their own. */
 export function OperationNoticeBanner() {
   const notice = useSyncExternalStore(subscribeOperationNotices, getOperationNotices, getOperationNotices);
   if (notice.message === null) return null;
   return (
+    <TransientNotice signature={`${notice.message}|${notice.count}`} onExpire={dismissOperationNotices}>
     <div className="connection-banner connection-banner--backend-down" role="status" aria-live="polite">
       <span className="connection-banner-dot" aria-hidden="true" />
       <span className="connection-banner-title">{notice.message}</span>
@@ -18,5 +20,6 @@ export function OperationNoticeBanner() {
         Dismiss
       </button>
     </div>
+    </TransientNotice>
   );
 }

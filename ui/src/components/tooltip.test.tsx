@@ -50,3 +50,26 @@ it('keeps tooltips inside the active fullscreen element', () => {
     Reflect.deleteProperty(document, 'fullscreenElement');
   }
 });
+
+it('places the bubble above a trigger with room and re-shows it when re-entered while fading out', () => {
+  vi.useFakeTimers();
+  document.documentElement.style.setProperty('--motion-tooltip', '200ms');
+  const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 100, right: 140, width: 40, height, x: 100, y: top, toJSON: () => ({}) });
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.getAttribute('role') === 'tooltip' ? rect(0, 20) as DOMRect : rect(300, 24) as DOMRect;
+  };
+  try {
+    render(<Tooltip label="Above"><button>Target</button></Tooltip>);
+    act(() => screen.getByRole('button').focus());
+    const bubble = screen.getByRole('tooltip');
+    expect(bubble).toHaveAttribute('data-side', 'top');
+    act(() => screen.getByRole('button').blur());
+    expect(bubble).toHaveClass('is-exiting');
+    fireEvent.mouseEnter(bubble);
+    expect(screen.getByRole('tooltip')).not.toHaveClass('is-exiting');
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = original;
+    document.documentElement.style.removeProperty('--motion-tooltip');
+  }
+});

@@ -87,10 +87,7 @@ export const activityFetch: FetchLike = async (input, init) => {
  * Vite-proxied `/api`.
  */
 export const apiClient: ApiClient = createApiClient({
-  baseUrl: resolveApiBase(
-    typeof window !== 'undefined' ? window.__CW_API_BASE__ : undefined,
-    import.meta.env.VITE_API_BASE,
-  ),
+  baseUrl: resolveApiBase(window.__CW_API_BASE__, import.meta.env.VITE_API_BASE),
   fetchImpl: activityFetch,
 });
 

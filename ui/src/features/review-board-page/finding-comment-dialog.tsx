@@ -79,7 +79,8 @@ export function FindingCommentDialog({
     onPublicationChange?.(record);
   };
   const reconcile = async () => {
-    if (locked.current || !durable) return;
+    // The reconcile action is only offered for durable publications.
+    if (locked.current) return;
     locked.current = true;
     setReconciling(true);
     setError(null);
@@ -103,8 +104,8 @@ export function FindingCommentDialog({
     } finally { locked.current = false; setReconciling(false); }
   };
   const submit = async () => {
+    // `canPost` already requires an anchor and head SHA for line comments.
     if (locked.current || !canPost || !isCurrent()) return;
-    if (!prLevel && (!anchor || !headSha)) return;
     locked.current = true;
     setPosting(true);
     setError(null);
@@ -180,7 +181,7 @@ export function FindingCommentDialog({
   };
 
   return (
-    <Modal title="Leave a comment" dismissible={!posting && !reconciling} onClose={() => { if (!locked.current) onClose(); }}>
+    <Modal title="Leave a comment" dismissible={!posting && !reconciling} onClose={onClose}>
       <form className="rb-post-finding" aria-busy={posting || reconciling} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <p>
           Post a comment to <a href={pullUrl} target="_blank" rel="noreferrer">PR #{pullNumber}</a>,

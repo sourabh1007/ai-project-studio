@@ -11,6 +11,17 @@ vi.mock('../../hooks/use-agent-usage.js', () => ({
 vi.mock('../../components/feature-agent-usage.js', () => ({
   AgentUsageValue: () => <span>usage</span>,
 }));
+vi.mock('./plan-studio.js', () => ({
+  PlanStudio: ({ autoStart, disabled, onAdopted }: {
+    autoStart: boolean; disabled?: boolean; onAdopted: (run: NewTaskRun) => void;
+  }) => (
+    <div data-testid="plan-studio" data-auto-start={String(autoStart)} data-disabled={String(!!disabled)}>
+      <button type="button" onClick={() => onAdopted(run({ status: 'planned', plan: '## Goal\nAdopted plan', problem: 'P' }))}>
+        adopt
+      </button>
+    </div>
+  ),
+}));
 
 const feature = { id: 'f1', name: 'Feature one' } as Feature;
 const otherFeature = { id: 'f2', name: 'Feature two' } as Feature;
@@ -329,5 +340,31 @@ describe('New Task session start', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
     h.view.unmount();
     await act(async () => rejected.reject(new Error('late')));
+  });
+});
+
+describe('New Task plan studio', () => {
+  it('opens on the planning console for a fresh task and switches to the written brief', async () => {
+    setup(null, { planStudio: true });
+    const studio = await screen.findByTestId('plan-studio');
+    expect(studio).toHaveAttribute('data-auto-start', 'true');
+    expect(studio).toHaveAttribute('data-disabled', 'false');
+    expect(screen.getByRole('tab', { name: /Plan with console/ })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: /Write a brief/ }));
+    expect(await problemBox()).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-studio')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Plan with console/ }));
+    expect(await screen.findByTestId('plan-studio')).toBeInTheDocument();
+  });
+
+  it('does not auto-start a console for a task that already has a problem', async () => {
+    setup(run({ problem: 'Existing problem' }), { planStudio: true });
+    expect(await screen.findByTestId('plan-studio')).toHaveAttribute('data-auto-start', 'false');
+  });
+
+  it('moves to Review with the adopted plan, ready to implement', async () => {
+    setup(null, { planStudio: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'adopt' }));
+    expect(await screen.findByText('Adopted plan')).toBeInTheDocument();
   });
 });

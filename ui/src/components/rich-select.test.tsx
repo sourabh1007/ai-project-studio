@@ -66,3 +66,15 @@ it('supports keyboard navigation, Escape, Tab and outside clicks without changin
   expect(screen.queryByRole('listbox')).toBeNull();
   expect(onChange).toHaveBeenCalledTimes(2);
 });
+
+it('scrolls the active option into view where the browser supports it', () => {
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+  try {
+    const { trigger } = renderSelect('c');
+    fireEvent.click(trigger);
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  }
+});

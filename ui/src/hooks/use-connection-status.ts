@@ -14,7 +14,7 @@ import {
 const POLL_INTERVAL_MS = 15000;
 
 function readBrowserOnline(): boolean {
-  return typeof navigator === 'undefined' ? true : navigator.onLine;
+  return navigator.onLine;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PrImportStore, type PrImportApi, type PrImportEvent } from '../../lib/pr-import-store.js';
+import { PrImportStore, type PrImportApi, type PrImportEvent, type PrImportJob } from '../../lib/pr-import-store.js';
 import { usePrImportEvents, usePrImports } from '../../hooks/use-pr-imports.js';
 import { PR_IMPORT_STALL_MS, PrImportStatus, summarizeImports } from './pr-import-status.js';
 import { ApiError } from '../../lib/api.js';
@@ -174,5 +174,22 @@ describe('use-pr-imports hooks', () => {
     const bind = vi.spyOn(store, 'bindApi');
     render(<PrImportStatus api={api} store={store} />);
     expect(bind).toHaveBeenCalledWith(api);
+  });
+});
+
+describe('PrImportStatus queued and cancelled batches', () => {
+  it('reports a batch that is only waiting as queued and a fully cancelled batch as done', async () => {
+    const { store, add } = harness();
+    await act(async () => { add([1]); });
+    const [job] = store.getSnapshot();
+    let jobs: PrImportJob[] = [{ ...job!, status: 'queued' }];
+    const view = Object.assign(Object.create(store) as PrImportStore, { getSnapshot: () => jobs });
+    const { rerender } = render(<PrImportStatus store={view} />);
+    const region = screen.getByRole('region', { name: 'Pull request imports' });
+    expect(region).toHaveAttribute('data-state', 'queued');
+    jobs = [{ ...job!, status: 'cancelled' as const }];
+    rerender(<PrImportStatus store={Object.assign(Object.create(store) as PrImportStore, { getSnapshot: () => jobs })} />);
+    expect(region).toHaveAttribute('data-state', 'cancelled');
+    expect(screen.getByText('Done')).toBeInTheDocument();
   });
 });

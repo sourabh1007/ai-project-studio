@@ -21,9 +21,10 @@ export function DesktopLifecycle({ children }: { children: ReactNode }) {
     cancelAnimationFrame(frame.current);
     if (!mounted.current || ready.current || tasks.current.size > 0 || !desktopBridge()?.ready) return;
     // Let cascading requests and lazy views commit before revealing the window.
+    // Registering work or unmounting cancels the pending frame, so a frame that
+    // runs always finds the app idle.
     frame.current = requestAnimationFrame(() => {
       frame.current = requestAnimationFrame(() => {
-        if (!mounted.current || tasks.current.size > 0 || ready.current) return;
         ready.current = true;
         desktopBridge()?.ready?.();
       });
@@ -53,7 +54,7 @@ export function DesktopLifecycle({ children }: { children: ReactNode }) {
   return <StartupContext.Provider value={register}>
     {children}
     {closing && <Modal title="Closing AI Project Studio" dismissible={false}
-      className="desktop-lifecycle-dialog" onClose={() => {}}>
+      className="desktop-lifecycle-dialog">
       <div className="desktop-lifecycle-scene" aria-hidden="true">
         <span className="desktop-lifecycle-orbit" />
         <span className="desktop-lifecycle-core"><PowerIcon size={28} /></span>

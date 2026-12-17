@@ -66,3 +66,53 @@ it.each([false, 'reject'] as const)('surfaces install failure (%s), preserves th
   expect(install).toHaveBeenCalledTimes(2);
   expect(result.current.state.error).toBeNull();
 });
+
+it('is inert in a browser and reports that no installer exists', async () => {
+  const { result } = renderHook(useAppUpdates);
+  expect(result.current.supported).toBe(false);
+  act(() => { result.current.check(); result.current.download(); });
+  expect(result.current.state.status).toBe('idle');
+  act(() => { result.current.install(); });
+  expect(result.current.state.error).toContain('Could not open the release page');
+});
+
+it('downloads, ignores non-update events and stale state after unmount, and reports a failed release-page install', async () => {
+  let onEvent!: (type: string, payload?: UpdateSnapshot) => void;
+  let seed!: (snapshot: UpdateSnapshot) => void;
+  const download = vi.fn().mockResolvedValueOnce({ status: 'downloading', error: null })
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error('x'));
+  (window as unknown as { desktop: unknown }).desktop = { updates: {
+    getState: () => new Promise<UpdateSnapshot>((resolve) => { seed = resolve; }),
+    download,
+    install: () => Promise.resolve(false),
+    onEvent: (callback: typeof onEvent) => { onEvent = callback; return () => {}; },
+  } };
+  const { result, unmount } = renderHook(useAppUpdates);
+  await act(async () => { result.current.download(); });
+  expect(result.current.state.status).toBe('downloading');
+  await act(async () => { result.current.download(); });
+  await act(async () => { result.current.download(); });
+  await act(async () => { onEvent('progress', { status: 'error', error: 'ignored' }); });
+  expect(result.current.state.error).toBeNull();
+  await act(async () => { result.current.install(); });
+  expect(result.current.state.status).toBe('error');
+  expect(result.current.state.error).toContain('Could not open the release page');
+  unmount();
+  await act(async () => { seed({ status: 'downloaded' }); });
+  expect(result.current.state.status).toBe('error');
+});
+
+it('tolerates a shell without update state or events', async () => {
+  (window as unknown as { desktop: unknown }).desktop = { updates: {
+    getState: () => Promise.reject(new Error('no state')),
+  } };
+  const first = renderHook(useAppUpdates);
+  await act(async () => {});
+  expect(first.result.current.state.status).toBe('idle');
+  first.unmount();
+  (window as unknown as { desktop: unknown }).desktop = { updates: {} };
+  const { result, unmount } = renderHook(useAppUpdates);
+  expect(result.current.supported).toBe(true);
+  unmount();
+});

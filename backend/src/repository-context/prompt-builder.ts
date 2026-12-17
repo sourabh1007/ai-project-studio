@@ -1,3 +1,4 @@
+import { fillPromptTemplate } from '../kernel/prompt-template.js';
 import type { RepositoryContextConfig } from './config.js';
 import type { RepositoryEvidence } from './repository-context-contract.js';
 
@@ -24,10 +25,9 @@ export function buildRepositoryAnalysisPrompt(
   evidence: RepositoryEvidence,
   config: RepositoryContextConfig,
 ): string {
-  return config.analysisPromptTemplate.replace(
-    '{{evidence}}',
-    formatEvidence(evidence),
-  );
+  return fillPromptTemplate(config.analysisPromptTemplate, {
+    evidence: formatEvidence(evidence),
+  });
 }
 
 /** Builds a read-only prompt for one large-repository evidence chunk. */
@@ -36,9 +36,10 @@ export function buildRepositoryChunkPrompt(
   evidence: RepositoryEvidence,
   config: RepositoryContextConfig,
 ): string {
-  return config.chunkPromptTemplate
-    .replace('{{chunkLabel}}', chunkLabel)
-    .replace('{{evidence}}', formatEvidence(evidence));
+  return fillPromptTemplate(config.chunkPromptTemplate, {
+    chunkLabel,
+    evidence: formatEvidence(evidence),
+  });
 }
 
 /** Builds a final synthesis prompt from bounded, untrusted chunk summaries. */
@@ -51,7 +52,7 @@ export function buildRepositorySynthesisPrompt(
       delimitUntrusted(`CHUNK SUMMARY ${index + 1}`, summary),
     )
     .join('\n\n');
-  return config.synthesisPromptTemplate.replace('{{chunkSummaries}}', summaries);
+  return fillPromptTemplate(config.synthesisPromptTemplate, { chunkSummaries: summaries });
 }
 
 /** Trims generated output and enforces the persisted context limit. */

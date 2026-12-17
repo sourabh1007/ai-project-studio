@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ActivityStatus } from './activity-status.js';
-import { beginActivity, clearActivityError, endActivity, getActivitySnapshot } from '../../lib/activity.js';
+import { beginActivity, clearActivityError, endActivity, failActivity, getActivitySnapshot } from '../../lib/activity.js';
 
 afterEach(() => {
   while (getActivitySnapshot().pending > 0) endActivity();
@@ -26,4 +26,12 @@ describe('delayed activity feedback', () => {
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
-});
+  it('shows the latest failure instead of a spinner', () => {
+    const token = beginActivity('Saving settings…');
+    const { unmount } = render(<ActivityStatus />);
+    act(() => failActivity('Save failed', token, { report: false }));
+    const label = screen.getByText('Save failed');
+    expect(label.closest('.statusbar-activity')).toHaveClass('is-error');
+    expect(label.closest('.statusbar-activity')).toHaveAttribute('title', 'Save failed');
+    unmount();
+  });});

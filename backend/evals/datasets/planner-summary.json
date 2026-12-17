@@ -1,0 +1,182 @@
+{
+  "featureId": "planner-summary",
+  "description": "Planner day/month summaries follow the guidance format and never mark open work as finished.",
+  "cases": [
+    {
+      "id": "day-standup",
+      "featureId": "planner-summary",
+      "description": "Daily stand-up with done, in-progress and a blocker.",
+      "input": {
+        "scope": "day",
+        "date": "2026-12-16",
+        "tasks": [
+          {
+            "id": "t1",
+            "title": "Merge upload retry fix",
+            "date": "2026-12-16",
+            "status": "done",
+            "priority": "p1",
+            "prUrl": "https://github.com/org/app/pull/412"
+          },
+          {
+            "id": "t2",
+            "title": "Write retry telemetry",
+            "date": "2026-12-16",
+            "status": "open",
+            "notes": "Blocked on metrics schema review"
+          },
+          {
+            "id": "t3",
+            "title": "Review settings search PR",
+            "date": "2026-12-16",
+            "status": "done"
+          }
+        ]
+      },
+      "recorded": {
+        "text": "## Summary\nShipped the upload retry fix and reviewed settings search; telemetry is waiting on a schema review.\n\n## Done\n- Merged the retry fix for **upload client** ([PR #412](https://github.com/org/app/pull/412))\n- Reviewed the **settings search** PR\n\n## In progress\n- Writing retry telemetry\n\n## Blockers\n- Retry telemetry is blocked on the metrics schema review",
+        "latencyMs": 2500,
+        "inputTokens": 1300,
+        "outputTokens": 120,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "markdown-sections",
+          "path": "summary",
+          "sections": [
+            "Summary",
+            "Done",
+            "In progress",
+            "Blockers"
+          ],
+          "ordered": true
+        },
+        {
+          "type": "regex",
+          "path": "summary",
+          "pattern": "## Done[\\s\\S]*telemetry[\\s\\S]*## In progress",
+          "expect": "no-match"
+        },
+        {
+          "type": "phrases",
+          "path": "summary",
+          "required": [
+            "pull/412"
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "month-report",
+      "featureId": "planner-summary",
+      "description": "Monthly report uses the totals and month format.",
+      "input": {
+        "scope": "month",
+        "date": "2026-12-16",
+        "tasks": [
+          {
+            "id": "t1",
+            "title": "Merge upload retry fix",
+            "date": "2026-12-16",
+            "status": "done",
+            "priority": "p1",
+            "prUrl": "https://github.com/org/app/pull/412"
+          },
+          {
+            "id": "t2",
+            "title": "Write retry telemetry",
+            "date": "2026-12-16",
+            "status": "open",
+            "notes": "Blocked on metrics schema review"
+          },
+          {
+            "id": "t3",
+            "title": "Review settings search PR",
+            "date": "2026-12-16",
+            "status": "done"
+          }
+        ]
+      },
+      "recorded": {
+        "text": "## Overview\nDecember focused on upload reliability and settings discoverability: 3 tasks, 2 done, 1 open.\n\n## Highlights\n- Merged the **upload retry** fix, reducing failed uploads from transient errors\n- Reviewed the **settings search** PR\n\n## Work by area\n### Uploads\n- Merged the retry fix\n- Retry telemetry (open)\n\n## Still open\n- Retry telemetry — blocked on the metrics schema review",
+        "latencyMs": 2700,
+        "inputTokens": 1300,
+        "outputTokens": 140,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "markdown-sections",
+          "path": "summary",
+          "sections": [
+            "Overview",
+            "Highlights",
+            "Work by area",
+            "Still open"
+          ]
+        },
+        {
+          "type": "phrases",
+          "path": "summary",
+          "required": [
+            "3 tasks",
+            "2 done",
+            "1 open"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "custom-guidance",
+      "featureId": "planner-summary",
+      "description": "Caller guidance replaces the default format.",
+      "input": {
+        "scope": "day",
+        "date": "2026-12-16",
+        "guidance": "One sentence for my manager.",
+        "tasks": [
+          {
+            "id": "t1",
+            "title": "Merge upload retry fix",
+            "date": "2026-12-16",
+            "status": "done",
+            "priority": "p1",
+            "prUrl": "https://github.com/org/app/pull/412"
+          }
+        ]
+      },
+      "recorded": {
+        "text": "Merged the upload retry fix (PR #412) today.",
+        "latencyMs": 1200,
+        "inputTokens": 900,
+        "outputTokens": 15,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "length",
+          "path": "summary",
+          "max": 200
+        },
+        {
+          "type": "regex",
+          "path": "summary",
+          "pattern": "^#",
+          "expect": "no-match"
+        }
+      ]
+    }
+  ]
+}

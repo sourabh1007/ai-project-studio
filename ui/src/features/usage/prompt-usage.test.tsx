@@ -74,3 +74,8 @@ it('reports read failures without claiming zero use and permits a retry', async 
   expect(await screen.findByText(/No attributed events/)).toBeVisible();
   expect(screen.getByText(/Unavailable AIC/)).toBeVisible();
 });
+
+it('reports a non-error usage failure as text', async () => {
+  mount(vi.fn().mockRejectedValue('usage store locked'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load prompt usage: usage store locked');
+});

@@ -33,9 +33,7 @@ export function ErrorState({
   browserOnline,
   className,
 }: ErrorStateProps) {
-  const online =
-    browserOnline ??
-    (typeof navigator === 'undefined' ? true : navigator.onLine);
+  const online = browserOnline ?? navigator.onLine;
   const model = isAppError(error)
     ? error
     : classifyError(error, { browserOnline: online });

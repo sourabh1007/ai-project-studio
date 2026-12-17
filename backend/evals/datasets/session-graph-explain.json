@@ -1,0 +1,155 @@
+{
+  "featureId": "session-graph-explain",
+  "description": "Session change/impact explanations: JSON bullet lists, 2-4 bullets of at most 18 words.",
+  "cases": [
+    {
+      "id": "explain-change",
+      "featureId": "session-graph-explain",
+      "description": "Change explanation with both lists.",
+      "input": {
+        "kind": "change",
+        "path": "src/upload/client.ts",
+        "patch": "@@ -10,6 +10,9 @@ export async function send(req) {\n-  return fetch(url, req);\n+  return retryUpload(() => fetch(url, req), { attempts: 3 });\n }",
+        "related": [
+          "src/upload/retry.ts"
+        ]
+      },
+      "recorded": {
+        "text": "{\"whatItDoes\":[\"Sends upload requests to the API.\",\"Wraps fetch with request options.\"],\"whatChanged\":[\"send now retries through retryUpload (3 attempts).\",\"Retry logic moved to src/upload/retry.ts.\"]}",
+        "latencyMs": 2500,
+        "inputTokens": 1000,
+        "outputTokens": 60,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "json-schema",
+          "schema": {
+            "type": "object",
+            "required": [
+              "whatItDoes",
+              "whatChanged"
+            ],
+            "properties": {
+              "whatItDoes": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4
+              },
+              "whatChanged": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4
+              }
+            }
+          }
+        },
+        {
+          "type": "regex",
+          "path": "whatChanged",
+          "pattern": "\"(?:\\S+\\s+){18,}\\S+\"",
+          "expect": "no-match"
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "explain-impact",
+      "featureId": "session-graph-explain",
+      "description": "Impact explanation with risks and verification steps.",
+      "input": {
+        "kind": "impact",
+        "project": "upload",
+        "role": "changed",
+        "chain": [
+          "upload",
+          "api"
+        ],
+        "dependents": 2,
+        "uses": [
+          "fetch"
+        ],
+        "changes": [
+          {
+            "path": "src/upload/client.ts",
+            "status": "modified",
+            "patch": "@@ -10,6 +10,9 @@ export async function send(req) {\n-  return fetch(url, req);\n+  return retryUpload(() => fetch(url, req), { attempts: 3 });\n }"
+          }
+        ]
+      },
+      "recorded": {
+        "text": "{\"impact\":[\"Two dependents now get retried uploads.\"],\"risks\":[\"Duplicate uploads if the endpoint is not idempotent.\"],\"verify\":[\"Run upload client tests.\",\"Upload over a throttled network.\"]}",
+        "latencyMs": 2600,
+        "inputTokens": 1100,
+        "outputTokens": 60,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "json-schema",
+          "schema": {
+            "type": "object",
+            "required": [
+              "impact",
+              "risks",
+              "verify"
+            ],
+            "properties": {
+              "verify": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "type": "phrases",
+          "path": "risks",
+          "required": [
+            "idempotent"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "explain-bullet-fallback",
+      "featureId": "session-graph-explain",
+      "description": "Markdown bullets without JSON are kept under the first key.",
+      "replayOnly": true,
+      "input": {
+        "kind": "change",
+        "path": "README.md",
+        "patch": "+docs"
+      },
+      "recorded": {
+        "text": "- Documents the project.\n- Adds a usage section.",
+        "latencyMs": 1200,
+        "inputTokens": 500,
+        "outputTokens": 15,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "value": {
+            "whatItDoes": [
+              "Documents the project.",
+              "Adds a usage section."
+            ],
+            "whatChanged": []
+          }
+        }
+      ]
+    }
+  ]
+}

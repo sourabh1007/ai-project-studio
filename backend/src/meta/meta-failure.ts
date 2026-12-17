@@ -4,7 +4,7 @@
  * process) and the UI can show one readable line instead of CLI stderr noise.
  */
 
-export type MetaFailureKind = 'auth' | 'access' | 'quota' | 'model' | 'timeout' | 'process' | 'unknown';
+export type MetaFailureKind = 'auth' | 'access' | 'quota' | 'model' | 'network' | 'timeout' | 'process' | 'unknown';
 
 export interface MetaFailure {
   kind: MetaFailureKind;
@@ -25,13 +25,15 @@ const NOISE = [
 
 const RULES: Array<[MetaFailureKind, RegExp]> = [
   // Credentials the CLI could not use: sign-in or a different credential fixes it.
-  ['auth', /\b401\b|unauthori[sz]ed|token authentication failed|bad credentials|authentication (?:required|failed)|not (?:logged|signed) in|(?:log|sign) ?in (?:required|again|first)|please (?:log|sign) ?in|invalid (?:github |oauth |access )?token|token (?:has )?expired|no (?:valid )?(?:github )?(?:token|credentials) (?:found|available)/i],
+  ['auth', /\b401\b|unauthori[sz]ed|token authentication failed|bad credentials|authentication (?:required|failed)|not (?:logged|signed) in|(?:log|sign) ?in (?:required|again|first)|please (?:log|sign) ?in|invalid (?:github |oauth |access )?token|invalid (?:x-)?api[ -]?key|token (?:has )?expired|no (?:valid )?(?:github )?(?:token|credentials) (?:found|available)/i],
   // Signed in, but the account may not use Copilot (policy or entitlement).
   ['access', /\b403\b|forbidden|not (?:authorized|entitled|enabled) (?:to|for)|copilot (?:is )?not enabled|access (?:to copilot )?(?:is )?denied for|no (?:active )?copilot (?:subscription|access|seat)/i],
   ['quota', /\b429\b|rate.?limit|quota|premium requests?|usage limit|too many requests/i],
   ['model', /model\b.{0,40}\b(?:not (?:available|supported|found|allowed)|unavailable|unsupported|invalid|disabled)|unknown model|unsupported model/i],
+  // The service was unreachable: a retry after connectivity returns fixes it.
+  ['network', /ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|getaddrinfo|connect ETIMEDOUT|socket hang up|network (?:error|is unreachable)|fetch failed|could not resolve host/i],
   ['timeout', /timed? ?out|deadline exceeded|ETIMEDOUT/i],
-  ['process', /exited|ENOENT|EPIPE|ECONNRESET|spawn|process (?:broke|crashed|died)|could not start|failed to start/i],
+  ['process', /exited|ENOENT|EPIPE|spawn|process (?:broke|crashed|died)|could not start|failed to start/i],
 ];
 
 /** The first meaningful line of a failure message, capped for display. */

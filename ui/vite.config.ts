@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 const backendUrl = process.env.VITE_BACKEND_URL ?? 'http://127.0.0.1:4319';
@@ -46,14 +46,33 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    // Render-performance budgets run separately (vitest.perf.config.ts).
+    exclude: [...configDefaults.exclude, 'src/perf/**'],
     // Shared CI runners (notably Intel macOS) run the heavy jsdom suites several
     // times slower than a workstation; keep the 5s default locally.
     testTimeout: process.env.CI ? 20_000 : 5_000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
-      include: ['src/lib/**/*.ts'],
-      exclude: ['src/**/*.test.*'],
+      // Every non-test UI source file is gated at 100%; only the explicit
+      // exclusions below are out of scope.
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        // Test files, shared test setup and the separately-run perf budgets.
+        'src/**/*.test.{ts,tsx}',
+        'src/test-setup.ts',
+        'src/perf/**',
+        // Browser bootstrap: mounts <App/> into the real document; nothing to unit test.
+        'src/main.tsx',
+        // Type-only modules (declarations and interfaces; no executable code).
+        'src/**/*.d.ts',
+        'src/agent-host/agent-ui-contract.ts',
+        'src/features/**/*-types.ts',
+        // Legacy, unmounted UI (see AGENTS.md); not part of the shipped app.
+        'src/features/feature-board/**',
+        'src/features/feature-detail/**',
+        'src/features/session-panel/**',
+      ],
       thresholds: {
         lines: 100,
         functions: 100,

@@ -549,7 +549,7 @@ function highlightInline(text: string): ReactNode[] {
   let last = 0;
   let key = 0;
   for (const match of text.matchAll(INLINE_TOKEN_RE)) {
-    const index = match.index ?? 0;
+    const index = match.index!;
     const [full, path, code] = match;
     if (index > last) {
       nodes.push(text.slice(last, index));
@@ -1273,7 +1273,7 @@ export function BugBashPage({ feature, attachmentId }: BugBashPageProps) {
     else if (status === 'generated') setStep('review');
     else if (status === 'running') setStep('run');
     else if (status === 'reported') setStep('report');
-    else if (status === 'failed' && (run?.scenarios.length ?? 0) > 0)
+    else if (status === 'failed' && run?.scenarios.length)
       setStep('run');
   }, [loading, run?.status, run?.scenarios.length]);
 
@@ -1395,7 +1395,7 @@ export function BugBashPage({ feature, attachmentId }: BugBashPageProps) {
           const updated = await api.saveBugBashPrerequisiteAnswers(
             feature.id,
             attachmentId,
-            prereqs.map((p) => ({ id: p.id, answer: answers[p.id] ?? '' })),
+            prereqs.map((p) => ({ id: p.id, answer: answers[p.id] })),
           );
           hydrate(updated);
         } catch (err: unknown) {
@@ -1696,6 +1696,7 @@ export function BugBashPage({ feature, attachmentId }: BugBashPageProps) {
                 {prerequisites.map((prereq) => (
                   <label
                     key={prereq.id}
+                    htmlFor={`bug-bash-prereq-${attachmentId}-${prereq.id}`}
                     className="bug-bash-prereq bug-bash-prereq-enter"
                   >
                     <span className="bug-bash-prereq-question">
@@ -1717,17 +1718,17 @@ export function BugBashPage({ feature, attachmentId }: BugBashPageProps) {
                             key={option}
                             type="button"
                             className={
-                              (answers[prereq.id] ?? '') === option
+                              answers[prereq.id] === option
                                 ? 'bug-bash-prereq-option is-selected'
                                 : 'bug-bash-prereq-option'
                             }
                             disabled={locked || generating}
-                            aria-pressed={(answers[prereq.id] ?? '') === option}
+                            aria-pressed={answers[prereq.id] === option}
                             onClick={() =>
                               setAnswers((prev) => ({
                                 ...prev,
                                 [prereq.id]:
-                                  (prev[prereq.id] ?? '') === option
+                                  prev[prereq.id] === option
                                     ? ''
                                     : option,
                               }))
@@ -1739,8 +1740,9 @@ export function BugBashPage({ feature, attachmentId }: BugBashPageProps) {
                       </div>
                     )}
                     <textarea
+                      id={`bug-bash-prereq-${attachmentId}-${prereq.id}`}
                       rows={2}
-                      value={answers[prereq.id] ?? ''}
+                      value={answers[prereq.id]}
                       disabled={locked || generating}
                       placeholder={
                         prereq.options.length > 0

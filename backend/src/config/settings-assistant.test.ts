@@ -142,6 +142,14 @@ describe('buildSettingsContext', () => {
 });
 
 describe('buildSettingsPrompt', () => {
+  it('requests read-only JSON discovery rather than value recommendations for catalog searches', () => {
+    const prompt = buildSettingsPrompt({ namespace: 'catalog', mode: 'search', question: 'use less memory' }, 'CATALOG');
+    expect(prompt).toContain('ONLY a JSON array');
+    expect(prompt).toContain('untrusted reference data');
+    expect(prompt).toContain('CATALOG');
+    expect(prompt).toContain('use less memory');
+    expect(prompt).not.toContain('recommend a sensible value');
+  });
   it('embeds the context and the question', () => {
     const req: SettingsAssistantRequest = {
       namespace: 'meta',
@@ -156,6 +164,13 @@ describe('buildSettingsPrompt', () => {
 });
 
 describe('createSettingsAssistant', () => {
+  it.each([[undefined, 45_000], [90_000, 45_000], [1000, 1000]])('bounds search turns without relaxing shorter deadlines (%s)', async (timeoutMs, expected) => {
+    let captured: MetaRequest | undefined;
+    await createSettingsAssistant({ ai: { run: async (request) => { captured = request; return '[]'; } }, timeoutMs })
+      .ask({ namespace: 'settings-search', mode: 'search', question: 'workers' }, '[]');
+    expect(captured?.timeoutMs).toBe(expected);
+    expect(captured?.noTools).toBe(true);
+  });
   it('runs a tool-free internal turn and trims the answer', async () => {
     let captured: MetaRequest | undefined;
     const assistant = createSettingsAssistant({

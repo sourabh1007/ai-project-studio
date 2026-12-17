@@ -4,6 +4,9 @@ interface IdlePool {
   stats(): { size: number; sessions: Array<{ state: string; startedAt: number; lastActiveAt: number | null; retiring?: boolean }> };
   resize(size: number): void;
 }
+interface MemoryReading { freeMemoryMb: number; minFreeMemoryMb: number; low: boolean }
+/** One warm session is kept so AI features never fall back to costlier cold launches. */
+const MIN_WARM_UNDER_MEMORY_PRESSURE = 1;
 /** Only spare warm capacity is retired. Interactive terminals are never an input. */
 export function createResourceOptimizer(deps: {
   now(): number;
@@ -11,6 +14,9 @@ export function createResourceOptimizer(deps: {
   resources(): ResourceSnapshot;
   pools(): Iterable<IdlePool>;
   clearUnusedCaches(): void;
+  /** Measured free memory against the shared process reserve. */
+  memory?(): MemoryReading | null;
+  onShed?(details: { freeMemoryMb: number; minFreeMemoryMb: number; from: number; to: number }): void;
 }) {
   let lastDemand = deps.now();
   const targets = new Map<IdlePool, { target: number; applied: number }>();
@@ -18,7 +24,7 @@ export function createResourceOptimizer(deps: {
     forget(pool: IdlePool) { targets.delete(pool); },
     demand() {
       lastDemand = deps.now();
-      const healthy = deps.resources().status === 'normal';
+      const healthy = deps.resources().status === 'normal' && deps.memory?.()?.low !== true;
       const current = new Set(deps.pools());
       for (const [pool, saved] of targets) {
         if (!current.has(pool) || pool.stats().size !== saved.applied) { targets.delete(pool); continue; }
@@ -44,6 +50,29 @@ export function createResourceOptimizer(deps: {
         pool.resize(saved.applied);
       }
       for (const pool of targets.keys()) if (![...deps.pools()].includes(pool)) targets.delete(pool);
+    },
+    /**
+     * Memory crunch: retire one warm metasession per call (idle first, busy
+     * ones after their current turn) instead of letting the OS or V8 kill the
+     * backend. Called on a short interval, so shedding is gradual and stops as
+     * soon as measured memory is back above the reserve. Returns true while low.
+     */
+    shed(): boolean {
+      const reading = deps.memory?.();
+      if (!reading?.low) return false;
+      for (const pool of deps.pools()) {
+        const status = pool.stats();
+        const live = status.sessions.filter((session) => !session.retiring).length;
+        if (live <= MIN_WARM_UNDER_MEMORY_PRESSURE) continue;
+        const saved = targets.get(pool);
+        // A user resize since the last change replaces the target to restore.
+        const target = saved && saved.applied === status.size ? saved.target : status.size;
+        const next = live - 1;
+        targets.set(pool, { target, applied: next });
+        pool.resize(next);
+        deps.onShed?.({ freeMemoryMb: reading.freeMemoryMb, minFreeMemoryMb: reading.minFreeMemoryMb, from: live, to: next });
+      }
+      return true;
     },
   };
 }

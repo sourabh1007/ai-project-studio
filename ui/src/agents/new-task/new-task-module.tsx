@@ -23,6 +23,7 @@ export const newTaskModule: AgentUiModule = {
           feature={ctx.feature}
           attachmentId={ctx.attachmentId}
           openSession={ctx.openSession}
+          planStudio
         />
       ),
     })),

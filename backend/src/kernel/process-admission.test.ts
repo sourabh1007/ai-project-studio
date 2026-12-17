@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createProcessAdmission, ProcessAdmissionError } from './process-admission.js';
-import { PROCESS_ADMISSION_NAMESPACE, processAdmissionConfigSchema, processAdmissionDefaults } from './process-admission-config.js';
+import { PROCESS_ADMISSION_NAMESPACE, processAdmissionConfigSchema, processAdmissionDefaults, DEFAULT_MEMORY_WAIT_MS, DEFAULT_MIN_FREE_MEMORY_MB } from './process-admission-config.js';
 
 describe('shared headless process admission', () => {
   const config = { maxProcesses: 2, maxWarmProcesses: 1, maxQueued: 2 };
@@ -145,5 +145,93 @@ describe('shared headless process admission', () => {
     budget.reconfigure(config);
     active.release(); warm.release();
     expect(budget.stats().processes).toBe(0);
+  });
+});
+
+describe('shared memory reserve', () => {
+  const config = { maxProcesses: 3, maxWarmProcesses: 2, maxQueued: 4, minFreeMemoryMb: 500, memoryWaitMs: 5_000 };
+
+  it('reports measured memory only when it can be read, using the default reserve when unset', () => {
+    expect(createProcessAdmission(config).memory()).toBeNull();
+    expect(createProcessAdmission(config, { freeMemoryMb: () => null }).memory()).toBeNull();
+    expect(createProcessAdmission(config, { freeMemoryMb: () => Number.NaN }).memory()).toBeNull();
+    const { minFreeMemoryMb: _floor, ...unset } = config;
+    expect(createProcessAdmission(unset, { freeMemoryMb: () => 700.9 }).memory())
+      .toEqual({ freeMemoryMb: 700, minFreeMemoryMb: DEFAULT_MIN_FREE_MEMORY_MB, low: true });
+    expect(processAdmissionDefaults).toMatchObject({ minFreeMemoryMb: DEFAULT_MIN_FREE_MEMORY_MB, memoryWaitMs: DEFAULT_MEMORY_WAIT_MS });
+  });
+
+  it('stops warm growth while memory is low and wakes the pools once it recovers', () => {
+    let free = 100;
+    const budget = createProcessAdmission(config, { freeMemoryMb: () => free });
+    const wake = vi.fn();
+    budget.onCapacityChange(wake);
+    expect(budget.tryAcquireWarm()).toBeNull();
+    budget.recheckMemory();
+    expect(wake).not.toHaveBeenCalled();
+    free = 900;
+    budget.recheckMemory();
+    expect(wake).toHaveBeenCalledOnce();
+    budget.recheckMemory();
+    expect(wake).toHaveBeenCalledOnce();
+    expect(budget.tryAcquireWarm()).not.toBeNull();
+  });
+
+  it('holds cold launches until memory recovers instead of spawning into a crunch', async () => {
+    let free = 100;
+    const budget = createProcessAdmission(config, { freeMemoryMb: () => free });
+    let started = false;
+    const launch = budget.acquireCold().then((permit) => { started = true; return permit; });
+    await Promise.resolve();
+    expect(started).toBe(false);
+    expect(budget.stats().queued).toBe(1);
+    free = 900;
+    budget.recheckMemory();
+    (await launch).release();
+    expect(budget.stats()).toMatchObject({ processes: 0, queued: 0 });
+  });
+
+  it('fails memory-blocked launches with an actionable error after the bounded wait', async () => {
+    let at = 0;
+    const budget = createProcessAdmission(config, { freeMemoryMb: () => 120, now: () => at });
+    const wake = vi.fn();
+    budget.onCapacityChange(wake);
+    const first = budget.acquireCold();
+    const second = budget.acquireCold();
+    at = 4_999;
+    budget.recheckMemory();
+    expect(budget.stats().queued).toBe(2);
+    at = 5_000;
+    budget.recheckMemory();
+    for (const launch of [first, second]) {
+      await expect(launch).rejects.toMatchObject({
+        reason: 'low-memory', message: expect.stringContaining('120 MB free; 500 MB is kept in reserve'),
+      });
+    }
+    expect(wake).toHaveBeenCalledOnce();
+    expect(budget.stats().queued).toBe(0);
+    budget.recheckMemory();
+    expect(new ProcessAdmissionError('low-memory').message).toContain('Not enough free memory');
+  });
+
+  it('uses the default wait, admits pending launches after a release, and ignores rechecks once closed', async () => {
+    let at = 0;
+    let free = 900;
+    const { memoryWaitMs: _wait, ...unbounded } = config;
+    const budget = createProcessAdmission({ ...unbounded, maxProcesses: 1, maxWarmProcesses: 0 },
+      { freeMemoryMb: () => free, now: () => at });
+    const held = await budget.acquireCold();
+    const queued = budget.acquireCold();
+    free = 100;
+    held.release();
+    at = DEFAULT_MEMORY_WAIT_MS - 1;
+    budget.recheckMemory();
+    expect(budget.stats().queued).toBe(1);
+    at = DEFAULT_MEMORY_WAIT_MS;
+    budget.recheckMemory();
+    await expect(queued).rejects.toMatchObject({ reason: 'low-memory' });
+    budget.close();
+    budget.recheckMemory();
+    expect(budget.stats().closed).toBe(true);
   });
 });

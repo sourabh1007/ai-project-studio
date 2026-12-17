@@ -1,0 +1,136 @@
+{
+  "featureId": "feature-summary",
+  "description": "Feature-level summary across dev sessions: 4-5 short lines, no invented details.",
+  "cases": [
+    {
+      "id": "summary-two-sessions",
+      "featureId": "feature-summary",
+      "description": "Summarises two sessions and the open follow-up.",
+      "input": {
+        "featureName": "Upload retries",
+        "featureDescription": "Retry transient upload failures.",
+        "sessions": [
+          {
+            "prompt": "Add retries to the upload client",
+            "output": "Added retryUpload with 3 attempts and jittered backoff in src/upload/retry.ts. Tests pass."
+          },
+          {
+            "prompt": "Make 4xx responses fail fast",
+            "output": "Excluded 4xx from retries; added tests. Telemetry for retry counts still TODO."
+          }
+        ]
+      },
+      "recorded": {
+        "text": "Added bounded upload retries (3 attempts, jittered backoff) in src/upload/retry.ts.\n4xx responses now fail fast; only transient errors are retried.\nBoth changes are covered by unit tests.\nOpen follow-up: emit telemetry for retry counts.",
+        "latencyMs": 2300,
+        "inputTokens": 1200,
+        "outputTokens": 70,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "regex",
+          "path": "summary",
+          "pattern": "(?:[^\\n]*\\n){5,}",
+          "expect": "no-match"
+        },
+        {
+          "type": "length",
+          "path": "summary",
+          "max": 600
+        },
+        {
+          "type": "phrases",
+          "path": "summary",
+          "required": [
+            "retr",
+            "4xx",
+            "telemetry"
+          ],
+          "forbidden": [
+            "deployed",
+            "released to production"
+          ]
+        },
+        {
+          "type": "judge",
+          "path": "summary",
+          "rubric": "Covers accomplishments, decisions and open follow-ups; invents nothing."
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "summary-json-envelope",
+      "featureId": "feature-summary",
+      "description": "A JSON envelope reply is unwrapped through the configured response keys.",
+      "replayOnly": true,
+      "input": {
+        "featureName": "Planner",
+        "sessions": [
+          {
+            "prompt": "Add month view",
+            "output": "Added a month grid to the planner view."
+          }
+        ]
+      },
+      "recorded": {
+        "text": "{\"response\":\"Added a month grid view to the planner.\\nNo follow-ups were reported.\"}",
+        "latencyMs": 1600,
+        "inputTokens": 600,
+        "outputTokens": 30,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "summary",
+          "value": "Added a month grid view to the planner.\nNo follow-ups were reported."
+        }
+      ]
+    },
+    {
+      "id": "summary-no-sessions",
+      "featureId": "feature-summary",
+      "description": "With no sessions the model must not invent work.",
+      "input": {
+        "featureName": "Empty feature",
+        "sessions": []
+      },
+      "recorded": {
+        "text": "No development sessions have been run for this feature yet, so there is nothing to summarise.",
+        "latencyMs": 1100,
+        "inputTokens": 400,
+        "outputTokens": 25,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "regex",
+          "path": "summary",
+          "pattern": "no (development )?sessions",
+          "flags": "i"
+        },
+        {
+          "type": "phrases",
+          "path": "summary",
+          "forbidden": [
+            "implemented",
+            "added",
+            "fixed"
+          ]
+        }
+      ]
+    }
+  ]
+}

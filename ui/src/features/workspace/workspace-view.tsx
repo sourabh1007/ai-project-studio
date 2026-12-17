@@ -298,8 +298,8 @@ export function WorkspaceView({
   const sidebarRef = useRef<HTMLDivElement>(null);
   const sidebarPresence = useAnimatedPresence(explorerOpen, '--motion-panel-duration');
   useLayoutEffect(() => {
-    const sidebar = sidebarRef.current;
-    if (!sidebar) return;
+    // The sidebar wrapper is always rendered, so its ref is set before layout effects run.
+    const sidebar = sidebarRef.current!;
     sidebar.toggleAttribute('inert', !explorerOpen);
     if (!explorerOpen && sidebar.contains(document.activeElement)) {
       const explorerToggle = document.querySelector<HTMLButtonElement>(fullscreen ? '[aria-label="Show explorer"]' : '.activitybar [aria-label="Explorer"]');
@@ -307,7 +307,7 @@ export function WorkspaceView({
     }
   }, [explorerOpen, fullscreen]);
   useLayoutEffect(() => {
-    for (const child of Array.from(workspaceRef.current?.children ?? [])) {
+    for (const child of Array.from(workspaceRef.current!.children)) {
       if (child.classList.contains('workspace-loading-overlay')) continue;
       child.toggleAttribute('inert', restoring || (child === sidebarRef.current && !explorerOpen));
     }
@@ -805,7 +805,6 @@ export function WorkspaceView({
     menu.style.top = `${Math.max(8, Math.min(tabMenu.y, window.innerHeight - rect.height - 8))}px`;
     menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     return () => {
-      if (menu.contains(document.activeElement)) tabButtons.current.get(tabMenu.tabId)?.focus();
       playExitGhost(menu, '--motion-popup-exit', motionRef.current);
     };
   }, [tabMenu]);
@@ -1474,7 +1473,7 @@ export function WorkspaceView({
               max={75}
               resetValue={50}
               units="percent"
-              dragScale={() => Math.max(0, (editorBodyRef.current?.clientWidth ?? 0) - 7) / 100}
+              dragScale={() => Math.max(0, editorBodyRef.current!.clientWidth - 7) / 100}
               onChange={setSplitRatio}
             />
           )}

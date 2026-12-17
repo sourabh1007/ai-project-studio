@@ -69,4 +69,15 @@ describe('resource polling', () => {
     expect(get).toHaveBeenCalledOnce();
     view.unmount();
   });
-});
+  it('uses a generic message for unexpected failures and stays quiet after unmounting', async () => {
+    const get = vi.fn().mockRejectedValueOnce('down').mockResolvedValue({ measuredAt: 9 });
+    const view = renderHook(() => useResourceMonitor(false), { wrapper: wrapper(get) });
+    await act(async () => {});
+    expect(view.result.current.error).toBe('App resource measurements are unavailable.');
+    const refresh = view.result.current.refresh;
+    view.unmount();
+    const first = refresh();
+    expect(refresh()).toBe(first);
+    await first;
+    expect(get).toHaveBeenCalledTimes(2);
+  });});

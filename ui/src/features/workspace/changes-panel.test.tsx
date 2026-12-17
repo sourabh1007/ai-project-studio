@@ -185,3 +185,43 @@ describe('ChangesPane', () => {
     vi.useRealTimers();
   });
 });
+
+describe('ChangesPane details', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (window as unknown as { desktop?: unknown }).desktop;
+  });
+
+  it('opens the GitHub compare in the desktop browser and shows unknown sync counts', async () => {
+    const openExternal = vi.fn();
+    (window as unknown as { desktop: unknown }).desktop = { openExternal };
+    const api = client({ getWorkingChanges: vi.fn().mockResolvedValue(changes({
+      ahead: null, behind: null, compare: { provider: 'github', url: 'https://github.com/o/r/compare/b' },
+      files: [file('src/app.ts', { note: 'Line endings changed' })],
+    })) });
+    renderPane(api);
+    expect(await screen.findByText('↑0 ↓0')).toBeInTheDocument();
+    expect(screen.getByText('app.ts').closest('button')).toHaveAttribute('title', 'Modified: src/app.ts\nLine endings changed');
+    fireEvent.click(screen.getByRole('button', { name: 'Open branch compare in GitHub' }));
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/o/r/compare/b');
+  });
+
+  it('shows the live indicator while the session edits and switches back to its own files', async () => {
+    const api = client();
+    const view = render(<ApiProvider value={api as unknown as ApiClient}><ChangesPane sessionId="s1" active onOpen={vi.fn()} /></ApiProvider>);
+    await screen.findByText('app.ts');
+    view.rerender(<ApiProvider value={api as unknown as ApiClient}><ChangesPane sessionId="s1" active onOpen={vi.fn()} liveSignal={1} /></ApiProvider>);
+    expect(await screen.findByRole('status')).toHaveTextContent('Live');
+    fireEvent.click(screen.getByRole('radio', { name: /All in checkout/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /This session/ }));
+    expect(screen.queryByText('other.txt')).toBeNull();
+  });
+
+  it('confirms reverting several pending files', async () => {
+    const api = client({ getWorkingChanges: vi.fn().mockResolvedValue(changes({ files: [file('a.ts'), file('b.ts')] })) });
+    renderPane(api);
+    fireEvent.click(await screen.findByRole('button', { name: /Revert…/ }));
+    expect(screen.getByRole('dialog', { name: 'Revert 2 files?' })).toBeInTheDocument();
+  });
+});

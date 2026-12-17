@@ -227,3 +227,26 @@ describe('RepositoryContextViewer', () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+describe('repository context fallbacks', () => {
+  it('describes failures without a message and a missing context as pending', () => {
+    expect(repositoryContextBlockReason(context('failed', {
+      failure: { code: 'x', message: '', failedAt: '2025-01-01T00:00:02Z', retryable: true, step: null },
+    }))).toBe('Repository context generation failed.');
+    expect(repositoryContextBlockReason(context('failed'))).toBe('Repository context generation failed.');
+    render(<RepositoryContextBadge context={null} onClick={() => {}} />);
+    expect(screen.getByRole('button', { name: 'View repository context, status Pending' })).toBeInTheDocument();
+  });
+
+  it('shows an unknown revision and a non-Error refresh failure', async () => {
+    const refreshRepositoryContext = vi.fn().mockRejectedValue('quota exceeded');
+    render(
+      <ApiProvider value={{ refreshRepositoryContext } as unknown as ApiClient}>
+        <RepositoryContextViewer repo={repo} context={context('ready', { sourceRevision: null })} onClose={() => {}} onUpdated={() => {}} />
+      </ApiProvider>,
+    );
+    expect(screen.getByText('Unknown')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
+    expect(await screen.findByText('quota exceeded')).toBeInTheDocument();
+  });
+});

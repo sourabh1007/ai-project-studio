@@ -38,9 +38,6 @@ vi.mock('./hooks/use-theme.js', () => ({
 vi.mock('./hooks/use-global-clipboard.js', () => ({
   useGlobalClipboard: () => null,
 }));
-vi.mock('./hooks/use-workspace-stats.js', () => ({
-  useWorkspaceStats: () => ({ activeSessions: 0 }),
-}));
 vi.mock('./hooks/use-ide-usage.js', () => ({
   useIdeUsage: () => ({ totals: { nanoAiu: 0 } }),
 }));
@@ -291,7 +288,24 @@ describe('App workspace tab persistence', () => {
     expect(screen.getByLabelText('Monitoring draft')).not.toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Return to monitoring' }));
     expect(await screen.findByRole('textbox', { name: 'Monitoring draft' })).toHaveValue('Keep my filters and draft');
-    expect(screen.queryByText('Settings panel')).not.toBeInTheDocument();
+    expect(screen.getByText('Settings panel')).not.toBeVisible();
+  });
+
+  it('keeps recently visited views mounted for instant return and releases the least recent', async () => {
+    renderApp();
+    await findControl('Open session tab');
+    fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Monitoring draft' }), { target: { value: 'Keep me' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Skills' }));
+    await findView('Skills panel');
+    fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
+    expect(screen.getByRole('textbox', { name: 'Monitoring draft' })).toHaveValue('Keep me');
+    for (const [name, text] of [['Skills', 'Skills panel'], ['MCP Servers', 'MCP panel'], ['Monitors', 'Monitors panel']] as const) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(await findView(text)).toBeVisible();
+    }
+    expect(screen.queryByLabelText('Monitoring draft')).not.toBeInTheDocument();
+    expect(screen.getByText('Skills panel')).not.toBeVisible();
   });
 
   it('opens unified Usage at the requested prompt, including repeated links', async () => {

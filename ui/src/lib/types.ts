@@ -853,6 +853,23 @@ export interface NewTaskClarifyResult {
   missingInfo: string[];
 }
 
+/** A plan-studio suggestion: what to ask or do next in the planning console. */
+export interface NewTaskLivePlanSuggestion {
+  kind: 'question' | 'next-step' | 'risk';
+  text: string;
+  /** Text inserted into the console when picked. */
+  prompt: string;
+}
+
+/** One live-plan turn: the agent-ready plan distilled from the console discussion. */
+export interface NewTaskLivePlan {
+  title: string | null;
+  summary: string | null;
+  problem: string | null;
+  plan: string;
+  suggestions: NewTaskLivePlanSuggestion[];
+}
+
 /**
  * The analysed state of the focused perspective the reviewer is looking at,
  * handed to the agent so it can reason about the concrete findings/evidence on
@@ -2415,7 +2432,7 @@ export interface MetaPoolsStatus {
 export type MetaHealthState = 'healthy' | 'recovering' | 'needs-action' | 'degraded';
 export type MetaRecoveryAction = 'sign-in-github' | 'open-cli-login' | 'retry' | 'restart';
 export type MetaCredentialSource = 'ide-token' | 'provider-default';
-export type MetaFailureKind = 'auth' | 'access' | 'quota' | 'model' | 'timeout' | 'process' | 'unknown';
+export type MetaFailureKind = 'auth' | 'access' | 'quota' | 'model' | 'network' | 'timeout' | 'process' | 'unknown';
 
 export interface MetaRecoveryAttempt {
   source: MetaCredentialSource;

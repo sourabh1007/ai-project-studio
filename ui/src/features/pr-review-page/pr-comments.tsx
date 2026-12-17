@@ -160,7 +160,7 @@ function anchorLabel(thread: PrCommentThread): string {
   if (!thread.path) {
     return 'PR discussion';
   }
-  const file = thread.path.split(/[\\/]/).pop() ?? thread.path;
+  const file = thread.path.split(/[\\/]/).pop() as string;
   return thread.line ? `${file}:${thread.line}` : file;
 }
 
@@ -189,23 +189,20 @@ const REACTION_ORDER: PrReactionContent[] = [
 /**
  * Reaction pills under a comment plus an add-reaction picker. Pills show each
  * emoji with its count and highlight the ones the viewer added; clicking a pill
- * toggles it. When `onReact` is omitted the pills render read-only.
+ * toggles it.
  */
 function CommentReactions({
   reactions,
   onReact,
 }: {
   reactions: PrComment['reactions'];
-  onReact?: (content: PrReactionContent, on: boolean) => void;
+  onReact: (content: PrReactionContent, on: boolean) => void;
 }) {
   const [picking, setPicking] = useState(false);
   const byContent = useMemo(
     () => new Map(reactions.map((r) => [r.content, r])),
     [reactions],
   );
-  if (reactions.length === 0 && !onReact) {
-    return null;
-  }
   return (
     <div className="pr-comment-reactions">
       {reactions.map((r) => (
@@ -213,8 +210,7 @@ function CommentReactions({
           key={r.content}
           type="button"
           className={`pr-reaction-pill${r.viewerReacted ? ' pr-reaction-pill-on' : ''}`}
-          onClick={onReact ? () => onReact(r.content, !r.viewerReacted) : undefined}
-          disabled={!onReact}
+          onClick={() => onReact(r.content, !r.viewerReacted)}
           aria-pressed={r.viewerReacted}
           title={`${r.content.replace('_', ' ').toLowerCase()} · ${r.count}`}
         >
@@ -222,8 +218,7 @@ function CommentReactions({
           <span className="pr-reaction-count">{r.count}</span>
         </button>
       ))}
-      {onReact ? (
-        <div className="pr-reaction-add">
+      <div className="pr-reaction-add">
           <button
             type="button"
             className="pr-reaction-pill pr-reaction-add-toggle"
@@ -254,8 +249,7 @@ function CommentReactions({
               ))}
             </div>
           ) : null}
-        </div>
-      ) : null}
+      </div>
     </div>
   );
 }
@@ -269,8 +263,8 @@ function ThreadCard({
 }: {
   thread: PrCommentThread;
   onSetStatus: (status: PrCommentThreadStatus) => void;
-  /** Toggles a reaction on one of the thread's comments. Omit for read-only. */
-  onReact?: (
+  /** Toggles a reaction on one of the thread's comments. */
+  onReact: (
     commentId: string,
     content: PrReactionContent,
     on: boolean,
@@ -354,11 +348,7 @@ function ThreadCard({
             <CommentBody body={c.body} />
             <CommentReactions
               reactions={c.reactions}
-              onReact={
-                onReact
-                  ? (content, on) => onReact(c.id, content, on)
-                  : undefined
-              }
+              onReact={(content, on) => onReact(c.id, content, on)}
             />
           </li>
         ))}
@@ -773,10 +763,8 @@ export function CommentableDiff({
   const [loadingFull, setLoadingFull] = useState(false);
   const [fullError, setFullError] = useState<string | null>(null);
 
+  // Only reachable through the Full file tab, which requires a feature id.
   const loadFull = useCallback(() => {
-    if (!featureId) {
-      return;
-    }
     setLoadingFull(true);
     setFullError(null);
     api
@@ -858,20 +846,18 @@ export function CommentableDiff({
             Retry
           </Button>
         </div>
-      ) : full !== null && full.content !== null ? (
+      ) : full?.content != null ? (
         <CommentableFullFile
           comments={comments}
           path={path}
           content={full.content}
           diff={diff}
         />
-      ) : full !== null ? (
+      ) : (
         <p className="muted">
           The full file couldn’t be read (it may have been deleted or is
           binary). Switch back to the diff to review the changes.
         </p>
-      ) : (
-        <p className="muted">Loading full file…</p>
       )}
     </div>
   );

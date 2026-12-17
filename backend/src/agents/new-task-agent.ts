@@ -54,6 +54,15 @@ export function createNewTaskAgent(deps: NewTaskAgentDeps): AgentDefinition {
             'ready to be committed and opened as a pull request.',
           placeholders: ['problem', 'context', 'plan'],
         },
+        {
+          namespace: 'newTask',
+          key: 'livePlanPromptTemplate',
+          label: 'Live planning console',
+          description:
+            'Turns the planning console discussion into a compact, diagram-first, ' +
+            'agent-ready plan and suggests the next questions to ask.',
+          placeholders: ['transcript', 'notes', 'previousPlan'],
+        },
       ],
     },
     checkPrerequisite(featureId) {

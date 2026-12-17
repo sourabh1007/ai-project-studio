@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import type { McpServerEntry } from '../../lib/types.js';
 import { Button } from '../../components/ui.js';
 
@@ -34,10 +34,8 @@ export function McpServerForm({
   const [specText, setSpecText] = useState(() => initialSpecText(initial));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const locked = useRef(false);
 
   async function submit() {
-    if (locked.current) return;
     const trimmed = name.trim();
     if (!trimmed) {
       setError('Name is required');
@@ -54,7 +52,6 @@ export function McpServerForm({
       setError('Configuration must be a JSON object');
       return;
     }
-    locked.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -62,7 +59,6 @@ export function McpServerForm({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      locked.current = false;
       setBusy(false);
     }
   }

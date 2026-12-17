@@ -15,6 +15,30 @@ export function findPromptRow(rows: readonly string[]): number | null {
 }
 
 const RULE_LINE = /^[\s─━═-]*$/;
+const PROMPT_PREFIX = /^\s*(?:[│┃|]\s*)?[❯>]\s?/;
+const BOX_EDGE = /^\s*[│┃|]\s?|\s*[│┃|]\s*$/g;
+
+/**
+ * Best-effort read of the draft the user has typed into the CLI's input line:
+ * the prompt row plus its wrapped continuation rows, up to the next rule or
+ * blank line. The CLI owns this text, so callers must let the user confirm or
+ * edit the result. Rows that filled the width are joined as wrapped text;
+ * shorter rows are treated as explicit line breaks.
+ */
+export function readPromptDraft(rows: readonly string[], cols: number): string {
+  const start = findPromptRow(rows);
+  if (start === null) return '';
+  const lines = [rows[start]!.replace(PROMPT_PREFIX, '').replace(BOX_EDGE, '')];
+  const wrapped = [rows[start]!.trimEnd().length >= cols - 2];
+  for (let row = start + 1; row < rows.length && row < start + 40; row += 1) {
+    const raw = rows[row]!;
+    if (!raw.trim() || RULE_LINE.test(raw) || /^\s*[╰└]/.test(raw)) break;
+    lines.push(raw.replace(BOX_EDGE, '').replace(/^\s+/, ''));
+    wrapped.push(raw.trimEnd().length >= cols - 2);
+  }
+  return lines.reduce((text, line, index) =>
+    index === 0 ? line.trimEnd() : `${text}${wrapped[index - 1] ? '' : '\n'}${line.trimEnd()}`, '').trim();
+}
 
 /**
  * The row for the clear-input control: the input line, unless typed text or the

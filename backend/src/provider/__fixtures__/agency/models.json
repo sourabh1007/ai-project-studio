@@ -1,0 +1,13 @@
+{
+  "sessionId": "acp-catalog-probe",
+  "models": {
+    "currentModelId": "auto",
+    "availableModels": [
+      { "modelId": "auto", "name": "Auto", "description": "Agency picks the best available model" },
+      { "modelId": "claude-sonnet-4.5", "name": "Claude Sonnet 4.5", "_meta": { "copilotUsage": "1x", "copilotPriceCategory": "medium" } },
+      { "modelId": "gemini-2.5-pro", "name": "Gemini 2.5 Pro", "_meta": { "copilotUsage": "1x" } },
+      null,
+      { "modelId": 42, "name": "Numeric id" }
+    ]
+  }
+}

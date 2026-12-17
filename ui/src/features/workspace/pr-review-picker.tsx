@@ -16,6 +16,8 @@ import { Avatar } from '../../components/avatar.js';
 import { Loader, Spinner } from '../../components/loading.js';
 import { CheckIcon, CloseIcon, PlusIcon } from '../../components/icons.js';
 import { AutomationReadinessNotice, useAutomationReadiness } from '../../app/automation-readiness.js';
+import { useSavedTeams } from '../../hooks/use-saved-teams.js';
+import { TeamsSection } from '../settings/teams-section.js';
 import {
   addTeamMember,
   isTeamMember,
@@ -200,6 +202,18 @@ export function PrReviewPicker({
     loadTeamRoster(window.localStorage),
   );
   const [memberDraft, setMemberDraft] = useState('');
+  const { teams } = useSavedTeams();
+  const [teamChoice, setTeamChoice] = useState('my-team');
+  const [memberChoice, setMemberChoice] = useState('');
+  const savedTeam = teams.find((team) => team.id === teamChoice);
+  const activeRoster = savedTeam ? savedTeam.members : teamChoice === 'everyone' ? [] : roster;
+  const restrictTeam = Boolean(savedTeam) || (teamChoice !== 'everyone' && roster.length > 0);
+  useEffect(() => {
+    if (teamChoice !== 'my-team' && teamChoice !== 'everyone' && !savedTeam) {
+      setTeamChoice('my-team');
+      setMemberChoice('');
+    }
+  }, [teams, teamChoice, savedTeam]);
   // How the Team tab orders each teammate's PRs — longest-in-review first by
   // default so the most stale reviews surface at the top.
   const [teamOrder, setTeamOrder] = useState<ReviewAgeOrder>('longest');
@@ -246,7 +260,11 @@ export function PrReviewPicker({
   );
   // The Team tab shows the configured roster's members; until one is set it
   // falls back to every distinct author so the tab is useful out of the box.
-  const teamCount = roster.length > 0 ? roster.length : knownAuthors.length;
+  const teamCount = restrictTeam ? activeRoster.length : knownAuthors.length;
+  const memberOptions = restrictTeam ? activeRoster : knownAuthors;
+  useEffect(() => {
+    if (memberChoice && !memberOptions.includes(memberChoice)) setMemberChoice('');
+  }, [memberOptions, memberChoice]);
 
   const selectedNumbers = useMemo(
     () => new Set(selected.map((p) => p.number)),
@@ -260,7 +278,7 @@ export function PrReviewPicker({
       return list;
     }
     return list.filter((pr) =>
-      [`#${pr.number}`, String(pr.number), pr.title, pr.sourceBranch, pr.author ?? '']
+      [`#${pr.number}`, String(pr.number), pr.title, pr.sourceBranch, pr.author ?? '', pr.authorLogin ?? '']
         .join(' ')
         .toLowerCase()
         .includes(q),
@@ -275,7 +293,8 @@ export function PrReviewPicker({
     const map = new Map<string, RemotePullRequest[]>();
     for (const pr of filtered) {
       const key = pr.author ?? 'Unknown author';
-      if (roster.length > 0 && !isTeamMember(roster, key, pr.authorLogin)) {
+      if ((restrictTeam && !isTeamMember(activeRoster, key, pr.authorLogin))
+        || (memberChoice && !isTeamMember([memberChoice], key, pr.authorLogin))) {
         continue;
       }
       const bucket = map.get(key) ?? [];
@@ -297,19 +316,11 @@ export function PrReviewPicker({
         now,
       ),
     );
-  }, [filtered, roster, teamOrder, now]);
+  }, [filtered, activeRoster, restrictTeam, memberChoice, teamOrder, now]);
 
   function addPull(pull: SelectedPull) {
     setError(null);
-    setSelected((prev) => {
-      if (prev.some((p) => p.number === pull.number)) {
-        return prev;
-      }
-      if (prev.length >= MAX_BULK_PRS) {
-        return prev;
-      }
-      return [...prev, pull];
-    });
+    setSelected((prev) => [...prev, pull]);
   }
 
   function togglePull(pr: RemotePullRequest) {
@@ -338,19 +349,12 @@ export function PrReviewPicker({
       setError(`PR #${number} is already imported or importing.`);
       return;
     }
-    if (atLimit) {
-      setError(`You can review at most ${MAX_BULK_PRS} pull requests at once.`);
-      return;
-    }
     const known = list.find((pr) => pr.number === number);
     addPull({ number, title: known?.title ?? `PR #${number}` });
     setManual('');
   }
 
   async function confirm() {
-    if (selected.length === 0 || busy) {
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
@@ -399,9 +403,7 @@ export function PrReviewPicker({
         {age && (
           <span
             className="pr-review-age"
-            title={`In review for ${age}${
-              pr.createdAt ? ` · opened ${new Date(pr.createdAt).toLocaleString()}` : ''
-            }`}
+            title={`In review for ${age} · opened ${new Date(pr.createdAt!).toLocaleString()}`}
           >
             {age}
           </span>
@@ -504,7 +506,7 @@ export function PrReviewPicker({
             )}
           </button>
         </div>
-        {!pulls.loading && !pulls.error && (pulls.data?.length ?? 0) > 0 && (
+        {!pulls.loading && !pulls.error && list.length > 0 && (
           <input
             className="input pr-search"
             value={query}
@@ -517,11 +519,10 @@ export function PrReviewPicker({
         {tab === 'team' && !pulls.loading && !pulls.error && (
           <div className="pr-team-config">
             <div className="pr-team-config-head">
-              <span className="pr-team-config-title">My team</span>
+              <span className="pr-team-config-title">{savedTeam?.name ?? (teamChoice === 'everyone' ? 'Everyone' : 'My team')}</span>
               <span className="pr-team-config-hint">
-                {roster.length > 0
-                  ? 'The Team tab shows only these teammates’ open PRs. Saved for next time.'
-                  : 'Add teammates to save your team and see only their PRs. Showing everyone until you do.'}
+                {restrictTeam ? 'Open PRs by this team. Choose a member to narrow the list.'
+                  : 'Choose a saved team or a member, or use the quick list below.'}
               </span>
               <div
                 className="pr-team-sort"
@@ -549,7 +550,25 @@ export function PrReviewPicker({
                 </button>
               </div>
             </div>
-            {roster.length > 0 && (
+            <div className="pr-team-selectors">
+              <label>Team
+                <select className="select" aria-label="PR team" value={teamChoice}
+                  onChange={(event) => { setTeamChoice(event.target.value); setMemberChoice(''); }}>
+                  <option value="my-team">My team (quick list)</option>
+                  <option value="everyone">Everyone in this repository</option>
+                  {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                </select>
+              </label>
+              <label>Member
+                <select className="select" aria-label="PR team member" value={memberChoice}
+                  onChange={(event) => setMemberChoice(event.target.value)}>
+                  <option value="">All members</option>
+                  {memberOptions.map((member) => <option key={member} value={member}>{member}</option>)}
+                </select>
+              </label>
+            </div>
+            <details className="pr-team-management"><summary>Manage saved teams</summary><TeamsSection /></details>
+            {teamChoice === 'my-team' && roster.length > 0 && (
               <ul className="pr-team-chips">
                 {roster.map((member) => (
                   <li key={member} className="pr-team-chip">
@@ -567,7 +586,7 @@ export function PrReviewPicker({
                 ))}
               </ul>
             )}
-            <div className="pr-team-add-row">
+            {teamChoice === 'my-team' && <div className="pr-team-add-row">
               <input
                 className="input"
                 list="pr-team-author-suggestions"
@@ -600,7 +619,7 @@ export function PrReviewPicker({
               >
                 <PlusIcon size={14} /> Add
               </Button>
-            </div>
+            </div>}
           </div>
         )}
         <div className="pr-list">
@@ -608,7 +627,7 @@ export function PrReviewPicker({
           <ErrorText error={pulls.error} />
           {!pulls.loading &&
             !pulls.error &&
-            (pulls.data?.length ?? 0) === 0 && (
+            list.length === 0 && (
               <EmptyState
                 message={
                   tab === 'mine'
@@ -621,7 +640,7 @@ export function PrReviewPicker({
             )}
           {!pulls.loading &&
             !pulls.error &&
-            (pulls.data?.length ?? 0) > 0 &&
+            list.length > 0 &&
             filtered.length === 0 && (
               <EmptyState message="No pull requests match your search." />
             )}
@@ -629,18 +648,12 @@ export function PrReviewPicker({
             ? teamGroups.length === 0
               ? (
                 filtered.length > 0 && (
-                  <EmptyState
-                    message={
-                      roster.length > 0
-                        ? 'None of your teammates have matching open pull requests.'
-                        : 'No open pull requests found.'
-                    }
-                  />
+                  <EmptyState message="No matching open pull requests for the selected team or member." />
                 )
               )
               : teamGroups.map(([author, prs]) => {
                   const login = prs[0]?.authorLogin ?? null;
-                  const onTeam = isTeamMember(roster, author, login);
+                  const onTeam = isTeamMember(activeRoster, author, login);
                   // Save the git username when available so the roster holds the
                   // stable handle rather than a mutable display name.
                   const handle = login ?? author;
@@ -656,7 +669,7 @@ export function PrReviewPicker({
                         <span className="pr-team-group-count">
                           {prs.length} PR{prs.length === 1 ? '' : 's'}
                         </span>
-                        <button
+                        {teamChoice === 'my-team' && <button
                           type="button"
                           className={`pr-team-toggle ${onTeam ? 'is-on' : ''}`.trim()}
                           onClick={() =>
@@ -679,7 +692,7 @@ export function PrReviewPicker({
                               <PlusIcon size={12} /> Add
                             </>
                           )}
-                        </button>
+                        </button>}
                       </div>
                       {prs.map((pr) => renderItem(pr, true))}
                     </div>

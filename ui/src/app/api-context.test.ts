@@ -114,3 +114,22 @@ describe('describeRequest', () => {
     expect(describeRequest('PUT', '/api/config/meta')).toBe('Saving…');
   });
 });
+
+describe('describeRequest', () => {
+  it.each([
+    ['POST', '/repos/1/pulls', 'Checking out pull request…'],
+    ['GET', '/repos/1/pulls?state=open', 'Loading pull requests…'],
+    ['POST', '/github/signin', 'Signing in…'],
+    ['POST', '/repos', 'Adding repository…'],
+    ['GET', '/providers/github/repos', 'Loading repositories…'],
+    ['POST', '/features/1/summary', 'Generating summary…'],
+    ['POST', '/features/1/tasks/generate', 'Generating tasks…'],
+    ['post', '/features/1/sessions', 'Starting session…'],
+    ['POST', '/skills', 'Saving skill…'],
+    ['DELETE', '/features/1', 'Deleting…'],
+    ['PUT', '/config', 'Saving…'],
+    ['GET', '/features', 'Working…'],
+  ])('labels %s %s as "%s"', (method, path, label) => {
+    expect(describeRequest(method, path)).toBe(label);
+  });
+});

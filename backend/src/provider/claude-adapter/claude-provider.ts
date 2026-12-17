@@ -81,6 +81,13 @@ export function claudeProbeCommands(config: ClaudeConfig) {
 }
 
 export function createClaudeProvider(config: ClaudeConfig, deps: ClaudeAdapterDeps): IAIProvider {
+  // Studio-launched MCP servers inherit this identity for usage and origin attribution.
+  const env = (spec: SessionSpec) => ({
+    ...buildClaudeEnv(deps.baseEnv),
+    STUDIO_PROVIDER_ID: CLAUDE_NAMESPACE,
+    STUDIO_SESSION_ID: spec.sessionId,
+    STUDIO_FEATURE_ID: spec.featureId,
+  });
   return {
     id: CLAUDE_NAMESPACE,
     capabilities: { interactiveBootstrap: 'command' },
@@ -97,7 +104,7 @@ export function createClaudeProvider(config: ClaudeConfig, deps: ClaudeAdapterDe
       const handle = normalizeClaudeSession(deps.spawner.spawn({
         command: config.executable,
         args,
-        env: buildClaudeEnv(deps.baseEnv),
+        env: env(spec),
         cwd: spec.cwd,
         ...(spec.noTools ? { input: spec.prompt } : { stdin: 'ignore' as const }),
       }));
@@ -114,7 +121,7 @@ export function createClaudeProvider(config: ClaudeConfig, deps: ClaudeAdapterDe
       return {
         command: config.executable,
         args: buildClaudeArgs(spec, config, true, deps.sessionOptions?.(spec)),
-        env: buildClaudeEnv(deps.baseEnv),
+        env: env(spec),
       };
     },
     listImportableSessions: deps.listImportableSessions,

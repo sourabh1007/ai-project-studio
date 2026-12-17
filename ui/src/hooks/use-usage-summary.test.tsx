@@ -111,4 +111,18 @@ describe('useUsageSummary', () => {
     await act(async () => result.current.retry());
     expect(request).toHaveBeenCalledTimes(3);
   });
+
+  it('shows a generic message for non-Error failures and ignores failures after unmount', async () => {
+    const { request, wrapper } = setup();
+    request.mockRejectedValueOnce('opaque');
+    const { result } = renderHook(() => useUsageSummary(0), { wrapper });
+    await act(async () => {});
+    expect(result.current.error).toBe('Usage summary could not be loaded.');
+    let reject!: (error: unknown) => void;
+    request.mockReturnValueOnce(new Promise((_, r) => { reject = r; }));
+    const late = renderHook(() => useUsageSummary(1), { wrapper });
+    late.unmount();
+    await act(async () => { reject(new Error('late')); });
+    expect(late.result.current.error).toBeNull();
+  });
 });

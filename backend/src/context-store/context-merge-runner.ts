@@ -1,4 +1,5 @@
 import { ConflictError, NotFoundError } from '../kernel/error-types.js';
+import { fillPromptTemplate as render } from '../kernel/prompt-template.js';
 import type { FeatureService } from '../feature/feature-service.js';
 import type { SessionLauncher } from '../session/session-launcher.js';
 import type { SessionRepo } from '../session/session-repo-port.js';
@@ -33,13 +34,6 @@ export interface ContextMerger {
    * usable (leaving the prior document untouched).
    */
   merge(input: { sessionId: string; signal?: AbortSignal }): Promise<ContextDocument | null>;
-}
-
-function render(template: string, values: Record<string, string>): string {
-  return Object.entries(values).reduce(
-    (acc, [key, value]) => acc.split(`{{${key}}}`).join(value),
-    template,
-  );
 }
 
 /**

@@ -4,7 +4,7 @@ import type { AzureDevOpsStatus } from '../../lib/types.js';
 import { azureOrganization as organization, parseAzureOrganizations, AZURE_ORGANIZATIONS_STORAGE_KEY as CONNECTIONS_STORAGE_KEY } from '../../lib/azure.js';
 import { Spinner } from '../../components/loading.js';
 import { Avatar } from '../../components/avatar.js';
-import { PlusIcon, RefreshIcon, SignInIcon, SignOutIcon } from '../../components/icons.js';
+import { CloseIcon, PlusIcon, RefreshIcon, SignInIcon, SignOutIcon } from '../../components/icons.js';
 import { Modal } from '../../components/ui.js';
 import { AZURE_AUTH_CHANGED_EVENT } from '../../hooks/use-microsoft-identity.js';
 import { useAzureAvatar } from '../../hooks/use-azure-avatar.js';
@@ -15,6 +15,10 @@ const ACCOUNT_STORAGE_KEY = 'azureDevOpsAccount';
 
 function read(key: string): string {
   try { return window.localStorage.getItem(key) ?? ''; } catch { return ''; }
+}
+
+function storageReadable(): boolean {
+  try { window.localStorage.getItem(CONNECTIONS_STORAGE_KEY); return true; } catch { return false; }
 }
 
 function persist(key: string, value: string): void {
@@ -65,6 +69,8 @@ export function AzureStatusBadge() {
   useEffect(() => { persist(CONNECTIONS_STORAGE_KEY, JSON.stringify(orgs)); }, [orgs]);
   useEffect(() => {
     const sync = () => {
+      // Unreadable storage would look empty; keep this window's in-memory connections instead.
+      if (!storageReadable()) return;
       const saved = savedOrganizations();
       setOrgs((existing) => saved.length === existing.length && saved.every((org, index) => org === existing[index]) ? existing : saved);
     };
@@ -89,7 +95,6 @@ export function AzureStatusBadge() {
     // Sequential checks avoid flooding the backend's bounded native credential runner.
     void (async () => {
       for (const org of orgs) {
-        if (!active || busyRef.current) return;
         setStates((previous) => ({
           ...previous, [org]: { data: previous[org]?.data ?? null, loading: true, error: null },
         }));
@@ -193,7 +198,6 @@ export function AzureStatusBadge() {
   };
 
   const forget = (org: string) => {
-    if (busyRef.current) return;
     const remaining = orgs.filter((entry) => entry !== org);
     setOrgs(remaining);
     setStates((previous) => {
@@ -216,24 +220,25 @@ export function AzureStatusBadge() {
         <PlusIcon size={12} /> Add organization
       </button>}
     </div>
-    <p className="az-connections-hint">One Microsoft account, multiple organizations. Access is checked separately for each organization.</p>
     {orgs.map((org) => {
       const state = states[org];
       const connected = state?.data?.authenticated ?? false;
       const account = state?.data?.account || savedAccount(org);
+      const detail = connected ? account || org : state?.error ? 'Status unavailable' : !state || state.loading ? 'Checking...' : 'Sign-in required';
       return <section className="az-connection" key={org} aria-label={`Azure DevOps organization ${org}`}>
         <div className="az-connection-row">
           <button type="button" className={`gh-status gh-status-${connected ? 'on' : state?.loading ? 'checking' : 'off'}`} onClick={reload}
-            disabled={Boolean(busy) || state?.loading} title={`Re-check Azure DevOps access for ${org}`}>
+            aria-label={`${org}: Azure DevOps · ${detail}`}
+            disabled={Boolean(busy) || state?.loading} title={`Re-check Azure DevOps access for ${org}${connected ? ` (${detail})` : ''}`}>
             {connected && account ? <AzureAccountAvatar org={org} account={account} connected={connected} /> : <span className="gh-status-dot" aria-hidden="true" />}
-            <span className="az-connection-identity"><strong>{org}</strong><span>Azure DevOps · {connected ? account || org : state?.error ? 'Status unavailable' : !state || state.loading ? 'Checking...' : 'Sign-in required'}</span></span>
+            <span className="az-connection-identity"><strong title={org}>{org}</strong><span title={detail}>{detail}</span></span>
           </button>
           <div className="az-connection-actions">
             {state?.data && !connected && <button type="button" className="az-signin-btn" disabled={Boolean(busy)} onClick={() => void signIn(org)}>
               {busy === org ? <Spinner size={12} label="Signing in" /> : <><SignInIcon size={12} /> Sign in</>}
             </button>}
-            <button type="button" className="az-signin-btn" disabled={Boolean(busy)} onClick={() => forget(org)}
-              aria-label={`Forget ${org}`} title="Remove from this list only. Does not erase shared Microsoft credentials.">Forget</button>
+            <button type="button" className="az-signin-btn az-forget-btn" disabled={Boolean(busy)} onClick={() => forget(org)}
+              aria-label={`Forget ${org}`} title={`Forget ${org}. Remove from this list only; shared Microsoft credentials are kept.`}><CloseIcon size={12} /></button>
           </div>
         </div>
         {state?.error && <>
@@ -256,13 +261,19 @@ export function AzureStatusBadge() {
       <p className="az-connections-hint">Use the organization, not the project. A full repository URL fills in the correct organization.</p>
     </form>}
     {error && <p className="az-signin-error" role="alert">{error}</p>}
-    {authenticated && !confirmSignOut && <div className="az-connections-footer">
-      <span>Forgetting an entry does not sign out your Microsoft account.</span>
-      <button type="button" className="az-signin-btn" disabled={Boolean(busy)} onClick={() => {
+    <div className="az-connections-footer">
+      <details className="az-connections-details">
+        <summary>Connection details</summary>
+        <p>One Microsoft account, multiple organizations. Access is checked separately for each organization.</p>
+        <p>Forgetting an entry does not sign out your Microsoft account.</p>
+      </details>
+      {authenticated && !confirmSignOut && <button type="button" className="az-signin-btn" disabled={Boolean(busy)}
+        aria-label={orgs.length > 1 ? 'Sign out saved organizations' : 'Sign out'}
+        title={orgs.length > 1 ? 'Sign out saved Azure DevOps organizations' : 'Sign out of Azure DevOps'} onClick={() => {
         if (orgs.length > 1) setConfirmSignOut(true);
         else void signOut();
-      }}>{busy === 'signout' ? <Spinner size={12} label="Signing out" /> : <><SignOutIcon size={12} /> {orgs.length > 1 ? 'Sign out saved organizations' : 'Sign out'}</>}</button>
-    </div>}
+      }}>{busy === 'signout' ? <Spinner size={12} label="Signing out" /> : <><SignOutIcon size={12} /> Sign out</>}</button>}
+    </div>
     {confirmSignOut && <Modal title="Sign out Azure DevOps" onClose={() => setConfirmSignOut(false)}>
       <p>These organizations share your Microsoft account credentials. Signing out may also affect other Azure DevOps organizations and new CLI sessions on this device. Existing sessions may need restarting.</p>
       <button type="button" className="az-signin-btn" onClick={() => void signOut()}>Confirm sign out</button>

@@ -8,7 +8,10 @@ import {
 } from './tab-popout.js';
 import type { WorkspaceTab } from './workspace-tabs.js';
 vi.mock('../../app/api-context.js', () => ({ useApi: () => ({}) }));
-vi.mock('../../hooks/use-usage-stream.js', () => ({ useUsageStream: () => ({}) }));
+vi.mock('../../hooks/use-usage-stream.js', () => ({ useUsageStream: () => ({ fileChangesBySession: { sess1: 3 } }) }));
+vi.mock('./session-file-view.js', () => ({
+  SessionFileView: ({ path, liveSignal }: { path: string; liveSignal: number }) => <div data-testid="file" data-path={path} data-live={liveSignal} />,
+}));
 
 // Keep xterm and the real agent modules out of jsdom: the popout only needs to
 // prove it hands the right props to the right body.
@@ -179,5 +182,27 @@ describe('TabPopout', () => {
     } finally {
       selection.mockRestore();
     }
+  });
+});
+
+describe('TabPopout fallbacks', () => {
+  it('hosts a live session file and titles it from the tab label', async () => {
+    const fileTab = { kind: 'file', id: 'file:sess1:a.html', label: 'a.html', session: { id: 'sess1' }, path: 'a.html' } as unknown as PoppableTab;
+    render(<TabPopout tab={fileTab} label=" " />);
+    expect(screen.getByText('a.html')).toBeInTheDocument();
+    expect(screen.getByTestId('file')).toHaveAttribute('data-live', '3');
+    const other = { ...fileTab, label: '', session: { id: 'sess2' } } as unknown as PoppableTab;
+    render(<TabPopout tab={other} label="" />);
+    expect(screen.getByText('File')).toBeInTheDocument();
+    expect(screen.getAllByTestId('file')[1]).toHaveAttribute('data-live', '0');
+  });
+
+  it('falls back to generic titles and explains an unknown agent', () => {
+    render(<TabPopout tab={{ ...sessionTab, session: { id: 'sess1', name: null } } as unknown as PoppableTab} label="" />);
+    expect(screen.getByText('Session')).toBeInTheDocument();
+    render(<TabPopout tab={{ ...agentTab, label: '', agentId: 'ghost' } as unknown as PoppableTab} label="" />);
+    expect(screen.getByText('Agent')).toBeInTheDocument();
+    expect(screen.getByText('Unknown agent')).toBeInTheDocument();
+    expect(screen.getByText('No UI is registered for "ghost".')).toBeInTheDocument();
   });
 });

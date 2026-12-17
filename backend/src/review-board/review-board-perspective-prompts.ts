@@ -21,6 +21,8 @@
  * cycle.
  */
 
+import { fillPromptTemplate } from '../kernel/prompt-template.js';
+
 /** The complete, fixed universe of review lenses the board can render. */
 export const REVIEW_PERSPECTIVE_IDS = [
   'problem-solution',
@@ -665,9 +667,5 @@ export function buildReviewPrompt(input: {
     CONCISE_REVIEW_OUTPUT,
     ...(input.perspectiveId === 'problem-solution' ? [PROBLEM_SOLUTION_EXPLANATION_OUTPUT] : []),
   ].join('\n\n');
-  let output = assembled;
-  for (const [key, value] of Object.entries(input.vars)) {
-    output = output.split(`{{${key}}}`).join(value);
-  }
-  return output;
+  return fillPromptTemplate(assembled, input.vars);
 }

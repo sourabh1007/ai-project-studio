@@ -1,0 +1,15 @@
+{
+  "sessionId": "acp-catalog-probe",
+  "models": {
+    "currentModelId": "auto",
+    "availableModels": [
+      { "modelId": "auto", "name": "Auto", "description": "Copilot picks the best available model" },
+      { "modelId": "gpt-5.4", "name": "GPT-5.4", "description": "GPT-5.4", "_meta": { "copilotUsage": "1x", "copilotPriceCategory": "medium", "copilotEnablement": "enabled" } },
+      { "modelId": "gpt-5.4-mini", "name": "GPT-5.4 mini", "_meta": { "copilotUsage": "0.33x", "copilotPriceCategory": "low" } },
+      { "modelId": "", "name": "Broken entry" },
+      { "name": "Missing id" },
+      "not-a-model",
+      { "modelId": "claude-opus-4.7", "name": "Claude Opus 4.7", "_meta": { "copilotUsage": "15x", "copilotPriceCategory": "high", "copilotEnablement": "disabled" } }
+    ]
+  }
+}

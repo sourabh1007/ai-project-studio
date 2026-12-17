@@ -108,3 +108,75 @@ it('reveals the log directory when clicked', async () => {
   fireEvent.click(screen.getByRole('button', { name: /Log directory/ }));
   expect(revealFile).toHaveBeenCalledWith('C:/logs');
 });
+
+it('colours endpoint latency tiers, explains failed pings and formats long and short uptimes', async () => {
+  let clock = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const slow = <T,>(ms: number, result: () => Promise<T>) => vi.fn(() => { clock += ms; return result(); });
+  try {
+    const view = renderSection(makeApi({
+      checkHealth: slow(300, () => Promise.resolve({ status: 'ok', uptimeMs: 2 * 86_400_000 + 3_600_000 })),
+      getSystemHealth: slow(300, () => Promise.resolve(report())),
+      getConfig: slow(100, () => Promise.reject('config offline')),
+      getProviderBootstrap: slow(60, () => Promise.resolve({ defaultProvider: 'copilot', providers: [] })),
+    } as Partial<ApiClient>));
+    expect(await screen.findByText('2d 1h')).toBeInTheDocument();
+    expect(view.container.querySelector('.health-endpoint-bar-ok')).not.toBeNull();
+    expect(view.container.querySelector('.health-endpoint-bar-slow')).not.toBeNull();
+    expect(view.container.querySelector('.health-endpoint-bar-bad')).not.toBeNull();
+    expect(screen.getByTitle('config offline')).toBeInTheDocument();
+  } finally {
+    now.mockRestore();
+  }
+  cleanup();
+  renderSection(makeApi({ checkHealth: vi.fn().mockResolvedValue({ status: 'ok', uptimeMs: 125_000 }) }));
+  expect(await screen.findByText('2m 5s')).toBeInTheDocument();
+  cleanup();
+  renderSection(makeApi({ checkHealth: vi.fn().mockResolvedValue({ status: 'ok', uptimeMs: 9_000 }) }));
+  expect(await screen.findByText('9s')).toBeInTheDocument();
+});
+
+it('summarizes provider upgrades and failed upgrades as degraded', async () => {
+  renderSection(makeApi({
+    getSystemHealth: vi.fn().mockResolvedValue(report({
+      providers: [
+        { id: 'copilot', title: 'GitHub Copilot CLI', installed: true, upgradePhase: 'upgrading' },
+        { id: 'claude', title: 'Claude Code', installed: true, version: '2.0.0', upgradePhase: 'error' },
+      ],
+    })),
+  }));
+  expect(await screen.findByText('upgrade: upgrading')).toBeInTheDocument();
+  expect(screen.getByText('v2.0.0 · upgrade: error')).toBeInTheDocument();
+  expect(screen.getByText('Claude Code').parentElement!.querySelector('.health-ic-degraded')).not.toBeNull();
+});
+
+it('reports an unreachable health client and an unknown platform when embedded', async () => {
+  vi.stubGlobal('navigator', undefined);
+  try {
+    renderSection(makeApi({ getSystemHealth: vi.fn(() => { throw new Error('client crashed'); }) }), { embedded: true });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the backend health endpoint');
+    expect(screen.getByText('Status unavailable')).toBeInTheDocument();
+    expect(screen.getByText(/could not be loaded/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'System' })).toHaveClass('sr-only');
+    expect(screen.getByText('unknown')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Restart app/ })).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('polls while visible and skips polls while the window is hidden', async () => {
+  const api = makeApi();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  try {
+    renderSection(api, { pollMs: 20 });
+    await screen.findByText('All systems operational');
+    const loads = (api.getSystemHealth as ReturnType<typeof vi.fn>).mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(api.getSystemHealth).toHaveBeenCalledTimes(loads);
+    hidden.mockReturnValue(false);
+    await waitFor(() => expect((api.getSystemHealth as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(loads));
+  } finally {
+    hidden.mockRestore();
+  }
+});

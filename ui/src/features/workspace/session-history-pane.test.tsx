@@ -603,3 +603,104 @@ describe('prompt history freshness and recovery', () => {
     expect(within(screen.getByRole('dialog')).getByText('complete')).toBeInTheDocument();
   });
 });
+
+describe('prompt history details and exports', () => {
+  afterEach(() => {
+    delete (window as unknown as { desktop?: unknown }).desktop;
+  });
+
+  it('downloads a response as Markdown and as a standalone HTML document', async () => {
+    const createObjectURL = vi.fn(() => 'blob:response');
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const read = (blob: Blob) => new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(blob);
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(<SessionHistoryPane sessionId="s1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Improve the header/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download response as Markdown' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download response as HTML' }));
+    expect(click).toHaveBeenCalledTimes(2);
+    const [markdown, html] = createObjectURL.mock.calls.map((call) => (call as unknown as [Blob])[0]);
+    expect(markdown.type).toBe('text/markdown;charset=utf-8');
+    expect(await read(markdown)).toBe('Added **keyboard navigation** to the toolbar.');
+    expect(html.type).toBe('text/html;charset=utf-8');
+    expect(await read(html)).toContain('<strong>keyboard navigation</strong>');
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:response');
+    expect(document.querySelector('a[download]')).toBeNull();
+    click.mockRestore();
+    Reflect.deleteProperty(URL, 'createObjectURL');
+    Reflect.deleteProperty(URL, 'revokeObjectURL');
+  });
+
+  it('reports an unavailable clipboard and ignores a copy that settles after closing', async () => {
+    let settle!: (value: unknown) => void;
+    const copy = vi.fn()
+      .mockResolvedValueOnce({ ok: false, error: 'too-large', writeState: 'not-written' })
+      .mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+    (window as unknown as { desktop: unknown }).desktop = { copyText: copy };
+    render(<SessionHistoryPane sessionId="s1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Fix the checkout bug/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy response as Markdown' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not copy: Clipboard unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy response as Markdown' }));
+    await waitFor(() => expect(copy).toHaveBeenCalledTimes(2));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(async () => { settle({ ok: true }); });
+    expect(screen.queryByText('Copied')).toBeNull();
+  });
+
+  it('shows placeholders for a turn whose prompt and response are still being saved', async () => {
+    api.listSessionPrompts.mockResolvedValue([{ ...prompt(0, ''), at: '', pending: true }]);
+    render(<SessionHistoryPane sessionId="s1" />);
+    const row = await screen.findByRole('button', { name: /Working on your latest prompt…/ });
+    fireEvent.click(row);
+    const dialog = screen.getByRole('dialog', { name: 'Prompt & response' });
+    expect(dialog).toHaveTextContent('The prompt is still being saved…');
+    expect(dialog).toHaveTextContent('The response is still being saved…');
+    expect(dialog).toHaveTextContent('Still being saved');
+  });
+
+  it('keeps showing the selected turn when a refresh no longer contains it', async () => {
+    vi.useFakeTimers();
+    api.listSessionPrompts.mockResolvedValue([prompt(0, 'Old request', 'Old answer')]);
+    render(<SessionHistoryPane sessionId="s1" />);
+    await act(async () => {});
+    fireEvent.click(screen.getByTitle('Open full prompt and response'));
+    api.listSessionPrompts.mockResolvedValue([{ ...prompt(0, 'Different request', 'Other'), at: '2026-10-17T10:00:00Z' }]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.getByRole('dialog', { name: 'Prompt & response' })).toHaveTextContent('Old answer');
+  });
+
+  it('titles an HTML export generically when the prompt text is unavailable', async () => {
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:untitled');
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    api.listSessionPrompts.mockResolvedValue([prompt(0, '', 'Bare answer')]);
+    render(<SessionHistoryPane sessionId="s1" />);
+    fireEvent.click(await screen.findByRole('button', { name: /Working on your latest prompt/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download response as HTML' }));
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(createObjectURL.mock.calls[0]![0]);
+    });
+    expect(text).toContain('<title>Response</title>');
+    click.mockRestore();
+    Reflect.deleteProperty(URL, 'createObjectURL');
+    Reflect.deleteProperty(URL, 'revokeObjectURL');
+  });
+
+  it('closes the full-screen history with its close control', async () => {
+    render(<SessionHistoryPane sessionId="s1" />);
+    await screen.findByText('Fix the checkout bug');
+    fireEvent.click(screen.getByRole('button', { name: 'Open prompt history full screen' }));
+    const dialog = screen.getByRole('dialog', { name: 'Prompt history' });
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Prompt history' })).toBeNull());
+  });
+});

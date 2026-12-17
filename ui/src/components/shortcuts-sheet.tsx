@@ -24,11 +24,7 @@ export function ShortcutsSheet({ open, bindings, onClose }: ShortcutsSheetProps)
     if (!open) {
       return undefined;
     }
-    const panel = panelRef.current;
-    if (!panel) {
-      return undefined;
-    }
-    return attachDialogFocusOwnership(panel);
+    return attachDialogFocusOwnership(panelRef.current!);
   }, [open]);
 
   if (!open) {

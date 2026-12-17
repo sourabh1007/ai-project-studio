@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { Button } from '../../components/ui.js';
+import { TransientNotice } from '../../components/transient-notice.js';
 import {
   deriveAgencyUpdateToast,
   isAgencyUpgradeTerminal,
@@ -54,6 +55,7 @@ export function AgencyUpdatePopup() {
   }
 
   return (
+    <TransientNotice signature={toast.headline} onExpire={() => setDismissed(true)}>
     <div className="agency-update-popup" role="status" aria-live="polite">
       <div className="agency-update-popup-main">
         <span className="agency-update-popup-title">{toast.headline}</span>
@@ -67,5 +69,6 @@ export function AgencyUpdatePopup() {
         Dismiss
       </Button>
     </div>
+    </TransientNotice>
   );
 }

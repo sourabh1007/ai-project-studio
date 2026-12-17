@@ -81,3 +81,16 @@ describe('warmViewsWhenIdle', () => {
     expect(second).not.toHaveBeenCalled();
   });
 });
+
+it('cancels a pending timer-based idle warm-up', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestIdleCallback', undefined);
+  const first = vi.fn(async () => undefined);
+  const second = vi.fn(async () => undefined);
+  const cancel = warmViewsWhenIdle([first, second], 10);
+  await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+  expect(first).toHaveBeenCalledTimes(1);
+  cancel();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+  expect(second).not.toHaveBeenCalled();
+});

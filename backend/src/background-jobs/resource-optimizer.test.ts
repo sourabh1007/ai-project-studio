@@ -79,4 +79,55 @@ describe('safe automatic resource optimization', () => {
     state = 'unknown'; sessions.push({ state: 'idle', startedAt: 0, lastActiveAt: null });
     optimizer.run(); expect(size).toBe(1);
   });
+  it('sheds one warm metasession per memory check down to one, then restores the saved size after recovery', () => {
+    let size = 4;
+    let low = true;
+    const pool = {
+      stats: () => ({ size, sessions: Array.from({ length: size }, (_, index) => ({
+        state: index === 0 ? 'busy' : 'idle', startedAt: 0, lastActiveAt: 0,
+      })) }),
+      resize: vi.fn((next: number) => { size = next; }),
+    };
+    const onShed = vi.fn();
+    const optimizer = createResourceOptimizer({
+      now: () => 0, idleWorkerMs: 100, resources: () => ({ status: 'normal', reasons: [] }) as unknown as ResourceSnapshot,
+      pools: () => [pool], clearUnusedCaches: vi.fn(), onShed,
+      memory: () => ({ freeMemoryMb: low ? 300 : 2000, minFreeMemoryMb: 768, low }),
+    });
+    expect(optimizer.shed()).toBe(true);
+    expect(size).toBe(3);
+    expect(onShed).toHaveBeenLastCalledWith({ freeMemoryMb: 300, minFreeMemoryMb: 768, from: 4, to: 3 });
+    optimizer.shed(); optimizer.shed(); optimizer.shed();
+    expect(size).toBe(1);
+    expect(onShed).toHaveBeenCalledTimes(3);
+    optimizer.demand();
+    expect(size).toBe(1);
+    low = false;
+    expect(optimizer.shed()).toBe(false);
+    optimizer.demand();
+    expect(size).toBe(4);
+  });
+  it('restores a user resize made during a crunch and does nothing when memory is not measured', () => {
+    let size = 3;
+    const pool = {
+      stats: () => ({ size, sessions: Array.from({ length: size }, () => ({ state: 'idle', startedAt: 0, lastActiveAt: 0 })) }),
+      resize: vi.fn((next: number) => { size = next; }),
+    };
+    let low = true;
+    const optimizer = createResourceOptimizer({
+      now: () => 0, idleWorkerMs: 100, resources: () => ({ status: 'normal', reasons: [] }) as unknown as ResourceSnapshot,
+      pools: () => [pool], clearUnusedCaches: vi.fn(),
+      memory: () => ({ freeMemoryMb: 10, minFreeMemoryMb: 768, low }),
+    });
+    optimizer.shed(); expect(size).toBe(2);
+    size = 6;
+    optimizer.shed(); expect(size).toBe(5);
+    low = false; optimizer.demand(); expect(size).toBe(6);
+    const unmeasured = createResourceOptimizer({
+      now: () => 0, idleWorkerMs: 100, resources: () => ({ status: 'normal', reasons: [] }) as unknown as ResourceSnapshot,
+      pools: () => [pool], clearUnusedCaches: vi.fn(),
+    });
+    expect(unmeasured.shed()).toBe(false);
+    expect(size).toBe(6);
+  });
 });

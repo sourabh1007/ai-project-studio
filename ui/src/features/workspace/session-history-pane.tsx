@@ -128,10 +128,12 @@ function StatusIcon({ prompt, showLabel = true }: { prompt: SessionPrompt; showL
  */
 function ResponseToolbar({
   prompt,
+  response,
   fullscreen,
   onToggleFullscreen,
 }: {
   prompt: SessionPrompt;
+  response: string;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
 }) {
@@ -143,7 +145,6 @@ function ResponseToolbar({
     mounted.current = true;
     return () => { mounted.current = false; clearTimeout(copyTimer.current); };
   }, []);
-  const response = prompt.response ?? '';
 
   const copy = () => {
     setCopyError(null);
@@ -281,6 +282,7 @@ function PromptDetail({ prompt, onClose }: { prompt: SessionPrompt; onClose: () 
             {prompt.response && (
               <ResponseToolbar
                 prompt={prompt}
+                response={prompt.response}
                 fullscreen={fullscreen}
                 onToggleFullscreen={() => setFullscreen((value) => !value)}
               />

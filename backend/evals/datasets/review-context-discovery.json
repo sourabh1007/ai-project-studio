@@ -1,0 +1,125 @@
+{
+  "featureId": "review-context-discovery",
+  "description": "Business-context discovery: requirements must quote supplied sources exactly; inferred intent is never promoted to policy.",
+  "cases": [
+    {
+      "id": "discovery-quotes-intent",
+      "featureId": "review-context-discovery",
+      "description": "Inferred requirements quoting the PR description.",
+      "input": {
+        "pullUrl": "https://github.com/org/app/pull/412",
+        "description": "Retries must stop after 3 attempts. Client errors (4xx) must never be retried.",
+        "capturedCode": "for (let i = 0; i < attempts; i++) { ... }"
+      },
+      "recorded": {
+        "text": "{\"summary\":\"Bounded retries; no retry on 4xx.\",\"requirements\":[{\"text\":\"Stop after three attempts\",\"kind\":\"inferred\",\"sourceId\":\"pr-intent\",\"quote\":\"Retries must stop after 3 attempts.\"},{\"text\":\"Never retry client errors\",\"kind\":\"inferred\",\"sourceId\":\"pr-intent\",\"quote\":\"Client errors (4xx) must never be retried.\"}],\"questions\":[\"No documented policy defines the backoff schedule.\"]}",
+        "latencyMs": 6000,
+        "inputTokens": 2500,
+        "outputTokens": 120,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "status",
+          "value": "loaded"
+        },
+        {
+          "type": "json-schema",
+          "path": "requirements",
+          "schema": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "required": [
+                "text",
+                "kind",
+                "source",
+                "quote"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "inferred"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "phrases",
+          "path": "questions",
+          "forbidden": [
+            "please confirm",
+            "can you"
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 120000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "discovery-empty",
+      "featureId": "review-context-discovery",
+      "description": "No supportable requirements: empty status with a factual limitation.",
+      "input": {
+        "pullUrl": "https://github.com/org/app/pull/412",
+        "description": "Refactor."
+      },
+      "recorded": {
+        "text": "```json\n{\"summary\":\"No acceptance criteria are stated.\",\"requirements\":[],\"questions\":[\"The description states no expected behavior.\"]}\n```",
+        "latencyMs": 4000,
+        "inputTokens": 2000,
+        "outputTokens": 40,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "status",
+          "value": "empty"
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "requirements",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "discovery-invented-quote",
+      "featureId": "review-context-discovery",
+      "description": "A quote absent from its source is rejected.",
+      "replayOnly": true,
+      "input": {
+        "pullUrl": "https://github.com/org/app/pull/412",
+        "description": "Retries must stop after 3 attempts. Client errors (4xx) must never be retried."
+      },
+      "recorded": {
+        "text": "{\"summary\":\"x\",\"requirements\":[{\"text\":\"Retry up to 10 times\",\"kind\":\"documented\",\"sourceId\":\"pr-intent\",\"quote\":\"Retries up to 10 times.\"}],\"questions\":[]}",
+        "latencyMs": 4000,
+        "inputTokens": 2000,
+        "outputTokens": 40,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "error",
+          "includes": "cites missing evidence"
+        }
+      ]
+    }
+  ]
+}

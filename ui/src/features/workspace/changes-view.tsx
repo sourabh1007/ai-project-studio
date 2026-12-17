@@ -24,12 +24,13 @@ interface HunkGroupProps {
   diffType: 'add' | 'delete' | 'modify';
   busyHunk: string | null;
   actions: Array<{ action: WorkingChangeAction; label: string; title: string }>;
-  onAction: (hunk: WorkingHunk, action: WorkingChangeAction) => void;
+  /** Omitted for read-only diffs, which offer no actions. */
+  onAction?: (hunk: WorkingHunk, action: WorkingChangeAction) => void;
 }
 
 /** One set of hunks rendered by react-diff-view, with actions on each hunk header. */
 export function HunkGroup({ title, path, hunks, viewType, diffType, busyHunk, actions, onAction }: HunkGroupProps) {
-  const parsed = useMemo<HunkData[]>(() => parseDiff(unifiedText(path, hunks))[0]?.hunks ?? [], [path, hunks]);
+  const parsed = useMemo<HunkData[]>(() => parseDiff(unifiedText(path, hunks))[0].hunks, [path, hunks]);
   const tokens = useMemo(() => {
     if (parsed.length === 0 || changedLineCount(hunks) > MAX_MARKED_LINES) return null;
     return tokenize(parsed, { highlight: false, enhancers: [markEdits(parsed, { type: 'block' })] });
@@ -49,7 +50,7 @@ export function HunkGroup({ title, path, hunks, viewType, diffType, busyHunk, ac
                   {busyHunk === source.id ? <Spinner size={13} label="Applying" showLabel={false} /> : actions.map((item) => (
                     <button key={item.action} type="button" className={`changes-hunk-btn is-${item.action}`} title={item.title}
                       disabled={busyHunk !== null}
-                      aria-label={`${item.label} change at ${source.header}`} onClick={() => onAction(source, item.action)}>
+                      aria-label={`${item.label} change at ${source.header}`} onClick={() => onAction?.(source, item.action)}>
                       {item.action === 'stage' ? <CheckIcon size={12} /> : item.action === 'revert' ? <RefreshIcon size={12} /> : <UndoIcon size={12} />}
                       {item.label}
                     </button>
@@ -100,7 +101,6 @@ export function FileDiffPanel({ sessionId, path, revision, onChanged }: {
   const documentView = useMemo(() => (doc ? documentHunks(doc.before, doc.after) : null), [doc]);
 
   const act = async (run: () => Promise<{ diff: WorkingFileDiff }>, busyId: string) => {
-    if (busyHunk !== null) return;
     epoch.current += 1;
     setBusyHunk(busyId);
     setNotice(null);
@@ -155,7 +155,7 @@ export function FileDiffPanel({ sessionId, path, revision, onChanged }: {
         {diff.binary && !documentView && <p className="changes-empty">Binary file changed. Accept or revert the whole file.</p>}
         {documentView && (documentView.length > 0
           ? <HunkGroup title="Document text" path={path} hunks={documentView} viewType={viewType} diffType={diffType}
-            busyHunk={null} actions={[]} onAction={() => undefined} />
+            busyHunk={null} actions={[]} />
           : <p className="changes-empty">The document's text is unchanged (only formatting or embedded content changed).</p>)}
         <HunkGroup title="Changes" path={path} hunks={diff.unstaged} viewType={viewType} diffType={diffType} busyHunk={busyHunk}
           actions={hunkActions ? [
@@ -175,8 +175,8 @@ export function FileDiffPanel({ sessionId, path, revision, onChanged }: {
 }
 
 /** What the list knows about a file; the open diff reloads when it changes. */
-export function fileSignature(file: object | undefined): string {
-  return file ? JSON.stringify(file) : '';
+export function fileSignature(file: object): string {
+  return JSON.stringify(file);
 }
 
 /**
@@ -194,7 +194,8 @@ export function ChangesView({ session, path, onSelectPath, liveSignal = 0 }: {
   const changes = useWorkingChanges(session.id, { active: true, scanUntracked, signal: liveSignal });
   const actions = useFileActions(session.id, changes.refresh);
   const files = changes.data?.files ?? [];
-  const selected = path && files.some((file) => file.path === path) ? path : files[0]?.path ?? null;
+  const selectedFile = files.find((file) => file.path === path) ?? files[0];
+  const selected = selectedFile?.path ?? null;
   const staged = files.filter((file) => file.staged).length;
   const [manualRefresh, setManualRefresh] = useState(0);
   const refresh = () => { setManualRefresh((value) => value + 1); changes.refresh(); };
@@ -230,8 +231,8 @@ export function ChangesView({ session, path, onSelectPath, liveSignal = 0 }: {
         <CommitBox sessionId={session.id} staged={staged} onCommitted={changes.refresh} />
       </aside>
       <div className="changes-view-diff">
-        {selected
-          ? <FileDiffPanel key={selected} sessionId={session.id} path={selected} revision={`${manualRefresh}:${fileSignature(files.find((file) => file.path === selected))}`} onChanged={changes.refresh} />
+        {selectedFile
+          ? <FileDiffPanel key={selectedFile.path} sessionId={session.id} path={selectedFile.path} revision={`${manualRefresh}:${fileSignature(selectedFile)}`} onChanged={changes.refresh} />
           : <div className="changes-diff-empty"><p className="changes-empty">Nothing to review. Changes the session makes appear here.</p></div>}
       </div>
     </div>

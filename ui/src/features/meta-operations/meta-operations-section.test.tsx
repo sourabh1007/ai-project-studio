@@ -160,6 +160,73 @@ describe('saved AI operation result viewer', () => {
     expect(await screen.findByRole('button', { name: 'embedded-operation' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Refresh operations' })).toBeDefined();
     expect(screen.getByRole('group', { name: 'Filter operations by state' })).toHaveTextContent('1 running');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh operations' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('operation card metadata', () => {
+  it('summarizes age, duration, session, model and tokens in plain language', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-01T12:00:00.000Z'));
+    try {
+      const at = (offsetMs: number) => new Date(Date.parse('2026-06-01T12:00:00.000Z') - offsetMs).toISOString();
+      const span = (seconds: number) => ({ startedAt: '2026-06-01T00:00:00.000Z', finishedAt: new Date(Date.parse('2026-06-01T00:00:00.000Z') + seconds * 1000).toISOString() });
+      const ops = [
+        operation('now', { label: 'Now', finishedAt: at(1_000), startedAt: at(1_200), providerSessionId: 'abcdefghijklmnop',
+          resolvedModel: 'gpt-5', usage: { inputTokens: 12, outputTokens: null, nanoAiu: null, credits: null } }),
+        operation('mins', { label: 'Minutes', startedAt: at(330_000), finishedAt: at(300_000), updatedAt: 'x', transport: 'cold' as never,
+          providerSessionId: null, sessionId: 'short', usage: { inputTokens: null, outputTokens: 4, nanoAiu: null, credits: null } }),
+        operation('hours', { label: 'Hours', ...span(90), finishedAt: null, updatedAt: at(3 * 3_600_000), state: 'failed', errorMessage: 'Boom' }),
+        operation('days', { label: 'Days', ...span(120), finishedAt: null, updatedAt: null as never, createdAt: at(4 * 86_400_000), providerSessionId: null, sessionId: null, sessionIds: [] }),
+        operation('old', { label: 'Old', finishedAt: at(90 * 86_400_000), startedAt: null }),
+        operation('hour-span', { label: 'Hour span', ...span(3600) }),
+        operation('two-mins', { label: 'Two minutes', ...span(120) }),
+        operation('undated', { label: 'Undated', finishedAt: null, updatedAt: null as never, createdAt: '' }),
+        operation('long-span', { label: 'Long span', ...span(3660) }),
+        operation('backwards', { label: 'Backwards', startedAt: '2026-06-01T00:00:10.000Z', finishedAt: '2026-06-01T00:00:00.000Z' }),
+        operation('bad', { label: 'Bad', startedAt: 'nope', finishedAt: '2026-06-01T00:00:00.000Z' }),
+        operation('state-pending', { label: null, purpose: null, state: 'pending', errorMessage: 'Waiting', ...span(0.2) }),
+      ];
+      setup(async (url) => url.endsWith('/hours')
+        ? response({ ...ops[2], ...span(90), resultText: 'r', usage: { inputTokens: 1, outputTokens: 1, nanoAiu: 1, credits: 2 } })
+        : url.endsWith('/undated') ? response(ops.find((op) => op.operationId === 'undated'))
+        : response(page(...ops)));
+      const card = async (name: string) => (await screen.findByRole('button', { name })).closest('li')!;
+      expect(within(await card('Now')).getByText('just now')).toBeDefined();
+      expect(within(await card('Now')).getByText('abcdefgh…')).toHaveAttribute('title', 'abcdefghijklmnop');
+      expect(within(await card('Now')).getByText('gpt-5')).toBeDefined();
+      expect(within(await card('Now')).getByText('12 in / 0 out')).toBeDefined();
+      expect(within(await card('Minutes')).getByText('5m ago')).toBeDefined();
+      expect(within(await card('Minutes')).getByText('Session')).toBeDefined();
+      expect(within(await card('Minutes')).getByText('30s')).toBeDefined();
+      expect(within(await card('Minutes')).getByText('0 in / 4 out')).toBeDefined();
+      expect(within(await card('Hours')).getByText('3h ago')).toBeDefined();
+      expect(within(await card('Hours')).getByText('Error: Boom')).toBeDefined();
+      expect(within(await card('Days')).getByText('4d ago')).toBeDefined();
+      expect(within(await card('Days')).queryByText('Metasession')).toBeNull();
+      expect(within(await card('Old')).getByText(new Date(Date.parse(at(90 * 86_400_000))).toLocaleDateString())).toBeDefined();
+      expect(within(await card('Hour span')).getByText('1h')).toBeDefined();
+      expect(within(await card('Two minutes')).getByText('2m')).toBeDefined();
+      expect((await card('Undated')).querySelector('time')).toBeNull();
+      expect(within(await card('Long span')).getByText('1h 1m')).toBeDefined();
+      expect(within(await card('Backwards')).queryByText('Time taken')).toBeNull();
+      expect(within(await card('Bad')).queryByText('Time taken')).toBeNull();
+      const pending = await card('state-pending');
+      expect(within(pending).getByText('<1s')).toBeDefined();
+      expect(within(pending).getByText('Interrupted: Waiting')).toBeDefined();
+      fireEvent.click(screen.getByRole('button', { name: 'Hours' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Hours' });
+      expect(await within(dialog).findByText('2 credits')).toBeDefined();
+      expect(within(dialog).getByText('1m 30s')).toBeDefined();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close saved operation' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Undated' }));
+      const undated = await screen.findByRole('dialog', { name: 'Undated' });
+      await within(undated).findByText('Saved result');
+      expect(within(undated).queryByText('Time taken')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

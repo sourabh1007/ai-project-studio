@@ -88,4 +88,21 @@ describe('AgencyUpdatePopup', () => {
     await flush();
     expect(container.firstChild).toBeNull();
   });
+
+  it('retires itself after the notice period', async () => {
+    mount(async () => ({ installed: true, upgrade: { phase: 'done', updated: true, version: '1.1.0' } }));
+    await flush();
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    await act(async () => { vi.advanceTimersByTime(400); });
+    expect(screen.queryByText('Agency CLI updated')).toBeNull();
+  });
+
+  it('ignores a status that arrives after closing', async () => {
+    let resolve!: (status: AgencyStatus) => void;
+    const { status, unmount } = mount(() => new Promise<AgencyStatus>((done) => { resolve = done; }));
+    unmount();
+    await act(async () => { resolve({ installed: true, upgrade: { phase: 'upgrading' } }); });
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(status).toHaveBeenCalledOnce();
+  });
 });

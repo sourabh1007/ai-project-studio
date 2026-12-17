@@ -86,8 +86,8 @@ export function RetainedImagesSection({
 
   const remove = async () => {
     if (!bridge || busy.current || !snapshot || selected.size === 0) return;
+    // Selection is cleared whenever the snapshot changes, so it only holds listed IDs.
     const ids = snapshot.items.filter((item) => selected.has(item.id)).map((item) => item.id);
-    if (!ids.length) return;
     const request = ++version.current;
     busy.current = true;
     setPending('deleting');

@@ -133,4 +133,17 @@ describe('useDraft', () => {
     expect(editor.value).toBe('my edit');
     expect(getByTestId('dirty').textContent).toBe('true');
   });
+
+  it('drops the stored draft when edited back to the base or cleared after a save', () => {
+    const { result } = renderHook(() => useDraft('ctx-clear', 'base'));
+    act(() => result.current.setValue('edited'));
+    expect(window.localStorage.getItem('ctx-clear')).toContain('edited');
+    act(() => result.current.setValue('base'));
+    expect(window.localStorage.getItem('ctx-clear')).toBe('null');
+    act(() => result.current.setValue('again'));
+    act(() => result.current.clear());
+    expect(result.current.value).toBe('again');
+    expect(result.current.restored).toBe(false);
+    expect(window.localStorage.getItem('ctx-clear')).toBe('null');
+  });
 });

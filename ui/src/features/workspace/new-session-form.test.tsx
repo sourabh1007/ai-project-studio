@@ -20,6 +20,22 @@ function mount(selectionRequired = false, unavailable = false) {
 }
 
 afterEach(cleanup);
+describe('New session layout', () => {
+  it('closes from the header button without creating a session', async () => {
+    const api = createApiClient();
+    vi.spyOn(api, 'getProviderBootstrap').mockResolvedValue({
+      defaultProvider: 'copilot', selectionRequired: false, providers: [{ id: 'copilot', installed: true }],
+    });
+    const create = vi.spyOn(api, 'createTerminalSession');
+    const onCancel = vi.fn();
+    render(<ApiProvider value={api}><NewSessionForm featureId="feature" onCreated={vi.fn()} onCancel={onCancel} /></ApiProvider>);
+    expect(await screen.findByLabelText('CLI: Copilot')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'New session' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close new session' }));
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+  });
+});
 describe('New session active CLI', () => {
   it('only allows the persisted active installed CLI and displays backend rejection', async () => {
     const h = mount();
@@ -81,7 +97,7 @@ describe('New session active CLI', () => {
       mode: 'administrator', supported: true, reason: null, switching: false, needsConsent: false,
     });
     await ready();
-    expect(screen.getByText('CLI: agency')).toBeInTheDocument();
+    expect(screen.getByLabelText('CLI: Agency')).toBeInTheDocument();
     expect(h.create).not.toHaveBeenCalled();
     expect(permission).not.toHaveBeenCalled();
     expect(promptBox()).toHaveValue('keep my task');
@@ -160,7 +176,7 @@ describe('Clean session creation', () => {
     const signOut = vi.spyOn(h.api, 'githubSignOut');
     h.create.mockResolvedValue(made);
     await ready();
-    expect(screen.getByText('CLI: copilot')).toBeInTheDocument();
+    expect(screen.getByLabelText('CLI: Copilot')).toBeInTheDocument();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(screen.queryByText(/GitHub account/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Choose active CLI' })).not.toBeInTheDocument();
@@ -222,7 +238,7 @@ describe('New session administrator consent', () => {
     vi.mocked(h.api.getProviderBootstrap).mockResolvedValue(other);
     act(() => announceProvider(other));
     await screen.findByText(/This session belongs to copilot/);
-    expect(screen.getByText('CLI: copilot')).toBeInTheDocument();
+    expect(screen.getByLabelText('CLI: Copilot')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled();
     expect(permission).toHaveBeenCalledTimes(1);
     const restored = {
@@ -385,5 +401,28 @@ describe('New session durable operation key', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/nothing was created/);
     expect(h.create).not.toHaveBeenCalled();
     vi.restoreAllMocks();
+  });
+});
+
+describe('New session edge cases', () => {
+  it('shows the macOS shortcut and reports non-Error start failures', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    const h = mountForm();
+    expect(screen.getByText('⌘')).toBeInTheDocument();
+    h.create.mockRejectedValue('quota reached');
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Open session' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('quota reached');
+    platform.mockRestore();
+  });
+
+  it('offers no CLI when the bootstrap omits its provider list', async () => {
+    const api = createApiClient();
+    vi.spyOn(api, 'getProviderBootstrap').mockResolvedValue({ defaultProvider: 'copilot', selectionRequired: false } as never);
+    render(<ApiProvider value={api}><NewSessionForm featureId="feature" onCreated={vi.fn()} onCancel={vi.fn()} /></ApiProvider>);
+    await waitFor(() => expect(api.getProviderBootstrap).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByLabelText('CLI: Copilot')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open session' })).toBeDisabled();
   });
 });

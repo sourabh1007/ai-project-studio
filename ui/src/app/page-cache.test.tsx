@@ -88,3 +88,31 @@ it('pauses hidden-page reads and resumes once without clearing visible data', as
   expect(loader).toHaveBeenCalledTimes(2);
   expect(result.current.data).toBe('Explorer snapshot');
 });
+
+it('ignores saves and invalidations without a provider or key', () => {
+  const { result } = renderHook(() => usePageSnapshot<string>());
+  act(() => { result.current[1]('value'); result.current[2](); });
+  expect(result.current[0]).toBeNull();
+  const scope = {};
+  const keyed = renderHook(() => usePageSnapshot<string>(), {
+    wrapper: ({ children }) => <PageCacheProvider scope={scope}>{children}</PageCacheProvider>,
+  });
+  act(() => { keyed.result.current[1]('value'); keyed.result.current[2](); });
+  expect(keyed.result.current[0]).toBeNull();
+});
+
+it('invalidates a keyed snapshot so the next mount loads fresh', () => {
+  const scope = {};
+  let api!: ReturnType<typeof usePageSnapshot<string>>;
+  function Probe() { api = usePageSnapshot<string>('k'); return null; }
+  const view = render(<PageCacheProvider scope={scope}><Probe key="1" /></PageCacheProvider>);
+  act(() => api[1]('saved'));
+  view.rerender(<PageCacheProvider scope={scope}><Probe key="2" /></PageCacheProvider>);
+  expect(api[0]).toBe('saved');
+  act(() => api[2]());
+  view.rerender(<PageCacheProvider scope={scope}><Probe key="3" /></PageCacheProvider>);
+  expect(api[0]).toBeNull();
+  const orphan = renderHook(() => usePageSnapshot<string>('k'));
+  act(() => orphan.result.current[2]());
+  expect(orphan.result.current[0]).toBeNull();
+});

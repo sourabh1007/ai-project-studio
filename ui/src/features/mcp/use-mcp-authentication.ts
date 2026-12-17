@@ -14,7 +14,6 @@ export function useMcpAuthentication(providerId: string, serverName: string, cal
   const [expired, setExpired] = useState(false);
   const current = useRef<McpAuthenticationJob | null>(null);
   const epoch = useRef(0);
-  const locked = useRef(false);
   const handlers = useRef(callbacks);
   handlers.current = callbacks;
 
@@ -22,7 +21,6 @@ export function useMcpAuthentication(providerId: string, serverName: string, cal
     setJob(null);
     setError(null);
     setBusy(false);
-    locked.current = false;
     return () => {
       epoch.current += 1;
       const pending = current.current;
@@ -79,8 +77,6 @@ export function useMcpAuthentication(providerId: string, serverName: string, cal
   }, [api, providerId, serverName, job, busy, error, accept]);
 
   async function start() {
-    if (locked.current || current.current?.status === 'pending') return;
-    locked.current = true;
     const request = ++epoch.current;
     setBusy(true);
     setError(null);
@@ -101,16 +97,14 @@ export function useMcpAuthentication(providerId: string, serverName: string, cal
       if (epoch.current === request) setError(`${err instanceof Error ? err.message : String(err)}. Sign-in was not confirmed; a server-side attempt may remain until cleanup is confirmed.`);
     } finally {
       if (epoch.current === request) {
-        locked.current = false;
         setBusy(false);
       }
     }
   }
 
   async function cancel() {
-    const pending = current.current;
-    if (locked.current || pending?.status !== 'pending') return;
-    locked.current = true;
+    // Only reachable from the Cancel button, which is shown for an idle pending job.
+    const pending = current.current!;
     const request = ++epoch.current;
     setBusy(true);
     setError(null);
@@ -121,7 +115,6 @@ export function useMcpAuthentication(providerId: string, serverName: string, cal
       if (epoch.current === request) setError(`Cancellation was not confirmed: ${err instanceof Error ? err.message : String(err)}. Backend capacity may remain reserved until cleanup is confirmed.`);
     } finally {
       if (epoch.current === request) {
-        locked.current = false;
         setBusy(false);
       }
     }

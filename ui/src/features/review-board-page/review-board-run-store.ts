@@ -627,8 +627,8 @@ export class ReviewBoardRunStore {
     const rec = this.record(featureId);
     if (!rec.state.running) return this.load(featureId, api);
     if (rec.livePromise) return rec.livePromise;
-    const captured = rec.state.board;
-    if (!captured) return;
+    // A running review always has a board; removal resets running state.
+    const captured = rec.state.board!;
     const runToken = rec.runToken;
     const loadToken = rec.loadToken;
     rec.livePromise = (async () => {
@@ -798,7 +798,6 @@ export class ReviewBoardRunStore {
         });
         await new Promise((r) => setTimeout(r, PREP_POLL_MS));
       }
-      if (isStale()) return false;
       this.setPrep(featureId, IDLE_PREP);
       return true;
     } catch (error) {
@@ -859,7 +858,8 @@ export class ReviewBoardRunStore {
     } finally {
       if (rec.timingToken === token) {
         this.update(featureId, (prev) => ({
-          ...prev, timing: prev.timing ? { ...prev.timing, finishedAt: Date.now() } : null,
+          // Only reset/removal clear timing, and both supersede this token.
+          ...prev, timing: { ...prev.timing!, finishedAt: Date.now() },
         }));
         if (!rec.controller?.signal.aborted) {
           try { await api.settleReviewBoardQueue?.(featureId); }
@@ -971,13 +971,11 @@ export class ReviewBoardRunStore {
         const result = event.analysis;
         this.update(featureId, (prev) => ({
           ...prev,
-          board: prev.board
-            ? {
-              ...mergeAnalyzedPerspective(prev.board, result.perspective),
-              analyses: { ...prev.board.analyses, [result.perspectiveId]: result },
-              uniqueFindings: undefined,
-            }
-            : prev.board,
+          board: {
+            ...mergeAnalyzedPerspective(prev.board!, result.perspective),
+            analyses: { ...prev.board!.analyses, [result.perspectiveId]: result },
+            uniqueFindings: undefined,
+          },
         }));
         this.setProgress(featureId, result.perspectiveId, {
           status: result.skipped ? 'skipped' : 'done',
@@ -1039,9 +1037,8 @@ export class ReviewBoardRunStore {
           this.setProgress(featureId, id, {
             ...progress,
             status: 'error',
-            error: controller.signal.aborted
-              ? 'Review cancelled before this perspective completed.'
-              : 'The review stream ended without a result for this perspective. Retry the review.',
+            // Cancelling always supersedes this run, so a live run was not aborted.
+            error: 'The review stream ended without a result for this perspective. Retry the review.',
           });
         }
       }
@@ -1075,9 +1072,8 @@ export class ReviewBoardRunStore {
       clearPerspectivesReviewed(prev, [perspectiveId]),
     );
 
-    const controller = rec.controller?.signal.aborted
-      ? new AbortController()
-      : (rec.controller ?? new AbortController());
+    // Every path that aborts a controller also replaces or supersedes it.
+    const controller = rec.controller ?? new AbortController();
     rec.controller = controller;
     const token = rec.runToken;
     const isStale = () => this.record(featureId).runToken !== token;
@@ -1126,10 +1122,8 @@ export class ReviewBoardRunStore {
       if (!isStale()) {
         this.update(featureId, (prev) => ({
           ...prev,
-          board: prev.board
-            ? { ...mergeAnalyzedPerspective(prev.board, result.perspective),
-              analyses: { ...prev.board.analyses, [result.perspectiveId]: result }, uniqueFindings: undefined }
-            : prev.board,
+          board: { ...mergeAnalyzedPerspective(prev.board!, result.perspective),
+            analyses: { ...prev.board!.analyses, [result.perspectiveId]: result }, uniqueFindings: undefined },
         }));
         this.setProgress(featureId, perspectiveId, {
           status: result.skipped ? 'skipped' : 'done',
@@ -1188,9 +1182,8 @@ export class ReviewBoardRunStore {
     }
     if (!rec.state.running && !(await this.takeLatest(featureId, api, false))) return;
 
-    const controller = rec.controller?.signal.aborted
-      ? new AbortController()
-      : (rec.controller ?? new AbortController());
+    // Every path that aborts a controller also replaces or supersedes it.
+    const controller = rec.controller ?? new AbortController();
     rec.controller = controller;
     const token = rec.runToken;
     const isStale = () => this.record(featureId).runToken !== token;
@@ -1220,8 +1213,8 @@ export class ReviewBoardRunStore {
     await mapWithDynamicConcurrency(
       failed,
       this.concurrencyGetter(api),
+      // The worker checks cancellation immediately before starting each item.
       async (id) => {
-      if (isStale()) return;
       try {
         const result = await runWithRetry(
           async (attempt) => {
@@ -1251,10 +1244,8 @@ export class ReviewBoardRunStore {
         if (isStale()) return;
         this.update(featureId, (prev) => ({
           ...prev,
-          board: prev.board
-            ? { ...mergeAnalyzedPerspective(prev.board, result.perspective),
-              analyses: { ...prev.board.analyses, [result.perspectiveId]: result }, uniqueFindings: undefined }
-            : prev.board,
+          board: { ...mergeAnalyzedPerspective(prev.board!, result.perspective),
+            analyses: { ...prev.board!.analyses, [result.perspectiveId]: result }, uniqueFindings: undefined },
         }));
         this.setProgress(featureId, id, {
           status: result.skipped ? 'skipped' : 'done',
@@ -1307,7 +1298,7 @@ export class ReviewBoardRunStore {
     if (!rec.state.board || !existing) return;
     this.update(featureId, (prev) => ({
       ...prev,
-      board: prev.board ? applyAgentRatingChange(prev.board, change) : prev.board,
+      board: applyAgentRatingChange(prev.board!, change),
       progress: {
         ...prev.progress,
         [change.perspectiveId]: {

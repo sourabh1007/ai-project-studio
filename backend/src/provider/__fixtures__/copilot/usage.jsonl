@@ -1,0 +1,7 @@
+{"id":101,"session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","model":"gpt-5.4","input_tokens":1200,"output_tokens":340,"reasoning_tokens":64,"total_nano_aiu":1000000000,"request_multiplier":1,"created_at":"2026-12-01T10:00:01.000Z","parent_tool_call_id":null}
+{"id":102,"session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","model":"gpt-5.4-mini","input_tokens":800,"output_tokens":90,"reasoning_tokens":0,"total_nano_aiu":330000000,"request_multiplier":0.33,"created_at":"2026-12-01T10:00:03.000Z","parent_tool_call_id":"call_subagent_1"}
+{"id":103,"session_id":"0a1b2c3d-0000-4000-8000-000000000001","model":"gpt-5.4","input_tokens":10,"output_tokens":1,"reasoning_tokens":0,"total_nano_aiu":1000000000,"request_multiplier":1,"created_at":"2026-12-01T10:00:04.000Z","parent_tool_call_id":null}
+{"id":104,"session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","model":null,"input_tokens":50,"output_tokens":5,"reasoning_tokens":0,"total_nano_aiu":null,"request_multiplier":null,"created_at":"2026-12-01T10:00:05.000Z","parent_tool_call_id":null}
+{"id":105,"session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","model":"claude-sonnet-4.5","input_tokens":2400,"output_tokens":610,"reasoning_tokens":0,"total_nano_aiu":2500000000,"request_multiplier":1,"created_at":"2026-12-01T10:00:09.000Z","parent_tool_call_id":null}
+{"id":106,"session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","model":"gpt-5.4","input_tok
+Error: database is locked

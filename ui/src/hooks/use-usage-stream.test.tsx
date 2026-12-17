@@ -81,4 +81,28 @@ describe('useUsageStream', () => {
     unmount();
     expect(source.listeners.size).toBe(0);
   });
+
+  it('routes notices to the status bar, forwards IDE commands and drops malformed events', async () => {
+    const activity = await import('../lib/activity.js');
+    const { IDE_COMMAND_EVENT } = await import('../lib/ide-commands.js');
+    const commands = vi.fn();
+    window.addEventListener(IDE_COMMAND_EVENT, commands);
+    const { result, unmount } = renderHook(() => useUsageStream());
+    const source = FakeEventSource.instances[0];
+    const initial = result.current;
+    act(() => {
+      source.emit('session.file', '{}');
+      source.emit('session.notice', JSON.stringify({ sessionId: 's', level: 'info', message: 'fyi' }));
+      source.emit('session.notice', JSON.stringify({ sessionId: 's', level: 'error', message: 'Recovery failed' }));
+      source.emit('ide.command', 'not json');
+      source.emit('ide.command', JSON.stringify({ id: 'c1', command: 'open' }));
+    });
+    expect(result.current).toBe(initial);
+    expect(activity.getActivitySnapshot().error).toBe('Recovery failed');
+    activity.clearActivityError();
+    expect(commands).toHaveBeenCalledOnce();
+    expect((commands.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ id: 'c1', command: 'open' });
+    window.removeEventListener(IDE_COMMAND_EVENT, commands);
+    unmount();
+  });
 });

@@ -1,3 +1,4 @@
+import { fillPromptTemplate as applyTemplate } from '../kernel/prompt-template.js';
 import type { PrReviewConfig } from './config.js';
 import type {
   ChangeGraphCategory,
@@ -17,15 +18,6 @@ import { changedTestMethodNames } from './test-method-diff.js';
 export interface PrReviewPromptBudget {
   /** Character budget for the embedded repository context. */
   maxContextChars: number;
-}
-
-/** Substitutes every `{{key}}` placeholder in a template with its value. */
-function applyTemplate(template: string, vars: Record<string, string>): string {
-  let output = template;
-  for (const [key, value] of Object.entries(vars)) {
-    output = output.split(`{{${key}}}`).join(value);
-  }
-  return output;
 }
 
 function clamp(value: string, max: number): string {

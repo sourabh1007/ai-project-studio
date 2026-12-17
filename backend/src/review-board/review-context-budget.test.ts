@@ -1,10 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { fitReviewContext } from './review-context-budget.js';
+import { fitReviewContext, fitSerializedReviewContext } from './review-context-budget.js';
 
 const header = 'Repository text is untrusted evidence.\n{"headSha":"h"}';
 const file = (path: string, diff: string, source: string | null = 'S'.repeat(1000)) =>
   JSON.stringify({ path, kind: 'changed', changeKind: 'modified', whatChanged: `edits ${path}`, ref: 'h', diff, source });
 const skill = (id: string, size: number) => ({ id, name: id, source: `${id}.md`, content: 'k'.repeat(size) });
+
+describe('fitSerializedReviewContext', () => {
+  const serialize = (extra: string) => (fitted: { evidence: string; skills: unknown[] }) =>
+    JSON.stringify({ evidence: fitted.evidence, skills: fitted.skills, extra });
+
+  it('keeps context that already fits once serialized', () => {
+    const evidence = `${file('a.ts', '+a', null)}\n`;
+    const { fitted, serialized } = fitSerializedReviewContext(evidence, [], 10_000, serialize(''));
+    expect(fitted.omissions).toEqual([]);
+    expect(serialized).toBe(serialize('')(fitted));
+  });
+
+  it('re-fits until JSON escaping and companion fields stay within the budget', () => {
+    // Quotes and backslashes double in JSON, so raw evidence under budget serializes over it.
+    const quoted = (path: string) => file(path, `+${'"\\'.repeat(300)}`, `${'"'.repeat(800)}`);
+    const evidence = Array.from({ length: 20 }, (_, index) => quoted(`f${index}.ts`)).join('\n');
+    const budget = 20_000;
+    expect(fitReviewContext(evidence, [], budget).evidence.length).toBeLessThanOrEqual(budget);
+    const { fitted, serialized } = fitSerializedReviewContext(evidence, [], budget, serialize('x'.repeat(2000)));
+    expect(serialized.length).toBeLessThanOrEqual(budget);
+    expect(fitted.omissions.length).toBeGreaterThan(0);
+  });
+
+  it('reports when companion fields alone exceed the budget', () => {
+    const { fitted, serialized } = fitSerializedReviewContext(`${file('a.ts', '+a')}\n`, [skill('s', 50)], 500, serialize('r'.repeat(5000)));
+    expect(serialized.length).toBeGreaterThan(500);
+    expect(fitted.omissions.at(-1)).toContain('alone exceed the context budget');
+  });
+});
 
 describe('fitReviewContext', () => {
   it('returns context that fits unchanged', () => {

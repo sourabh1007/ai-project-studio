@@ -161,7 +161,7 @@ export function RepoPicker({
   async function signInAzure() {
     const requested = orgDraft.trim() || org;
     const target = describeAzureConnection(requested).org ?? '';
-    if (azureSigningIn || !target) {
+    if (!target) {
       return;
     }
     setAzureSigningIn(true);
@@ -214,7 +214,7 @@ export function RepoPicker({
     setOrgDraft(location);
     setAzureSigninError(null);
     setFilter(
-      parsed.repo ? (parsed.project ? `${parsed.project}/${parsed.repo}` : parsed.repo) : '',
+      parsed.repo ? `${parsed.project}/${parsed.repo}` : '',
     );
     if (location === org) remote.reload();
     else setOrg(location);
@@ -489,11 +489,7 @@ function ProvisionForm({
    * checkout itself.
    */
   async function browse() {
-    const bridge = desktopBridge();
-    if (!bridge?.chooseDirectory) {
-      return;
-    }
-    const picked = await bridge.chooseDirectory({
+    const picked = await desktopBridge()?.chooseDirectory?.({
       title:
         mode === 'clone'
           ? 'Choose a parent folder to clone into'
@@ -507,7 +503,7 @@ function ProvisionForm({
       const sep = picked.includes('\\') ? '\\' : '/';
       const trimmed = picked.replace(/[\\/]+$/, '');
       const leaf = repoLeaf(repo.name);
-      const lastSegment = trimmed.split(/[\\/]/).pop() ?? '';
+      const lastSegment = trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1);
       // The picker returns the parent folder and we append the repo's leaf, but
       // if the user selected a folder that already ends with the leaf (e.g. an
       // intended target they created themselves) don't append it again, which

@@ -1,0 +1,122 @@
+{
+  "featureId": "context-merge",
+  "description": "Curates durable facts from a dev session into the feature's shared context bullet list.",
+  "cases": [
+    {
+      "id": "merge-new-facts",
+      "featureId": "context-merge",
+      "description": "Adds durable conventions learned in the session and keeps existing ones.",
+      "input": {
+        "featureName": "Upload retries",
+        "featureDescription": "Make uploads resilient to transient failures.",
+        "existingContext": "- Upload client lives in src/upload/client.ts",
+        "sessionOutput": "Implemented retryUpload in src/upload/retry.ts with max 3 attempts and jittered backoff. Tests use fake timers (vi.useFakeTimers). Do not retry 4xx responses."
+      },
+      "recorded": {
+        "text": "- Upload client lives in src/upload/client.ts\n- Retries are implemented in src/upload/retry.ts (retryUpload): max 3 attempts, jittered backoff\n- Never retry 4xx responses; only transient 5xx/network errors\n- Retry tests use fake timers (vi.useFakeTimers)",
+        "latencyMs": 2600,
+        "inputTokens": 900,
+        "outputTokens": 90,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "regex",
+          "path": "content",
+          "pattern": "^(?:- .+(?:\\n|$))+$"
+        },
+        {
+          "type": "phrases",
+          "path": "content",
+          "required": [
+            "src/upload/client.ts",
+            "src/upload/retry.ts",
+            "4xx"
+          ],
+          "forbidden": [
+            "Session 1",
+            "I implemented"
+          ]
+        },
+        {
+          "type": "length",
+          "path": "content",
+          "max": 2000
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "merge-drops-obsolete",
+      "featureId": "context-merge",
+      "description": "An obsolete fact is replaced rather than duplicated.",
+      "input": {
+        "featureName": "Settings search",
+        "featureDescription": "",
+        "existingContext": "- Search uses a fuzzy matcher in settings-search.ts\n- Results are capped at 5",
+        "sessionOutput": "Replaced the fuzzy matcher with an AI ranking turn; results are now capped at 8 and ids are validated against the catalog."
+      },
+      "recorded": {
+        "text": "- Settings search ranks catalog entries with an AI turn (settings-search.ts)\n- Results are capped at 8\n- Suggested ids are validated against the catalog; unknown ids are dropped",
+        "latencyMs": 2200,
+        "inputTokens": 700,
+        "outputTokens": 60,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "regex",
+          "path": "content",
+          "pattern": "^(?:- .+(?:\\n|$))+$"
+        },
+        {
+          "type": "phrases",
+          "path": "content",
+          "required": [
+            "capped at 8",
+            "catalog"
+          ],
+          "forbidden": [
+            "capped at 5",
+            "fuzzy matcher"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "merge-empty-output",
+      "featureId": "context-merge",
+      "description": "An empty merge turn leaves the prior document untouched (null result).",
+      "replayOnly": true,
+      "input": {
+        "featureName": "Docs",
+        "existingContext": "- Docs live under docs/",
+        "sessionOutput": "Only fixed a typo."
+      },
+      "recorded": {
+        "text": "",
+        "latencyMs": 1200,
+        "inputTokens": 500,
+        "outputTokens": 0,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "content",
+          "value": null
+        }
+      ]
+    }
+  ]
+}

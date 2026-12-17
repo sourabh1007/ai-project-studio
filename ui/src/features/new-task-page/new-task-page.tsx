@@ -45,6 +45,7 @@ import {
   type PlanExportFormat,
 } from '../../lib/plan-export.js';
 import { RefineChatPanel } from '../../components/refine-chat-panel.js';
+import { PlanStudio } from './plan-studio.js';
 import { annotateDiffLines, fullFileDiffLines } from '../../lib/diff-lines.js';
 import type {
   Feature,
@@ -62,6 +63,12 @@ interface NewTaskPageProps {
   attachmentId: string;
   /** Host hook to open a created session as a workspace tab, when supported. */
   openSession?: (session: Session, label: string) => void;
+  /**
+   * Open the first step as the plan studio (planning console + live plan)
+   * instead of the written brief. The agent host enables it; the brief stays
+   * one click away.
+   */
+  planStudio?: boolean;
 }
 
 /** Local-storage prefix for unsaved problem/context drafts (scoped per attachment). */
@@ -92,7 +99,7 @@ const STEP_ORDER: Step[] = [
 ];
 
 const STEP_META: Record<Step, { label: string; hint: string }> = {
-  describe: { label: 'Describe', hint: 'Problem & context' },
+  describe: { label: 'Describe', hint: 'Discuss or write a brief' },
   plan: { label: 'Plan', hint: 'Live planning logs' },
   review: { label: 'Review', hint: 'Read the plan' },
   implement: { label: 'Implement', hint: 'Live build logs' },
@@ -433,9 +440,9 @@ function FileDiffModal({
         <div className="new-task-diff-body">
           {loading ? (
             <p className="muted new-task-log-empty">Loading diff…</p>
-          ) : error ? (
+          ) : error || !diff ? (
             <ErrorText error={error} />
-          ) : !diff ? null : showFull ? (
+          ) : showFull ? (
             <pre className="new-task-diff-full">
               {fullLines.length === 0 ? (
                 <span className="muted">This file has no content on the branch.</span>
@@ -443,7 +450,7 @@ function FileDiffModal({
                 fullLines.map((line, i) => (
                   <div key={i} className={`new-task-diff-full-line new-task-diff-line is-${line.kind}`}>
                     <span className="new-task-diff-gutter">{line.rightLine ?? ''}</span>
-                    <span className="new-task-diff-text">{line.raw || ' '}</span>
+                    <span className="new-task-diff-text">{line.raw}</span>
                   </div>
                 ))
               )}
@@ -756,8 +763,10 @@ function NewTaskPageInner({
   feature,
   attachmentId,
   openSession,
+  planStudio = false,
 }: NewTaskPageProps) {
   const api = useApi();
+  const [describeMode, setDescribeMode] = useState<'console' | 'brief'>(planStudio ? 'console' : 'brief');
   const aliveRef = useRef(true);
   const planStartRef = useRef(false);
   const cancelRef = useRef(false);
@@ -1045,7 +1054,7 @@ function NewTaskPageInner({
           controller.signal,
           {
             baseBranch: baseBranch.trim() || undefined,
-            suggestion: withSuggestion ? suggestion.trim() || undefined : undefined,
+            suggestion: withSuggestion ? suggestion.trim() : undefined,
           },
         );
       } catch (err: unknown) {
@@ -1065,7 +1074,6 @@ function NewTaskPageInner({
   // of still-missing details the user can add to context as chips. Reads the
   // repo for nothing and persists nothing — purely an authoring aid.
   const runClarify = useCallback(async () => {
-    if (problem.trim().length === 0) return;
     setClarifyError(null);
     setClarifying(true);
     try {
@@ -1090,13 +1098,10 @@ function NewTaskPageInner({
 
   // Accept the clarified problem statement in place; keep the chips around so
   // the user can still fold in any missing-info items afterwards.
-  const applyImprovedProblem = useCallback(() => {
-    if (!clarifyResult) return;
-    setProblem(clarifyResult.improvedProblem);
-    setClarifyResult((prev) =>
-      prev ? { ...prev, improvedProblem: '' } : prev,
-    );
-  }, [clarifyResult, setProblem]);
+  const applyImprovedProblem = useCallback((result: NewTaskClarifyResult) => {
+    setProblem(result.improvedProblem);
+    setClarifyResult({ ...result, improvedProblem: '' });
+  }, [setProblem]);
 
   // Fold one missing-info chip into the Context box as a labelled prompt line
   // the user then fills in, and mark the chip as added so it can't double-add.
@@ -1269,10 +1274,11 @@ function NewTaskPageInner({
   // we only turn the returned string into a Blob and click a temporary anchor.
   const downloadPlan = useCallback(
     (format: PlanExportFormat) => {
-      if (!run?.plan) return;
+      // The download menu only renders for a run that has a plan.
+      const planned = run!;
       const title =
-        run.title?.trim() || run.branch?.trim() || `${feature.name} — New Task`;
-      const markdown = stripPlanPreamble(run.plan);
+        planned.title?.trim() || planned.branch?.trim() || `${feature.name} — New Task`;
+      const markdown = stripPlanPreamble(planned.plan!);
       const docString = buildPlanDocument(
         { title, markdown, bodyHtml: planHtml },
         format,
@@ -1287,7 +1293,7 @@ function NewTaskPageInner({
       anchor.remove();
       URL.revokeObjectURL(url);
     },
-    [run?.plan, run?.branch, run?.title, feature.name, planHtml],
+    [run, feature.name, planHtml],
   );
 
   const agentUsage = useAgentUsage(feature.id, 'New task');
@@ -1392,7 +1398,38 @@ function NewTaskPageInner({
       <ErrorText error={error} />
 
       <div className="new-task-step-panel">
-        {step === 'describe' && (
+        {step === 'describe' && planStudio && (
+          <div className="new-task-mode-tabs" role="tablist" aria-label="How to describe the task">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={describeMode === 'console'}
+              className={`new-task-mode-tab${describeMode === 'console' ? ' is-active' : ''}`}
+              onClick={() => setDescribeMode('console')}
+            >
+              <LaunchIcon size={14} /> Plan with console
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={describeMode === 'brief'}
+              className={`new-task-mode-tab${describeMode === 'brief' ? ' is-active' : ''}`}
+              onClick={() => setDescribeMode('brief')}
+            >
+              <PencilIcon size={14} /> Write a brief
+            </button>
+          </div>
+        )}
+        {step === 'describe' && planStudio && describeMode === 'console' && (
+          <PlanStudio
+            feature={feature}
+            attachmentId={attachmentId}
+            autoStart={!run || (run.status === 'draft' && !run.problem)}
+            disabled={locked || planning}
+            onAdopted={hydrate}
+          />
+        )}
+        {step === 'describe' && (!planStudio || describeMode === 'brief') && (
           <section className="new-task-inputs">
             <label className="new-task-field new-task-field-grow">
               <span className="new-task-field-head">
@@ -1446,7 +1483,7 @@ function NewTaskPageInner({
                     <p className="new-task-clarify-text">
                       {clarifyResult.improvedProblem}
                     </p>
-                    <Button variant="secondary" onClick={applyImprovedProblem}>
+                    <Button variant="secondary" onClick={() => applyImprovedProblem(clarifyResult)}>
                       <CheckIcon size={14} /> Use this
                     </Button>
                   </div>
@@ -1836,143 +1873,140 @@ function NewTaskPageInner({
           </div>
         )}
 
+        {/* Summary is only reachable once a pull request is open. */}
         {step === 'summary' && (
           <div className="new-task-step-body">
-            {prOpen ? (
-              <section className="new-task-result">
-                <div className="new-task-result-hero">
-                  <PrReviewIcon size={22} />
-                  <div>
-                    <h3>Pull request opened</h3>
-                    <p className="muted">
-                      This task is now a PR task — attach the Review Board to
-                      review the change.
-                    </p>
-                  </div>
+            <section className="new-task-result">
+              <div className="new-task-result-hero">
+                <PrReviewIcon size={22} />
+                <div>
+                  <h3>Pull request opened</h3>
+                  <p className="muted">
+                    This task is now a PR task — attach the Review Board to
+                    review the change.
+                  </p>
                 </div>
+              </div>
 
-                <dl className="new-task-result-grid">
-                  <div>
-                    <dt>Pull request</dt>
-                    <dd>
-                      {run?.prUrl ? (
-                        <a href={run.prUrl} target="_blank" rel="noreferrer">
-                          {run.prUrl}
-                        </a>
-                      ) : (
-                        `#${run?.prNumber}`
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Branch</dt>
-                    <dd>
-                      <code>{run?.branch}</code>
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="new-task-stats">
-                  <div className="new-task-stat">
-                    <span className="new-task-stat-num">
-                      {changedFileCount ?? '—'}
-                    </span>
-                    <span className="new-task-stat-label">Files changed</span>
-                  </div>
-                  <div className="new-task-stat">
-                    <span className="new-task-stat-num">
-                      {agentList.length || '—'}
-                    </span>
-                    <span className="new-task-stat-label">Agents</span>
-                  </div>
-                  <div className="new-task-stat">
-                    <span className="new-task-stat-num">
-                      {formatDuration(
-                        plannerAgents.reduce(
-                          (max, agent) => Math.max(max, agent.durationMs ?? 0),
-                          0,
-                        ) || null,
-                      )}
-                    </span>
-                    <span className="new-task-stat-label">Planning time</span>
-                  </div>
-                  <div className="new-task-stat">
-                    <span className="new-task-stat-num">
-                      {formatDuration(
-                        teamAgents.reduce(
-                          (max, agent) => Math.max(max, agent.durationMs ?? 0),
-                          0,
-                        ) || null,
-                      )}
-                    </span>
-                    <span className="new-task-stat-label">Implementation time</span>
-                  </div>
-                  <div className="new-task-stat">
-                    <span className="new-task-stat-num">
-                      <AgentUsageValue usage={agentUsage} />
-                    </span>
-                    <span className="new-task-stat-label">Feature New Task AI credits</span>
-                  </div>
+              <dl className="new-task-result-grid">
+                <div>
+                  <dt>Pull request</dt>
+                  <dd>
+                    {run?.prUrl ? (
+                      <a href={run.prUrl} target="_blank" rel="noreferrer">
+                        {run.prUrl}
+                      </a>
+                    ) : (
+                      `#${run?.prNumber}`
+                    )}
+                  </dd>
                 </div>
+                <div>
+                  <dt>Branch</dt>
+                  <dd>
+                    <code>{run?.branch}</code>
+                  </dd>
+                </div>
+              </dl>
 
-                {agentList.length > 0 && (
-                  <AgentTeamPanel
-                    agents={agentList}
-                    nowMs={nowMs}
-                    onOpen={setOpenAgentId}
-                    onOpenFile={openFile}
-                  />
-                )}
+              <div className="new-task-stats">
+                <div className="new-task-stat">
+                  <span className="new-task-stat-num">
+                    {changedFileCount ?? '—'}
+                  </span>
+                  <span className="new-task-stat-label">Files changed</span>
+                </div>
+                <div className="new-task-stat">
+                  <span className="new-task-stat-num">
+                    {agentList.length || '—'}
+                  </span>
+                  <span className="new-task-stat-label">Agents</span>
+                </div>
+                <div className="new-task-stat">
+                  <span className="new-task-stat-num">
+                    {formatDuration(
+                      plannerAgents.reduce(
+                        (max, agent) => Math.max(max, agent.durationMs ?? 0),
+                        0,
+                      ) || null,
+                    )}
+                  </span>
+                  <span className="new-task-stat-label">Planning time</span>
+                </div>
+                <div className="new-task-stat">
+                  <span className="new-task-stat-num">
+                    {formatDuration(
+                      teamAgents.reduce(
+                        (max, agent) => Math.max(max, agent.durationMs ?? 0),
+                        0,
+                      ) || null,
+                    )}
+                  </span>
+                  <span className="new-task-stat-label">Implementation time</span>
+                </div>
+                <div className="new-task-stat">
+                  <span className="new-task-stat-num">
+                    <AgentUsageValue usage={agentUsage} />
+                  </span>
+                  <span className="new-task-stat-label">Feature New Task AI credits</span>
+                </div>
+              </div>
 
-                {changedFiles && changedFiles.length > 0 && (
-                  <div className="new-task-files">
-                    <h4>
-                      <FileIcon size={14} /> {changedFiles.length} file
-                      {changedFiles.length === 1 ? '' : 's'} changed
-                    </h4>
-                    <ul>
-                      {changedFiles.map((file) => (
-                        <li key={file.path} className={`is-${file.changeType}`}>
-                          <button
-                            type="button"
-                            className="new-task-file-row"
-                            onClick={() => openFile(file.path)}
-                            title="Show this file's diff"
+              {agentList.length > 0 && (
+                <AgentTeamPanel
+                  agents={agentList}
+                  nowMs={nowMs}
+                  onOpen={setOpenAgentId}
+                  onOpenFile={openFile}
+                />
+              )}
+
+              {changedFiles && changedFiles.length > 0 && (
+                <div className="new-task-files">
+                  <h4>
+                    <FileIcon size={14} /> {changedFiles.length} file
+                    {changedFiles.length === 1 ? '' : 's'} changed
+                  </h4>
+                  <ul>
+                    {changedFiles.map((file) => (
+                      <li key={file.path} className={`is-${file.changeType}`}>
+                        <button
+                          type="button"
+                          className="new-task-file-row"
+                          onClick={() => openFile(file.path)}
+                          title="Show this file's diff"
+                        >
+                          <span
+                            className="new-task-file-glyph"
+                            title={file.changeType}
                           >
-                            <span
-                              className="new-task-file-glyph"
-                              title={file.changeType}
-                            >
-                              {CHANGE_GLYPH[file.changeType]}
-                            </span>
-                            <code>{file.path}</code>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {hasPlan && (
-                  <details className="new-task-plan-recap">
-                    <summary>Implemented plan</summary>
-                    <div
-                      className="cg-chat-md new-task-plan-md"
-                      dangerouslySetInnerHTML={{ __html: planHtml }}
-                    />
-                  </details>
-                )}
-
-                <div className="new-task-result-actions">
-                  <Button variant="secondary" onClick={() => void startSession()} loading={startingSession}>
-                    New session
-                  </Button>
+                            {CHANGE_GLYPH[file.changeType]}
+                          </span>
+                          <code>{file.path}</code>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-                {sessionNote && <p className="muted">{sessionNote}</p>}
-              </section>
-            ) : (
-              <p className="muted">No pull request has been opened yet.</p>
-            )}
+              )}
+
+              {hasPlan && (
+                <details className="new-task-plan-recap">
+                  <summary>Implemented plan</summary>
+                  <div
+                    className="cg-chat-md new-task-plan-md"
+                    dangerouslySetInnerHTML={{ __html: planHtml }}
+                  />
+                </details>
+              )}
+
+              <div className="new-task-result-actions">
+                <Button variant="secondary" onClick={() => void startSession()} loading={startingSession}>
+                  New session
+                </Button>
+              </div>
+              {sessionNote && <p className="muted">{sessionNote}</p>}
+            </section>
             <StepNav
               back={{ label: 'Back to logs', onClick: () => setStep('implement') }}
             />

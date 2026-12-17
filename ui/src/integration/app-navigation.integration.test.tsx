@@ -23,9 +23,6 @@ vi.mock('../hooks/use-theme.js', () => ({
 vi.mock('../hooks/use-global-clipboard.js', () => ({
   useGlobalClipboard: () => null,
 }));
-vi.mock('../hooks/use-workspace-stats.js', () => ({
-  useWorkspaceStats: () => ({ activeSessions: 0 }),
-}));
 vi.mock('../hooks/use-ide-usage.js', () => ({
   useIdeUsage: () => ({ totals: { nanoAiu: 0 } }),
 }));

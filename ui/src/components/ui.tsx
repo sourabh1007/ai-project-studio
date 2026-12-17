@@ -27,7 +27,8 @@ export function Modal({
   headerActions,
 }: {
   title: string;
-  onClose: () => void;
+  /** Optional only for non-dismissible dialogs, which never close themselves. */
+  onClose?: () => void;
   children: ReactNode;
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
   className?: string;
@@ -52,7 +53,7 @@ export function Modal({
   }, []);
   const { present, exiting } = useAnimatedPresence(!closing, '--motion-modal-exit', () => {
     animatedOutRef.current = dismissible;
-    if (dismissible) onClose();
+    if (dismissible) onClose?.();
     setClosing(false);
   });
   const dismiss = () => { if (dismissible) setClosing(true); };
@@ -63,11 +64,7 @@ export function Modal({
 
   useEffect(() => {
     if (!visible) return;
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return undefined;
-    }
-    return attachDialogFocusOwnership(dialog, {
+    return attachDialogFocusOwnership(dialogRef.current!, {
       restoreFocus: restoreFocusRef.current,
     });
   }, [visible]);

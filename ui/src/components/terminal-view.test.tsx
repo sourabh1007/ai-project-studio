@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, act, fireEvent, waitFor } from '@testing-library/react';
 vi.mock('./terminal-permissions.js', () => ({
-  TerminalPermissions: () => null,
+  TerminalPermissions: (props: { onChanged(): void }) => { h.permissions = props; return null; },
   TERMINAL_PERMISSION_CHANGED: 'studio:terminal-permission-changed',
 }));
 
@@ -45,6 +45,8 @@ const h = vi.hoisted(() => ({
     onerror: (() => void) | null;
   },
   resizeCallbacks: [] as Array<() => void>,
+  permissions: null as null | { onChanged(): void },
+  webLinks: null as null | ((event: unknown, uri: string) => void),
 }));
 
 vi.mock('@xterm/xterm', () => {
@@ -143,6 +145,9 @@ vi.mock('@xterm/addon-fit', () => ({
 vi.mock('@xterm/addon-web-links', () => ({
   WebLinksAddon: class {
     dispose = vi.fn();
+    constructor(handler: (event: unknown, uri: string) => void) {
+      h.webLinks = handler;
+    }
   },
 }));
 vi.mock('@xterm/addon-webgl', () => ({
@@ -176,6 +181,10 @@ import { attachmentPasteText, type ClipboardAttachmentResult } from '../lib/clip
 import * as preferenceHooks from '../hooks/use-ui-preferences.js';
 import { DEFAULT_UI_PREFERENCES } from '../lib/ui-preferences.js';
 import { INLINE_PASTE_BYTES, MAX_TEXT_PASTE_BYTES, TEXT_PASTE_TIMEOUT_MS } from '../lib/terminal-paste.js';
+import { attachmentFailureMessage } from '../lib/clipboard.js';
+import { requestTerminalInsert } from '../lib/terminal-insert.js';
+import { takeWorkspaceActions } from '../lib/ide-commands.js';
+import * as activity from '../lib/activity.js';
 
 describe('TerminalView scrollback repaint', () => {
   beforeEach(() => {
@@ -242,7 +251,7 @@ describe('TerminalView scrollback repaint', () => {
       act(() => { onPaste(event); onPaste(event); });
     };
     const input = () => ws.send.mock.calls.map(([raw]) => JSON.parse(raw)).filter((frame) => frame.type === 'input');
-    return { view, term, ws, paste, input };
+    return { view, term, ws, paste, input, onPaste };
   }
 
   it('reconnects only its own terminal after a confirmed permission change from session actions', async () => {
@@ -693,24 +702,60 @@ describe('TerminalView scrollback repaint', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('offers retry after an unacknowledged connection and preserves backend failure details', () => {
+  it('retries automatically with backoff after an unacknowledged connection and preserves backend failure details', () => {
     vi.useFakeTimers();
     const view = render(<TerminalView sessionId="s1" />);
     act(() => vi.advanceTimersByTime(30_000));
-    expect(view.getByRole('status').textContent).toContain('did not acknowledge');
-    expect(view.getByRole('button', { name: /Reconnect/ })).toBeDefined();
-    act(() => h.ws!.onclose?.({ code: 1006 }));
-    const previous = h.ws;
-    act(() => vi.advanceTimersByTime(2000));
-    expect(h.ws).toBe(previous);
-    act(() => view.getByRole('button', { name: /Reconnect/ }).click());
-    expect(h.ws).not.toBe(previous);
+    expect(view.getByRole('status').textContent).toContain('Retrying automatically');
+    const first = h.ws;
+    act(() => first!.onclose?.({ code: 4408 }));
+    act(() => vi.advanceTimersByTime(999));
+    expect(h.ws).toBe(first);
+    act(() => vi.advanceTimersByTime(1));
+    const second = h.ws;
+    expect(second).not.toBe(first);
+    // A transport drop waits twice as long before the next attempt.
+    act(() => second!.onclose?.({ code: 1006 }));
+    act(() => vi.advanceTimersByTime(1999));
+    expect(h.ws).toBe(second);
+    act(() => vi.advanceTimersByTime(1));
+    expect(h.ws).not.toBe(second);
     act(() => h.ws!.onmessage?.({ data: JSON.stringify({
       type: 'state', version: 2, generation: 0, state: 'failed', inputLimit: 65536,
       detail: 'Git checkout exceeded 600s',
     }) }));
     expect(view.getByRole('status').textContent).toContain('Git checkout exceeded 600s');
     expect(view.container.querySelector('.spinner')).toBeNull();
+  });
+
+  it('never retries server rejections or a CLI that exited, and reconnects at once when visible again', () => {
+    vi.useFakeTimers();
+    render(<TerminalView sessionId="s1" />);
+    const rejected = h.ws;
+    act(() => rejected!.onclose?.({ code: 4404 }));
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(h.ws).toBe(rejected);
+    act(() => window.dispatchEvent(new Event('online')));
+    expect(h.ws).toBe(rejected);
+  });
+
+  it('reattaches immediately when the network returns instead of waiting out the backoff', () => {
+    vi.useFakeTimers();
+    render(<TerminalView sessionId="s1" />);
+    const dropped = h.ws;
+    act(() => dropped!.onclose?.({ code: 1006 }));
+    act(() => window.dispatchEvent(new Event('online')));
+    expect(h.ws).not.toBe(dropped);
+  });
+
+  it('stops reconnecting once the CLI has exited', () => {
+    vi.useFakeTimers();
+    render(<TerminalView sessionId="s1" />);
+    const ws = h.ws!;
+    act(() => ws.onmessage?.({ data: JSON.stringify({ type: 'state', version: 2, generation: 1, state: 'closed', inputLimit: 65536 }) }));
+    act(() => ws.onclose?.({ code: 1000 }));
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(h.ws).toBe(ws);
   });
 
   it('repaints the visible rows on scroll without clearing the glyph atlas so streaming never flickers', () => {
@@ -2328,5 +2373,558 @@ describe('TerminalView scrollback repaint', () => {
     expect(term.oscHandlers[10]('?')).toBe(true);
     expect(term.oscHandlers[11]('?')).toBe(true);
     expect(term.oscHandlers[12]('?')).toBe(true);
+  });
+
+  const readyState = (ws = h.ws!, extra: Record<string, unknown> = {}) => act(() => {
+    ws.readyState = MockWebSocket.OPEN;
+    ws.onmessage?.({ data: JSON.stringify({
+      type: 'state', version: 2, state: 'ready', generation: 1, inputLimit: 65536, ...extra,
+    }) });
+  });
+  const sentFrames = (ws = h.ws!) => ws.send.mock.calls.map(([raw]) => JSON.parse(raw));
+  const sentInput = (ws = h.ws!) => sentFrames(ws).filter((frame) => frame.type === 'input').map((frame) => frame.data);
+  type BufferLine = { isWrapped?: boolean; translateToString(trim?: boolean): string };
+  const setLines = (lines: Array<{ text: string; wrapped?: boolean }>) => {
+    (h.term as unknown as { buffer: { active: { getLine(y: number): BufferLine | undefined } } }).buffer.active.getLine =
+      (y) => lines[y] && { isWrapped: lines[y].wrapped ?? false, translateToString: () => lines[y].text };
+  };
+
+  it('opens only web and mail links, through the desktop bridge when present', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    render(<TerminalView sessionId="s1" />);
+    const activate = (h.term!.options.linkHandler as { activate(event: unknown, uri: string): void }).activate;
+    activate(null, 'javascript:alert(1)');
+    activate(null, 'not a url');
+    expect(open).not.toHaveBeenCalled();
+    h.webLinks!(null, 'https://example.com');
+    expect(open).toHaveBeenCalledWith('https://example.com', '_blank', 'noopener,noreferrer');
+    const openExternal = vi.fn();
+    Object.assign(window, { desktop: { openExternal } });
+    activate(null, 'mailto:dev@example.com');
+    expect(openExternal).toHaveBeenCalledWith('mailto:dev@example.com');
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it('opens a Ctrl+clicked wrapped URL or printed file path and ignores other clicks', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const failed = vi.spyOn(activity, 'failActivity').mockImplementation(() => undefined);
+    const session = { id: 's1', title: 'Session' };
+    const fetchImpl = vi.fn(async (url: string) => ({
+      ok: true, status: 200, json: async () => (url.includes('/content') ? { path: 'src/app.ts', content: 'x' } : session),
+    }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const view = render(<TerminalView sessionId="s1" />);
+    const host = view.container.querySelector<HTMLElement>('.terminal-host')!;
+    const click = (col: number, row: number, init: MouseEventInit = { ctrlKey: true }) =>
+      fireEvent.mouseDown(host, { button: 0, clientX: col * 10 + 5, clientY: row * 10 + 5, ...init });
+    setLines([
+      { text: `${'x'.repeat(69)} https://ex` },
+      { text: 'ample.com/a done', wrapped: true },
+      { text: 'see src/app.ts:3 now' },
+    ]);
+    click(72, 0);
+    const screen = document.createElement('div');
+    screen.className = 'xterm-screen';
+    screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 240 }) as DOMRect;
+    host.appendChild(screen);
+    click(72, 0, {});
+    click(72, 0, { ctrlKey: true, button: 2 });
+    click(5, 30);
+    click(0, 2);
+    click(5, 10);
+    expect(open).not.toHaveBeenCalled();
+    expect(click(2, 1, { metaKey: true })).toBe(false);
+    expect(open).toHaveBeenCalledWith('https://example.com/a', '_blank', 'noopener,noreferrer');
+
+    click(6, 2);
+    await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(takeWorkspaceActions()).toEqual([{ type: 'open-file', session, path: 'src/app.ts' }]);
+
+    // A popped-out console has no workspace, so the file opens in a window of its own.
+    const popOut = vi.fn(async () => undefined);
+    Object.assign(window, { desktop: { windows: { popOut } } });
+    window.history.replaceState(null, '', '?popout=tab');
+    try {
+      click(6, 2);
+      await waitFor(() => expect(popOut).toHaveBeenCalledOnce());
+      expect(popOut.mock.calls[0]).toMatchObject([{ label: 'app.ts', tab: { kind: 'file', path: 'src/app.ts', session } }]);
+      expect(takeWorkspaceActions()).toEqual([]);
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+
+    fetchImpl.mockRejectedValueOnce(new Error('Forbidden')).mockRejectedValueOnce('offline');
+    click(6, 2);
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('Could not open src/app.ts: Forbidden'));
+    fetchImpl.mockRejectedValueOnce('offline').mockRejectedValueOnce('offline');
+    click(6, 2);
+    await waitFor(() => expect(failed).toHaveBeenCalledWith('Could not open src/app.ts: offline'));
+  });
+
+  it('recreates a lost WebGL renderer a bounded number of times, then keeps the DOM renderer', () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const view = render(<TerminalView sessionId="s1" />);
+    const term = h.term!;
+    type Addon = { onContextLoss: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn>; clearTextureAtlas: ReturnType<typeof vi.fn> };
+    const addon = () => h.webgl as unknown as Addon;
+    const lose = (target = addon()) => act(() => target.onContextLoss.mock.calls[0][0]());
+    for (let recovery = 1; recovery <= 3; recovery += 1) {
+      const lost = addon();
+      lose(lost);
+      expect(lost.dispose).toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(addon()).not.toBe(lost);
+      expect(addon().clearTextureAtlas).toHaveBeenCalled();
+    }
+    const last = addon();
+    lose(last);
+    last.clearTextureAtlas.mockClear();
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(addon()).toBe(last);
+    term.refresh.mockClear();
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(term.refresh).toHaveBeenCalledWith(0, term.rows - 1);
+    expect(last.clearTextureAtlas).not.toHaveBeenCalled();
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('falls back to the DOM renderer when a replacement WebGL addon cannot load, and ignores loss after unmount', () => {
+    vi.useFakeTimers();
+    const view = render(<TerminalView sessionId="s1" />);
+    const term = h.term!;
+    const first = h.webgl as unknown as { onContextLoss: ReturnType<typeof vi.fn> };
+    act(() => first.onContextLoss.mock.calls[0][0]());
+    (term as unknown as { loadAddon: ReturnType<typeof vi.fn> }).loadAddon.mockImplementation(() => {
+      throw new Error('WebGL2 unavailable');
+    });
+    act(() => { vi.advanceTimersByTime(500); });
+    const failed = h.webgl as unknown as { clearTextureAtlas: ReturnType<typeof vi.fn> };
+    expect(failed).not.toBe(first);
+    expect(term.refresh).toHaveBeenCalled();
+    expect(failed.clearTextureAtlas).not.toHaveBeenCalled();
+    const second = render(<TerminalView sessionId="s2" />);
+    const live = h.webgl as unknown as { onContextLoss: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> };
+    const loss = live.onContextLoss.mock.calls[0][0] as () => void;
+    second.unmount();
+    view.unmount();
+    loss();
+    expect(live.dispose).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('defers a repaint during replay and applies it once replay writes settle, surviving a rejected replay size', () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    render(<TerminalView sessionId="s1" />);
+    const term = h.term!;
+    const ws = h.ws!;
+    readyState(ws);
+    term.resize.mockImplementation(() => { throw new Error('not measured'); });
+    act(() => {
+      ws.onmessage?.({ data: JSON.stringify({ type: 'resize', cols: 100, rows: 30 }) });
+      ws.onmessage?.({ data: JSON.stringify({ type: 'output', data: 'retained' }) });
+    });
+    expect(term.write).toHaveBeenCalledWith('retained', expect.any(Function));
+    h.webgl!.clearTextureAtlas.mockClear();
+    term.refresh.mockClear();
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(h.webgl!.clearTextureAtlas).not.toHaveBeenCalled();
+    expect(term.refresh).not.toHaveBeenCalled();
+    act(() => {
+      ws.onmessage?.({ data: JSON.stringify({ type: 'state', version: 2, state: 'ready', generation: 1, inputLimit: 65536 }) });
+      term.writeCallbacks.shift()!();
+    });
+    expect(h.webgl!.clearTextureAtlas).toHaveBeenCalled();
+    expect(term.refresh).toHaveBeenCalledWith(0, term.rows - 1);
+  });
+
+  it('writes a plain exit footer for an unknown exit code and reports it to the owner', () => {
+    const onExit = vi.fn();
+    render(<TerminalView sessionId="s1" onExit={onExit} />);
+    act(() => h.ws!.onmessage?.({ data: JSON.stringify({ type: 'exit', code: null }) }));
+    expect(h.term!.write).toHaveBeenCalledWith('\r\n\x1b[90m[session ended]\x1b[0m\r\n', expect.any(Function));
+    expect(onExit).toHaveBeenCalledWith(null);
+  });
+
+  it('ignores a socket close that arrives after unmount', () => {
+    vi.useFakeTimers();
+    const view = render(<TerminalView sessionId="s1" />);
+    const ws = h.ws!;
+    const onclose = ws.onclose!;
+    view.unmount();
+    onclose({ code: 1006 });
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(h.ws).toBe(ws);
+  });
+
+  it('retries a fit that xterm rejects before layout and fits on window resize without ResizeObserver', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('ResizeObserver', undefined);
+    const view = render(<TerminalView sessionId="s1" />);
+    const term = h.term!;
+    const ws = h.ws!;
+    readyState(ws);
+    act(() => { vi.advanceTimersByTime(800); });
+    ws.send.mockClear();
+    h.fit!.fit.mockImplementation(() => { throw new Error('not measured'); });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+      vi.advanceTimersByTime(120);
+    });
+    expect(h.fit!.fit).toHaveBeenCalled();
+    expect(sentFrames(ws).filter((frame) => frame.type === 'resize')).toEqual([]);
+    h.fit!.fit.mockImplementation(() => { term.cols = 90; });
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(sentFrames(ws).filter((frame) => frame.type === 'resize')).toContainEqual(
+      { type: 'resize', cols: 90, rows: 24, generation: 1 },
+    );
+    view.unmount();
+  });
+
+  it('refits once the console font loads, even if loading fails, but not after unmount', async () => {
+    let resolveReady!: () => void;
+    const load = vi.fn().mockRejectedValueOnce(new Error('blocked')).mockResolvedValue([]);
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: {
+        load, ready: new Promise<void>((resolve) => { resolveReady = resolve; }),
+        addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      },
+    });
+    try {
+      const preferences = { prefs: { ...DEFAULT_UI_PREFERENCES }, setPrefs: vi.fn(), reset: vi.fn() };
+      vi.spyOn(preferenceHooks, 'useUiPreferences').mockImplementation(() => preferences);
+      const view = render(<TerminalView sessionId="s1" />);
+      const term = h.term!;
+      expect(load).toHaveBeenCalledWith(expect.stringMatching(/px "/));
+      term.refresh.mockClear();
+      await act(async () => {});
+      expect(term.refresh).toHaveBeenCalled();
+      preferences.prefs = { ...preferences.prefs, terminalTextSize: 'large' };
+      view.rerender(<TerminalView sessionId="s1" />);
+      expect(load).toHaveBeenCalledTimes(2);
+      term.refresh.mockClear();
+      await act(async () => {});
+      expect(term.refresh).toHaveBeenCalled();
+      view.unmount();
+      term.refresh.mockClear();
+      await act(async () => { resolveReady(); });
+      expect(term.refresh).not.toHaveBeenCalled();
+    } finally {
+      delete (document as unknown as { fonts?: unknown }).fonts;
+    }
+  });
+
+  it('coalesces scroll repaints and clear-input placement per frame, hiding controls when no row is free', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    const view = render(<TerminalView sessionId="s1" />);
+    const term = h.term!;
+    const runFrames = () => act(() => { for (const cb of frames.splice(0)) cb(0); });
+    runFrames();
+    term.refresh.mockClear();
+    term.scrollHandlers[0]();
+    term.scrollHandlers[0]();
+    expect(frames).toHaveLength(1);
+    runFrames();
+    expect(term.refresh).toHaveBeenCalledTimes(1);
+
+    const button = view.container.querySelector<HTMLElement>('.terminal-clear-input')!;
+    const improve = view.container.querySelector<HTMLElement>('.terminal-improve-input')!;
+    term.renderHandlers[0]();
+    term.renderHandlers[0]();
+    expect(frames).toHaveLength(1);
+    runFrames();
+    expect(button.style.top).toBe('');
+
+    const screen = document.createElement('div');
+    screen.className = 'xterm-screen';
+    screen.getBoundingClientRect = () => ({ top: 0, right: 800 }) as DOMRect;
+    improve.getBoundingClientRect = () => ({ left: 760 }) as DOMRect;
+    view.container.querySelector('.terminal-host')!.appendChild(screen);
+    term.lines = Array.from({ length: 24 }, () => 'x'.repeat(80));
+    term.renderHandlers[0]();
+    runFrames();
+    expect(button.style.visibility).toBe('hidden');
+    expect(improve.style.visibility).toBe('hidden');
+    term.lines = ['❯ ok'];
+    term.renderHandlers[0]();
+    runFrames();
+    expect(button.style.visibility).toBe('');
+    expect(improve.style.top).toBe(button.style.top);
+  });
+
+  it('reports a clear-input or console insert that cannot take focus, without sending input', () => {
+    const view = render(<><button>Elsewhere</button><TerminalView sessionId="s1" /></>);
+    const term = h.term!;
+    const ws = h.ws!;
+    expect(requestTerminalInsert('s1', 'early')).toBe(false);
+    readyState(ws);
+    ws.send.mockClear();
+    view.getByRole('button', { name: 'Elsewhere' }).focus();
+    term.focus.mockImplementation(() => { throw new Error('disposed'); });
+    fireEvent.click(view.getByRole('button', { name: 'Clear input line' }));
+    expect(view.getByRole('alert')).toHaveTextContent('Clear input was not sent');
+    expect(requestTerminalInsert('s1', 'later')).toBe(false);
+    expect(sentInput(ws)).toEqual([]);
+  });
+
+  it('replaces only its own session input line with inserted text, never submitting', () => {
+    render(<TerminalView sessionId="s1" />);
+    const term = h.term!;
+    const ws = h.ws!;
+    term.paste.mockImplementation((text: string) => term.dataHandlers[0](text));
+    readyState(ws);
+    ws.send.mockClear();
+    expect(requestTerminalInsert('other', 'nope')).toBe(false);
+    expect(requestTerminalInsert('s1', 'add tests')).toBe(true);
+    expect(requestTerminalInsert('s1', '')).toBe(true);
+    term.paste.mockImplementation(() => { throw new Error('gone'); });
+    expect(requestTerminalInsert('s1', 'lost')).toBe(false);
+    expect(sentInput(ws)).toEqual(['\x01\x0b', 'add tests', '\x01\x0b', '\x01\x0b']);
+  });
+
+  it('improves the typed draft and inserts it only when the console is ready', async () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 1; });
+    const fetchImpl = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ prompt: 'Fix the login bug' }) }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const view = render(<TerminalView sessionId="s1" />);
+    const term = h.term!;
+    const ws = h.ws!;
+    term.paste.mockImplementation((text: string) => term.dataHandlers[0](text));
+    term.lines = ['❯ fix the bug'];
+    readyState(ws);
+    ws.send.mockClear();
+    const draft = () => view.getByPlaceholderText('Type or paste the prompt you want to send');
+    const improveAndInsert = async () => {
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Improve' })); });
+      fireEvent.click(await view.findByRole('button', { name: 'Insert into console' }));
+    };
+
+    fireEvent.click(view.getByRole('button', { name: 'Improve prompt' }));
+    expect(draft()).toHaveValue('fix the bug');
+    fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+    expect(view.queryByRole('dialog')).toBeNull();
+    expect(sentInput(ws)).toEqual([]);
+
+    fireEvent.click(view.getByRole('button', { name: 'Improve prompt' }));
+    await improveAndInsert();
+    expect(view.queryByRole('dialog')).toBeNull();
+    expect((fetchImpl.mock.calls[0] as unknown as [string])[0]).toContain('/prompts/improve');
+    expect(sentInput(ws)).toEqual(['\x01\x0b', 'Fix the login bug']);
+
+    fireEvent.click(view.getByRole('button', { name: 'Improve prompt' }));
+    act(() => ws.onmessage?.({ data: JSON.stringify({ type: 'state', version: 2, state: 'reconnecting', generation: 1, inputLimit: 65536 }) }));
+    await improveAndInsert();
+    expect(view.getByRole('alert')).toHaveTextContent('The improved prompt was not inserted');
+    expect(sentInput(ws)).toEqual(['\x01\x0b', 'Fix the login bug']);
+  });
+
+  it('reports quiet output, unsupported heartbeats and untouched input, and reconnects on request', () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const view = render(<TerminalView sessionId="s1" diagnosticsOpen />);
+    const ws = h.ws!;
+    readyState(ws);
+    const region = () => view.getByRole('region', { name: 'Session diagnostics' });
+    expect(region()).toHaveTextContent('Heartbeat unavailable on this backend');
+    expect(region()).toHaveTextContent('No input sent from this view.');
+    act(() => { vi.advanceTimersByTime(31_000); });
+    expect(view.getByRole('status')).toHaveTextContent(/No terminal output for 3\ds/);
+    fireEvent.click(view.getByRole('button', { name: 'Reconnect terminal' }));
+    expect(h.ws).not.toBe(ws);
+    h.permissions!.onChanged();
+    const replacement = h.ws!;
+    act(() => replacement.onmessage?.({ data: JSON.stringify({ type: 'state', version: 2, state: 'failed', generation: 1, inputLimit: 65536 }) }));
+    fireEvent.click(view.getByRole('button', { name: 'Reconnect (input is not replayed)' }));
+    expect(h.ws).not.toBe(replacement);
+  });
+
+  it('shows a pending heartbeat check and the age of acknowledged input in diagnostics', () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const view = render(<TerminalView sessionId="s1" diagnosticsOpen />);
+    const term = h.term!;
+    const ws = h.ws!;
+    readyState(ws, { heartbeat: true });
+    const region = () => view.getByRole('region', { name: 'Session diagnostics' });
+    expect(region()).toHaveTextContent('Checking connection...');
+    act(() => {
+      term.dataHandlers[0]('a');
+      ws.onmessage?.({ data: JSON.stringify({ type: 'ack', generation: 1, seq: 1, outcome: 'written', reason: '' }) });
+      vi.advanceTimersByTime(3000);
+    });
+    expect(region()).toHaveTextContent(/Last input sent 3s ago; terminal write acknowledged/);
+  });
+
+  it('notes an unsendable health probe and pauses heartbeat checks while hidden', () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const view = render(<TerminalView sessionId="s1" />);
+    const ws = h.ws! as unknown as MockWebSocket;
+    ws.send.mockImplementation((raw: string) => {
+      if (JSON.parse(raw).type === 'ping') throw new Error('closing');
+    });
+    readyState(h.ws!, { heartbeat: true });
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(view.getByRole('status')).toHaveTextContent('Connection health check could not be sent');
+    ws.send.mockReset();
+    visibility.mockReturnValue('hidden');
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(sentFrames(h.ws!).filter((frame) => frame.type === 'ping')).toEqual([]);
+    expect(ws.close).not.toHaveBeenCalled();
+  });
+
+  it('copies text the CLI sends via OSC 52 and ignores clipboard read queries', async () => {
+    const copyText = vi.fn(async () => ({ ok: true }));
+    Object.assign(window, { desktop: { copyText } });
+    render(<TerminalView sessionId="s1" />);
+    expect(h.term!.oscHandlers[52]('c;?')).toBe(true);
+    await act(async () => { expect(h.term!.oscHandlers[52](`c;${btoa('hello')}`)).toBe(true); });
+    expect(copyText).toHaveBeenCalledOnce();
+    expect(copyText).toHaveBeenCalledWith('hello');
+  });
+
+  it('passes key releases and unrelated shortcuts to xterm, and keeps copy usable during a pending paste', async () => {
+    const copyText = vi.fn(async () => ({ ok: true }));
+    Object.assign(window, { desktop: { copyText } });
+    const f = textPasteFixture(vi.fn(() => new Promise<Response>(() => {})));
+    const key = (init: KeyboardEventInit, type = 'keydown') => f.term.keyHandler!(new KeyboardEvent(type, { cancelable: true, ...init }));
+    expect(key({ key: 'v', ctrlKey: true }, 'keyup')).toBe(true);
+    expect(key({ key: 'a', ctrlKey: true })).toBe(true);
+    f.paste('x'.repeat(INLINE_PASTE_BYTES + 1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(key({ key: 'a', ctrlKey: true })).toBe(false);
+    f.term.hasSelection.mockReturnValue(true);
+    f.term.getSelection.mockReturnValue('selected');
+    await act(async () => { expect(key({ key: 'c', ctrlKey: true })).toBe(false); });
+    expect(copyText).toHaveBeenCalledWith('selected');
+    expect(f.view.getByText(/Saving pasted text as a file/)).toBeTruthy();
+  });
+
+  it('refuses pastes while the console is reconnecting instead of queueing them', () => {
+    const fetchImpl = vi.fn();
+    const f = textPasteFixture(fetchImpl);
+    act(() => f.ws.onmessage?.({ data: JSON.stringify({ type: 'state', version: 2, state: 'reconnecting', generation: 1, inputLimit: 65536 }) }));
+    f.paste('small');
+    expect(f.view.getByRole('alert')).toHaveTextContent('Paste delivery is unconfirmed');
+    f.paste('x'.repeat(INLINE_PASTE_BYTES + 1));
+    expect(f.view.getByRole('alert')).toHaveTextContent('The terminal is not ready');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(f.input()).toEqual([]);
+  });
+
+  it('ignores untrusted paste events of any size without pasting', () => {
+    const f = textPasteFixture(vi.fn());
+    for (const text of ['small', 'x'.repeat(INLINE_PASTE_BYTES + 1)]) {
+      act(() => f.onPaste({
+        preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(), isTrusted: false,
+        clipboardData: { getData: () => text, files: [], items: [] },
+      } as unknown as ClipboardEvent));
+    }
+    expect(f.term.paste).not.toHaveBeenCalled();
+    expect(f.input()).toEqual([]);
+  });
+
+  it('keeps a saved paste reference out of the console when a dialog owns input or delivery fails', async () => {
+    let resolve!: (response: unknown) => void;
+    const saved = { ok: true, status: 201, json: async () => ({ sessionId: 's1', path: 'C:\\saved.txt' }) };
+    const f = textPasteFixture(vi.fn(() => new Promise((done) => { resolve = done; })));
+    f.paste('x'.repeat(INLINE_PASTE_BYTES + 1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.append(dialog);
+    await act(async () => { resolve(saved); });
+    dialog.remove();
+    expect(f.view.getByRole('alert')).toHaveTextContent('The terminal target changed');
+    expect(f.term.paste).not.toHaveBeenCalled();
+
+    f.term.paste.mockImplementation(() => { throw new Error('gone'); });
+    f.paste('y'.repeat(INLINE_PASTE_BYTES + 1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    await act(async () => { resolve(saved); });
+    expect(f.view.getByRole('alert')).toHaveTextContent('reference delivery is unconfirmed');
+  });
+
+  it('explains an oversized upload and keeps the cancel message when the aborted upload rejects', async () => {
+    const tooLarge = textPasteFixture(vi.fn(async () => ({
+      ok: false, status: 413, json: async () => ({ error: { message: 'too large' } }),
+    })));
+    tooLarge.paste('x'.repeat(INLINE_PASTE_BYTES + 1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(tooLarge.view.getByRole('alert')).toHaveTextContent('exceeds the attachment size limit');
+    cleanup();
+
+    const f = textPasteFixture(vi.fn((_url: string, init: RequestInit) => new Promise((_, reject) => {
+      init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    })));
+    f.paste('x'.repeat(INLINE_PASTE_BYTES + 1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    await act(async () => { fireEvent.click(f.view.getByRole('button', { name: 'Cancel text paste' })); });
+    expect(f.view.getByRole('alert')).toHaveTextContent('Text paste cancelled');
+  });
+
+  it('reports clipboard attachments the desktop bridge cannot provide', async () => {
+    const f = textPasteFixture(vi.fn());
+    const pasteFile = () => act(async () => f.onPaste({
+      preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(), isTrusted: true,
+      clipboardData: { getData: () => '', files: [new File(['x'], 'shot.png')], items: [] },
+    } as unknown as ClipboardEvent));
+    await pasteFile();
+    expect(f.view.getByRole('alert')).toHaveTextContent(attachmentFailureMessage('attachment-unavailable'));
+    Object.assign(window, { desktop: { readImage: vi.fn(async () => ({ status: 'none' })) } });
+    await pasteFile();
+    expect(f.view.getByRole('alert')).toHaveTextContent(attachmentFailureMessage('attachment-unavailable'));
+    expect(f.term.paste).not.toHaveBeenCalled();
+  });
+
+  it('reads right-click paste text from the desktop bridge or browser clipboard, ignoring unreadable ones', async () => {
+    const f = textPasteFixture(vi.fn());
+    const textarea = f.view.container.querySelector('textarea')!;
+    const rightClick = () => act(async () => {
+      fireEvent.contextMenu(textarea);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    Object.assign(window, { desktop: { readText: vi.fn(async () => { throw new Error('denied'); }) } });
+    await rightClick();
+    delete (window as unknown as { desktop?: unknown }).desktop;
+    vi.stubGlobal('navigator', { userAgent: 'Windows NT', clipboard: { readText: vi.fn(async () => 'from browser') } });
+    await rightClick();
+    vi.stubGlobal('navigator', { userAgent: 'Windows NT', clipboard: { readText: vi.fn(async () => { throw new Error('denied'); }) } });
+    await rightClick();
+    vi.stubGlobal('navigator', { userAgent: 'Windows NT' });
+    await rightClick();
+    expect(f.term.paste.mock.calls).toEqual([['from browser']]);
+
+    const readText = vi.fn(async () => 'not owned');
+    vi.stubGlobal('navigator', { userAgent: 'Windows NT', clipboard: { readText } });
+    const other = document.createElement('input');
+    document.body.append(other);
+    other.focus();
+    await rightClick();
+    expect(readText).not.toHaveBeenCalled();
+    other.remove();
+  });
+
+  it('records input and composition events without content in opt-in diagnostics', () => {
+    const view = render(<TerminalView sessionId="s1" diagnosticsOpen />);
+    readyState();
+    fireEvent.click(view.getByRole('checkbox', { name: /Record terminal input metadata/ }));
+    const textarea = view.container.querySelector('.terminal-host textarea')!;
+    act(() => {
+      textarea.dispatchEvent(new InputEvent('beforeinput', { bubbles: true }));
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      textarea.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '\u65e5\u672c' }));
+    });
+    const records = JSON.parse(view.getByLabelText('Terminal input metadata').textContent!) as Array<{ source: string; bytes: number }>;
+    expect(records.map(({ source, bytes }) => ({ source, bytes }))).toEqual([
+      { source: 'beforeinput', bytes: 0 },
+      { source: 'input', bytes: 0 },
+      { source: 'compositionend', bytes: 6 },
+    ]);
   });
 });

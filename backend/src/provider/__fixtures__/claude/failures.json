@@ -1,0 +1,45 @@
+[
+  {
+    "name": "invalid API key reported as a failed result",
+    "category": "auth",
+    "stdout": [
+      "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b\",\"tools\":[]}",
+      "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"API Error: 401 {\\\"type\\\":\\\"error\\\",\\\"error\\\":{\\\"type\\\":\\\"authentication_error\\\",\\\"message\\\":\\\"invalid x-api-key\\\"}}\",\"session_id\":\"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b\"}"
+    ],
+    "stderr": [],
+    "exitCode": 1,
+    "kind": "auth"
+  },
+  {
+    "name": "subscription usage limit",
+    "category": "quota",
+    "stdout": ["{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Claude AI usage limit reached|1767225600\",\"session_id\":\"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b\"}"],
+    "stderr": [],
+    "exitCode": 1,
+    "kind": "quota"
+  },
+  {
+    "name": "API connection error",
+    "category": "network",
+    "stdout": ["{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"API Error: Connection error.\",\"session_id\":\"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b\"}"],
+    "stderr": ["Error: getaddrinfo ENOTFOUND api.anthropic.com"],
+    "exitCode": 1,
+    "kind": "network"
+  },
+  {
+    "name": "max turns reached with a zero exit code",
+    "category": "unknown",
+    "stdout": ["{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"is_error\":false,\"num_turns\":2,\"session_id\":\"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b\"}"],
+    "stderr": [],
+    "exitCode": 0,
+    "kind": "unknown"
+  },
+  {
+    "name": "plain invalid API key message",
+    "category": "auth",
+    "stdout": [],
+    "stderr": ["Invalid API key · Please run /login"],
+    "exitCode": 1,
+    "kind": "auth"
+  }
+]

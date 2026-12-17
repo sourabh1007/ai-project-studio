@@ -1,0 +1,50 @@
+[
+  {
+    "name": "expired GitHub token reported as a session error event",
+    "category": "auth",
+    "stdout": ["{\"type\":\"session.error\",\"data\":{\"message\":\"Error: 401 Unauthorized: token authentication failed\"}}"],
+    "stderr": [],
+    "exitCode": 1,
+    "kind": "auth"
+  },
+  {
+    "name": "signed-out CLI",
+    "category": "auth",
+    "stdout": [],
+    "stderr": ["Error: You are not logged in. Please run /login to authenticate."],
+    "exitCode": 1,
+    "kind": "auth"
+  },
+  {
+    "name": "premium request allowance exhausted",
+    "category": "quota",
+    "stdout": ["{\"type\":\"session.error\",\"data\":{\"message\":\"CAPIError: 429 You have exceeded your premium requests allowance for this month.\"}}"],
+    "stderr": [],
+    "exitCode": 1,
+    "kind": "quota"
+  },
+  {
+    "name": "DNS failure reaching the Copilot API",
+    "category": "network",
+    "stdout": [],
+    "stderr": ["Error: request to https://api.githubcopilot.com/chat/completions failed, reason: getaddrinfo ENOTFOUND api.githubcopilot.com"],
+    "exitCode": 1,
+    "kind": "network"
+  },
+  {
+    "name": "connection reset mid-stream",
+    "category": "network",
+    "stdout": [],
+    "stderr": ["Error: read ECONNRESET"],
+    "exitCode": 1,
+    "kind": "network"
+  },
+  {
+    "name": "unexpected CLI crash",
+    "category": "unknown",
+    "stdout": ["{\"type\":\"assistant.message_delta\",\"data\":{\"delta\":\"Looking\"}}"],
+    "stderr": ["TypeError: Cannot read properties of undefined (reading 'content')"],
+    "exitCode": 1,
+    "kind": "unknown"
+  }
+]

@@ -173,3 +173,76 @@ describe('bulk review completion', () => {
     expect(screen.getByText('Waiting for change evidence…')).toBeTruthy();
   });
 });
+
+describe('bulk review states and summaries', () => {
+  beforeEach(() => {
+    delete trackerApi.getPrReview;
+    vi.spyOn(reviewBoardRunStore, 'load').mockResolvedValue();
+    vi.spyOn(reviewBoardRunStore, 'subscribe').mockReturnValue(() => {});
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it('treats queued runs and first loads as queued and preparing', () => {
+    const s = state(['done']);
+    expect(deriveCard({ ...s, queued: true }).status).toBe('queued');
+    expect(deriveCard({ ...s, analyzed: false, loading: true }).status).toBe('preparing');
+  });
+
+  it('loads non-deferred reviews and ignores results that arrive after closing', async () => {
+    let resolveLate!: (review: PrReview) => void;
+    trackerApi.getPrReview = vi.fn()
+      .mockResolvedValueOnce({ featureId: 'f1', analysisDeferred: false, timestamps: { updatedAt: '2026-01-03' } })
+      .mockReturnValueOnce(new Promise((resolve) => { resolveLate = resolve; }));
+    const prs = [{ featureId: 'f1', number: 1, title: 'Ready' }];
+    const view = render(<BulkReviewTracker prs={prs} live={{
+      ...initialLiveState,
+      prReviews: { f1: { analysisDeferred: true, timestamps: { updatedAt: '2026-01-01' } } as PrReview },
+    }} />);
+    await waitFor(() => expect(reviewBoardRunStore.load).toHaveBeenCalledWith('f1', expect.anything()));
+    expect(screen.queryByText('Imported · review later')).toBeNull();
+    view.unmount();
+    const late = render(<BulkReviewTracker prs={[{ featureId: 'f2', number: 2, title: 'Late' }]} />);
+    late.unmount();
+    resolveLate({ featureId: 'f2', analysisDeferred: false, timestamps: { updatedAt: '2026-01-01' } } as PrReview);
+    await Promise.resolve();
+    expect(reviewBoardRunStore.load).not.toHaveBeenCalledWith('f2', expect.anything());
+  });
+
+  it('summarizes incomplete, skipped and unfinished reviews and links timeline rows to boards', () => {
+    const byId: Record<string, ReviewBoardRunState> = {
+      a: { ...state(['pending']), timing: { startedAt: 1000, finishedAt: null } },
+      b: { ...state(['done', 'skipped']), board: { ...state(['done', 'skipped']).board!, recommendation: 'ship-it' as never } },
+      c: { ...state(['retrying', 'analyzing']), running: true },
+    };
+    vi.spyOn(reviewBoardRunStore, 'getState').mockImplementation((id) => byId[id]!);
+    const open = vi.fn();
+    render(<BulkReviewTracker onOpen={open} prs={[
+      { featureId: 'a', number: 1, title: 'Unfinished' },
+      { featureId: 'b', number: 2, title: 'Partly skipped' },
+      { featureId: 'c', number: 3, title: 'Running' },
+    ]} />);
+    expect(screen.getByText('1 incomplete')).toBeTruthy();
+    expect(screen.getByText('1 with skips')).toBeTruthy();
+    expect(screen.getByText('1 skipped')).toBeTruthy();
+    expect(screen.getByTitle(/^0: Retrying…\s+1: Analyzing…$/)).toBeTruthy();
+    const details = screen.getByText('Batch review timing').closest('details')!;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    fireEvent.click(screen.getByText('incomplete', { selector: 'button' }));
+    expect(open).toHaveBeenCalledWith('a');
+  });
+
+  it('shows unknown recommendations verbatim on completed reviews', () => {
+    const done = state(['done']);
+    vi.spyOn(reviewBoardRunStore, 'getState').mockReturnValue({
+      ...done, board: { ...done.board!, recommendation: 'ship-it' as never }, timing: { startedAt: Date.now() - 2000, finishedAt: null },
+    });
+    render(<BulkReviewTracker prs={[{ featureId: 'a', number: 1, title: 'Done' }]} />);
+    expect(screen.getByText('ship-it')).toBeTruthy();
+    expect(screen.getByText(/Batch review time: [23]s/)).toBeTruthy();
+    const details = screen.getByText('Batch review timing').closest('details')!;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    expect(screen.getByRole('region', { name: 'Pull request review spans' })).toBeTruthy();
+  });
+});

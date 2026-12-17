@@ -79,7 +79,7 @@ export function motionDurationMs(token: MotionExitToken): number {
  * video would reload in a clone).
  */
 export function playExitGhost(node: HTMLElement | null, token: MotionExitToken, motion: Motion): void {
-  if (!node?.isConnected || !node.parentNode || motion !== 'full' ||
+  if (!node?.isConnected || motion !== 'full' ||
     node.querySelector('iframe, video, webview')) return;
   const duration = motionDurationMs(token);
   if (duration <= 0) return;
@@ -91,7 +91,7 @@ export function playExitGhost(node: HTMLElement | null, token: MotionExitToken, 
   // Resolve the snapshot's first style with transitions off, so it starts
   // fully visible instead of replaying its entrance, then animate it out.
   ghost.classList.add('is-exit-ghost');
-  node.parentNode.insertBefore(ghost, node.nextSibling);
+  node.after(ghost);
   void ghost.getBoundingClientRect();
   ghost.classList.remove('is-exit-ghost');
   ghost.classList.add('is-exiting');

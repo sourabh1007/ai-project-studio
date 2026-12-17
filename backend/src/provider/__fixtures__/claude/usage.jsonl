@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","cwd":"/home/dev/repo","model":"claude-sonnet-4-5","tools":[],"mcp_servers":[]}
+{"type":"assistant","session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","parent_tool_use_id":null,"message":{"id":"msg_01Contract","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Reading the diff."}],"usage":{"input_tokens":12,"output_tokens":34,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200}}}
+{"type":"assistant","session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","parent_tool_use_id":null,"message":{"id":"msg_02Contract","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":-1,"output_tokens":"7"}}}
+{"type":"user","session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","message":{"role":"user","content":"tool result"}}
+{"type":"assistant","session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","message":{"id":"msg_03Contract","usage":{"input_tok
+[DEBUG] stream interrupted
+{"type":"result","subtype":"success","is_error":false,"duration_ms":4210,"num_turns":2,"result":"Done.","session_id":"3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b","uuid":"5b6c7d8e-1111-4222-8333-944455556666","total_cost_usd":0.0123,"usage":{"input_tokens":12,"output_tokens":41,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200}}

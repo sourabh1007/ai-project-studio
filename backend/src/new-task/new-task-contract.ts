@@ -94,6 +94,16 @@ export interface NewTaskInputs {
   context: string;
 }
 
+/** A plan-studio plan the user adopted as the run's approved plan. */
+export interface NewTaskAdoptPlanInput {
+  problem: string;
+  context?: string;
+  plan: string;
+  title?: string | null;
+  summary?: string | null;
+  baseBranch?: string;
+}
+
 /** Persistence port for New Task runs. */
 export interface NewTaskRunRepo {
   get(id: string): NewTaskRun | null;
@@ -448,6 +458,13 @@ export interface NewTaskService {
    * open (a shipped task's plan is frozen). Returns the updated run.
    */
   applyRefinedPlan(attachmentId: string, plan: string): NewTaskRun;
+  /**
+   * Adopt the plan agreed in the plan studio's console discussion: save the
+   * distilled problem + the console context, prepare the isolated worktree and
+   * mark the run `planned` with this plan, title and summary — no extra AI
+   * turn. The existing implement pipeline then runs unchanged.
+   */
+  adoptPlan(attachmentId: string, featureId: string, input: NewTaskAdoptPlanInput): Promise<NewTaskRun>;
   /**
    * Cancel-and-reset: revert an in-flight (`planning`/`implementing`) or
    * `failed` run to a clean `draft` so it can be retried from its inputs. The

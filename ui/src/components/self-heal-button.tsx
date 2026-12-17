@@ -44,10 +44,7 @@ export function SelfHealButton({
     sourceRef.current?.close();
     setState(INITIAL_SELF_HEAL_STATE);
     setRunning(true);
-    const base = resolveApiBase(
-      typeof window !== 'undefined' ? window.__CW_API_BASE__ : undefined,
-      import.meta.env.VITE_API_BASE,
-    );
+    const base = resolveApiBase(window.__CW_API_BASE__, import.meta.env.VITE_API_BASE);
     const source = new EventSource(`${base}/self-heal/${target}/run`);
     sourceRef.current = source;
     source.onmessage = (raw: MessageEvent<string>) => {

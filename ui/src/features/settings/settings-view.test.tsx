@@ -1,9 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import { SettingsView } from './settings-view.js';
 import type { ApiClient } from '../../lib/api.js';
 import type { ConfigResponse, ConfigUpdateResult, FieldMeta } from '../../lib/types.js';
+import { AutomationReadinessProvider } from '../../app/automation-readiness.js';
+import { PageCacheProvider } from '../../app/page-cache.js';
+import { OPEN_PROMPT_SETTINGS_EVENT, openPromptSettings } from './prompts-nav.js';
 
 vi.mock('../updates/software-update-section.js', () => ({
   SoftwareUpdateSection: () => null,
@@ -98,6 +101,85 @@ function configWithSchema(
 }
 
 describe('SettingsView drafts', () => {
+  it('opens a searched backend setting with guidance, saves only on request, and retains manual browsing', async () => {
+    openConfigNamespaces('meta');
+    const current = config({ meta: { mode: 'warm' } });
+    const getConfig = vi.fn().mockResolvedValue(current);
+    const updateConfig = vi.fn().mockResolvedValue({
+      namespace: 'meta', effective: { mode: 'cold' }, override: { mode: 'cold' }, requiresRestart: false,
+    });
+    renderSettings({ getConfig, updateConfig });
+    const search = await screen.findByRole('searchbox', { name: 'Find a setting' });
+    fireEvent.change(search, { target: { value: 'meta mode' } });
+    fireEvent.click(screen.getByRole('button', { name: /Meta.*Mode/ }));
+    expect(screen.getByRole('tab', { name: 'Advanced' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Selected setting: Mode')).toBeInTheDocument();
+    expect(updateConfig).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Mode' }), { target: { value: 'cold' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Close selected setting' }));
+    expect(screen.getByRole('textbox', { name: 'Mode' })).toHaveValue('cold');
+    fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Search' }));
+    expect(screen.getByRole('searchbox', { name: 'Find a setting' })).toHaveValue('meta mode');
+    fireEvent.click(screen.getByRole('button', { name: /Meta.*Mode/ }));
+    expect(screen.getByRole('textbox', { name: 'Mode' })).toHaveValue('cold');
+    fireEvent.click(screen.getByRole('button', { name: 'About Mode' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Impact');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Safety');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledWith('meta', { mode: 'cold' }));
+  });
+  it('reveals a saved-team section even if it was manually collapsed', async () => {
+    window.localStorage.setItem('cw-settings-open:workspace-teams', 'false');
+    renderSettings({ getConfig: vi.fn().mockResolvedValue(config({})) });
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Find a setting' }), { target: { value: 'teams' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Saved teams/ }));
+    expect(screen.getByRole('tab', { name: 'Workspace' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('region', { name: 'Saved teams' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New team' })).toBeInTheDocument();
+  });
+  it('explains searchable schema fields that are not initialized instead of showing an empty editor', async () => {
+    renderSettings({ getConfig: vi.fn().mockResolvedValue(config({ meta: {} })) });
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Find a setting' }), { target: { value: 'meta mode' } });
+    fireEvent.click(screen.getByRole('button', { name: /Meta.*Mode/ }));
+    expect(screen.getByRole('note')).toHaveTextContent('not currently initialized');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+  it('keeps unsaved native-tool edits when a searched structured setting is saved', async () => {
+    const schema: Record<string, FieldMeta> = { copilot: { kind: 'object', fields: {
+      executable: { kind: 'string' },
+      commandProfile: { kind: 'object', fields: { versionArgs: { kind: 'array' } } },
+    } } };
+    let current = configWithSchema({ copilot: { executable: 'copilot', commandProfile: { versionArgs: ['--version'] } } }, schema);
+    const updateConfig = vi.fn(async (_namespace, patch) => {
+      current = configWithSchema({ copilot: { executable: 'copilot', commandProfile: patch.commandProfile } }, schema);
+      return { namespace: 'copilot', effective: current.current.copilot, override: patch, requiresRestart: true };
+    });
+    openConfigNamespaces('copilot');
+    renderSettings({
+      getConfig: vi.fn(async () => current), updateConfig,
+      getProviderBootstrap: vi.fn().mockResolvedValue({ defaultProvider: 'copilot', selectionRequired: false, providers: [{ id: 'copilot', installed: true }] }),
+      getCommandCatalog: vi.fn().mockResolvedValue([{ id: 'copilot', label: 'Copilot', category: 'provider', description: 'CLI',
+        config: { namespace: 'copilot', keys: ['executable', 'commandProfile.versionArgs'] }, required: [], sources: [] }]),
+    });
+    fireEvent.click(await screen.findByRole('tab', { name: 'AI & tools' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copilot settings' }));
+    fireEvent.click(screen.getByText('Advanced provider settings'));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Executable' }), { target: { value: 'custom-copilot' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Search' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find a setting' }), { target: { value: 'copilot commandprofile' } });
+    fireEvent.click(screen.getByRole('button', { name: /Copilot.*Command Profile/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Command Profile' }), { target: { value: '{"versionArgs":["-v"]}' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledWith('copilot', { commandProfile: { versionArgs: ['-v'] } }));
+    fireEvent.click(screen.getByRole('tab', { name: 'AI & tools' }));
+    const provider = await screen.findByRole('button', { name: 'Copilot settings' });
+    if (provider.getAttribute('aria-expanded') === 'false') fireEvent.click(provider);
+    fireEvent.click(screen.getByText('Advanced provider settings'));
+    expect(await screen.findByRole('textbox', { name: 'Executable' })).toHaveValue('custom-copilot');
+  });
   it('explains restart-gated admission limits and provider-gated recovery without changing flags', async () => {
     openConfigNamespaces('processAdmission', 'selfRecovery');
     const current = configWithSchema({
@@ -105,7 +187,7 @@ describe('SettingsView drafts', () => {
     }, {});
     const updateConfig = vi.fn();
     renderSettings({ getConfig: vi.fn().mockResolvedValue(current), updateConfig });
-    fireEvent.click(screen.getByRole('tab', { name: /^Configuration/ }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
     await screen.findByText(/Process admission limits apply after restarting/);
     expect(screen.getByText(/current providers do not supply that confirmation/)).toBeInTheDocument();
     expect(updateConfig).not.toHaveBeenCalled();
@@ -138,9 +220,10 @@ describe('SettingsView drafts', () => {
         defaultProvider: 'copilot', selectionRequired: false, providers: [{ id: 'copilot', installed: true }],
       }),
     });
-    fireEvent.click(screen.getByRole('tab', { name: 'Tools & CLIs' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'AI & tools' }));
     expect(screen.queryByRole('textbox', { name: 'Executable' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'Copilot settings' }));
+    fireEvent.click(screen.getByText('Advanced provider settings'));
     const executable = await screen.findByRole('textbox', { name: 'Executable' });
     expect(screen.queryByDisplayValue('agency')).toBeNull();
     fireEvent.change(executable, { target: { value: 'custom-copilot' } });
@@ -196,7 +279,8 @@ describe('SettingsView drafts', () => {
       }))),
     };
     renderSettings(client);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Tools & CLIs' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'AI & tools' }));
+    expect(screen.getByRole('tab', { name: 'Tools & CLIs' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('textbox', { name: 'Node Executable' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Other tools & commands' }));
     const gitCard = (await screen.findByRole('button', { name: 'Git' })).closest('.config-module-card') as HTMLElement;
@@ -208,7 +292,7 @@ describe('SettingsView drafts', () => {
     fireEvent.click(within(ghCard).getByRole('button', { name: 'Reset' }));
     await waitFor(() => expect(resetConfig).toHaveBeenCalledWith('githubCli'));
     expect(screen.getByText('Restart required')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: /^Configuration/ }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
     expect(screen.queryByRole('textbox', { name: 'Executable' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Node Executable' })).toBeNull();
     expect(startMcpAuthentication).not.toHaveBeenCalled();
@@ -252,6 +336,7 @@ describe('SettingsView drafts', () => {
       getConfig: vi.fn().mockResolvedValue(config({ meta: { mode: 'warm' } })),
       listMetaOperations,
     });
+    fireEvent.click(await screen.findByRole('tab', { name: 'AI & tools' }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Metasession' }));
     expect(await screen.findByRole('region', { name: 'Saved AI operations' })).toBeTruthy();
     expect(await screen.findByText('No saved operations.')).toBeTruthy();
@@ -281,7 +366,7 @@ describe('SettingsView drafts', () => {
     };
     openConfigNamespaces('meta');
     renderSettings(client);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Configuration' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
     fireEvent.change(await screen.findByDisplayValue('warm'), { target: { value: 'cool' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Restart now' }));
@@ -321,7 +406,7 @@ describe('SettingsView drafts', () => {
 
     openConfigNamespaces('meta', 'providers');
     renderSettings(client);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Configuration' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
 
     const metaCard = await screen.findByText('Meta');
     const providersCard = await screen.findByText('Providers');
@@ -382,7 +467,7 @@ describe('SettingsView drafts', () => {
     };
 
     const first = renderSettings(client);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Configuration' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
     const providersCard = await screen.findByText('Providers');
     const providersEditor = providersCard.closest('.config-module-card') as HTMLElement;
     if (
@@ -400,7 +485,7 @@ describe('SettingsView drafts', () => {
     first.unmount();
 
     renderSettings(client);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Configuration' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
     const restoredCard = await screen.findByText('Providers');
     expect(
       within(
@@ -482,7 +567,7 @@ describe('SettingsView field accessibility', () => {
     openConfigNamespaces('meta', 'providers');
     const first = renderSettings(client);
     const second = renderSettings(client);
-    for (const tab of screen.getAllByRole('tab', { name: 'Configuration' })) {
+    for (const tab of screen.getAllByRole('tab', { name: 'Advanced' })) {
       fireEvent.click(tab);
     }
 
@@ -567,7 +652,7 @@ describe('SettingsView field accessibility', () => {
 
     openConfigNamespaces('meta');
     renderSettings(client);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Configuration' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
 
     const metaCard = (await screen.findByText('Meta')).closest(
       '.config-module-card',
@@ -594,5 +679,341 @@ describe('SettingsView field accessibility', () => {
     const jsonError = within(metaCard).getByText(/Unexpected token|Expected property name/i);
     expect(jsonField).toHaveAttribute('aria-invalid', 'true');
     expect(jsonField.getAttribute('aria-describedby')).toContain(jsonError.id);
+  });
+});
+
+describe('SettingsView editing, assistant and navigation details', () => {
+  const ready = { defaultProvider: 'copilot', providers: [{ id: 'copilot', installed: true, automation: { supported: true, reason: null } }] };
+  const blocked = { defaultProvider: 'copilot', providers: [{ id: 'copilot', installed: true, automation: { supported: false, reason: 'Blocked.' } }] };
+  const offline = () => vi.fn().mockRejectedValue(new Error('offline'));
+
+  beforeEach(() => window.localStorage.clear());
+  afterEach(() => {
+    delete (window as unknown as { desktop?: unknown }).desktop;
+    vi.unstubAllGlobals();
+  });
+
+  function editingConfig(): ConfigResponse {
+    return {
+      namespaces: ['meta', 'providers', 'ghost'],
+      defaults: {},
+      schema: {
+        meta: { kind: 'object', fields: {
+          enabled: { kind: 'boolean' }, region: { kind: 'enum', options: ['east', 'west'] }, tier: { kind: 'enum' },
+          notes: { kind: 'string' }, '!!!': { kind: 'string' }, retry: { kind: 'number' }, 'retry.max': { kind: 'number' },
+        } },
+        providers: { kind: 'object', fields: { model: { kind: 'string' } } },
+      },
+      current: {
+        meta: { enabled: true, region: 'east', tier: 'x', notes: 'line one\nline two', '!!!': 'odd', retry: 1, 'retry.max': 2 },
+        providers: { model: 'm' },
+      },
+      overrides: { meta: { region: 'east' } },
+    };
+  }
+
+  function renderReady(client: Partial<ApiClient>, bootstrap: unknown = ready) {
+    return render(
+      <ApiProvider value={{ getCommandCatalog: vi.fn().mockResolvedValue([]), getProviderBootstrap: vi.fn().mockResolvedValue(bootstrap), ...client } as ApiClient}>
+        <AutomationReadinessProvider><SettingsView /></AutomationReadinessProvider>
+      </ApiProvider>,
+    );
+  }
+
+  it('edits checkbox, select and multiline fields and reports patch, save and reset failures', async () => {
+    const updateConfig = vi.fn().mockRejectedValueOnce('nope').mockRejectedValueOnce(new Error('Disk full'));
+    const resetConfig = vi.fn().mockRejectedValue(new Error('Reset refused'));
+    openConfigNamespaces('meta', 'providers', 'ghost');
+    renderSettings({ getConfig: vi.fn().mockResolvedValue(editingConfig()), updateConfig, resetConfig });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
+    const card = (await screen.findByText('Meta')).closest('.config-module-card') as HTMLElement;
+    const meta = within(card);
+    fireEvent.click(meta.getByRole('checkbox', { name: 'Enabled' }));
+    expect(meta.getByRole('checkbox', { name: 'Enabled' })).not.toBeChecked();
+    fireEvent.change(meta.getByRole('combobox', { name: 'Region' }), { target: { value: 'west' } });
+    expect(meta.getByRole('combobox', { name: 'Region' })).toHaveValue('west');
+    expect(meta.getByRole('combobox', { name: 'Tier' }).querySelectorAll('option')).toHaveLength(0);
+    expect(meta.getByRole('textbox', { name: 'Notes' })).toHaveAttribute('rows', '4');
+    expect(card.querySelector('[id*="meta-field"]')).not.toBeNull();
+    fireEvent.change(meta.getByRole('spinbutton', { name: 'Retry' }), { target: { value: '3' } });
+    fireEvent.change(meta.getByRole('spinbutton', { name: 'Retry Max' }), { target: { value: '4' } });
+    fireEvent.click(meta.getByRole('button', { name: 'Save' }));
+    expect(await meta.findByRole('alert')).toBeInTheDocument();
+    expect(updateConfig).not.toHaveBeenCalled();
+    fireEvent.change(meta.getByRole('spinbutton', { name: 'Retry Max' }), { target: { value: '2' } });
+    fireEvent.click(meta.getByRole('button', { name: 'Save' }));
+    expect(await meta.findByText('nope')).toBeInTheDocument();
+    fireEvent.click(meta.getByRole('button', { name: 'Save' }));
+    expect(await meta.findByText('Disk full')).toBeInTheDocument();
+    fireEvent.click(meta.getByRole('button', { name: 'Reset' }));
+    expect(await meta.findByText('Reset refused')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('Filter settings…'), { target: { value: 'region' } });
+    expect(screen.queryByText('Providers')).toBeNull();
+    expect(screen.getByText('Meta')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /^Other/ }));
+    expect(screen.getByRole('tab', { name: /^Other/ })).toHaveClass('is-active');
+    expect(screen.queryByText('Meta')).toBeNull();
+  });
+
+  it('flags several conflicting unsaved changes together', async () => {
+    const first = config({ meta: { mode: 'warm' }, providers: { model: 'a', region: 'east' } });
+    const second = config({ meta: { mode: 'cool' }, providers: { model: 'b', region: 'west' } });
+    openConfigNamespaces('providers', 'meta');
+    renderSettings({
+      getConfig: vi.fn().mockResolvedValueOnce(first).mockResolvedValue(second),
+      updateConfig: vi.fn().mockResolvedValue({ namespace: 'meta', effective: { mode: 'cool' }, override: { mode: 'cool' }, requiresRestart: false }),
+    });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
+    const metaCard = within((await screen.findByText('Meta')).closest('.config-module-card') as HTMLElement);
+    const card = within(screen.getByText('Providers').closest('.config-module-card') as HTMLElement);
+    fireEvent.change(card.getByDisplayValue('a'), { target: { value: 'mine' } });
+    fireEvent.change(card.getByDisplayValue('east'), { target: { value: 'north' } });
+    fireEvent.change(metaCard.getByDisplayValue('warm'), { target: { value: 'cool' } });
+    fireEvent.click(metaCard.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/conflict with your unsaved changes in Model, Region/)).toBeInTheDocument();
+  });
+  it('asks the settings assistant, retries after configuring a model and explains single settings', async () => {
+    class FakeEventSource {
+      static last: FakeEventSource;
+      onmessage: ((event: MessageEvent<string>) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(public url: string) { FakeEventSource.last = this; }
+      close() {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource);
+    let answer!: (value: { answer: string }) => void;
+    const askSettingsAssistant = vi.fn()
+      .mockRejectedValueOnce(new Error('no model'))
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }))
+      .mockResolvedValue({ answer: 'Keep warm.' });
+    openConfigNamespaces('meta');
+    renderReady({ getConfig: vi.fn().mockResolvedValue(config({ meta: { mode: 'warm' } })), askSettingsAssistant });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
+    fireEvent.click(await screen.findByRole('button', { name: '✨ Ask AI' }));
+    const input = screen.getByPlaceholderText('Ask about the Meta settings…');
+    fireEvent.submit(input.closest('form')!);
+    expect(askSettingsAssistant).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'What is mode?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(await screen.findByText(/assistant is unavailable/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Configure a model' }));
+    act(() => FakeEventSource.last.onmessage!({ data: JSON.stringify({ kind: 'done', healed: true }) } as MessageEvent<string>));
+    expect(await screen.findByText(/Consulting the model/)).toBeInTheDocument();
+    await act(async () => answer({ answer: 'Use warm.' }));
+    expect(screen.getByText('Use warm.')).toBeInTheDocument();
+    expect(askSettingsAssistant).toHaveBeenLastCalledWith({ namespace: 'meta', key: undefined, question: 'What is mode?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Explain' }));
+    await waitFor(() => expect(askSettingsAssistant).toHaveBeenLastCalledWith(expect.objectContaining({ key: 'mode' })));
+    expect(await screen.findByText('Keep warm.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '✨ Ask AI' }));
+    expect(screen.queryByPlaceholderText('Ask about the Meta settings…')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Search' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find a setting' }), { target: { value: 'meta mode' } });
+    fireEvent.click(screen.getByRole('button', { name: /Meta.*Mode/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'About Mode' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask AI about this setting' }));
+    await waitFor(() => expect(askSettingsAssistant).toHaveBeenCalledTimes(4));
+  });
+
+  it('hides the assistant while automation is blocked', async () => {
+    openConfigNamespaces('meta');
+    renderReady({ getConfig: vi.fn().mockResolvedValue(config({ meta: { mode: 'warm' } })), askSettingsAssistant: vi.fn() }, blocked);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
+    await screen.findByText('Meta');
+    expect(screen.queryByRole('button', { name: '✨ Ask AI' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Explain' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Search' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find a setting' }), { target: { value: 'meta mode' } });
+    fireEvent.click(screen.getByRole('button', { name: /Meta.*Mode/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'About Mode' }));
+    expect(screen.getByRole('button', { name: 'Ask AI about this setting' })).toBeDisabled();
+  });
+
+  it('opens every settings destination from search, scrolling to it, and ignores unmappable results', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const data = config({ meta: { mode: 'warm' } });
+    data.schema = { ...data.schema, 'a.b': { kind: 'object', fields: { c: { kind: 'string' } } } };
+    renderSettings({
+      getConfig: vi.fn().mockResolvedValue(data), getIdeCapabilities: offline(), getStartupAnswers: offline(),
+      getBackgroundJobs: offline(), listMetaOperations: offline(), listTextAttachments: offline(),
+    } as Partial<ApiClient>);
+    const search = await screen.findByRole('searchbox', { name: 'Find a setting' });
+    await screen.findByRole('tab', { name: 'Search' });
+    for (const [term, result, tab] of [
+      ['theme', /^Theme, fonts & motion/, 'Appearance'], ['theme', /^Theme, fonts & motion/, 'Appearance'],
+      ['slash', /^Prompts & commands/, 'Prompts & Commands'], ['warm workers', /^Metasession capacity/, 'Metasession'],
+      ['approval hooks', /^Console permissions/, 'Console control'], ['global shared', /^Workspace knowledge/, 'Workspace'],
+      ['outbound', /^Network & credentials/, 'Privacy & network'], ['maintenance', /^Background jobs/, 'Background jobs'],
+      ['crashes', /^Health, updates & diagnostics/, 'Health & updates'],
+    ] as const) {
+      fireEvent.click(screen.getByRole('tab', { name: 'Search' }));
+      fireEvent.change(search, { target: { value: term } });
+      fireEvent.click(screen.getByRole('button', { name: result }));
+      expect(screen.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
+    }
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('tab', { name: 'Search' }));
+    fireEvent.change(search, { target: { value: 'a.b.c' } });
+    fireEvent.click(screen.getByRole('button', { name: /A\.b|A B/ }));
+    expect(screen.getByRole('tab', { name: 'Search' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: 'AI & tools' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Console control' }));
+    expect(screen.getByRole('tab', { name: 'Console control' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Privacy & network' }));
+    expect(screen.getByRole('tab', { name: 'Privacy & network' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('offers documentation, the log folder and Advanced settings from System', async () => {
+    const openDocs = vi.fn();
+    const revealFile = vi.fn();
+    (window as unknown as { desktop: unknown }).desktop = { getVersion: vi.fn().mockResolvedValue('1.2.3'), openDocs, revealFile };
+    openSections('diagnostics-logs');
+    renderSettings({ getConfig: vi.fn().mockResolvedValue(config({ logging: { directory: 'C:/logs', level: 'debug' } })), listTextAttachments: offline() } as Partial<ApiClient>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'System' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open documentation' }));
+    expect(openDocs).toHaveBeenCalledOnce();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open logs folder' }));
+    expect(revealFile).toHaveBeenCalledWith('C:/logs');
+    expect(screen.getByText('debug')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Advanced settings' }));
+    expect(screen.getByRole('tab', { name: 'Advanced' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('keeps working when a restart is declined', async () => {
+    const relaunch = vi.fn();
+    (window as unknown as { desktop: unknown }).desktop = { relaunch };
+    openConfigNamespaces('meta');
+    renderSettings({
+      getConfig: vi.fn().mockResolvedValue(config({ meta: { mode: 'warm' } })),
+      updateConfig: vi.fn().mockResolvedValue({ namespace: 'meta', effective: { mode: 'cool' }, override: { mode: 'cool' }, requiresRestart: true }),
+    });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
+    fireEvent.change(await screen.findByDisplayValue('warm'), { target: { value: 'cool' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart now' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep working' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Yes, restart' })).toBeNull());
+    expect(relaunch).not.toHaveBeenCalled();
+  });
+
+  it.each([new Error('config offline'), null])('reports a configuration load failure (%s) and an empty configuration', async (failure) => {
+    renderSettings({ getConfig: vi.fn().mockRejectedValue(failure) });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
+    expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0);
+    cleanup();
+    renderSettings({ getConfig: vi.fn().mockResolvedValue(config({})) });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
+    expect(await screen.findByText('No settings to show.')).toBeInTheDocument();
+  });
+
+  it('follows capacity and prompt deep links and keeps tab indicators sized', async () => {
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', vi.fn(() => ({ observe, disconnect, unobserve: vi.fn() })));
+    const view = render(<ApiProvider value={{ getCommandCatalog: vi.fn().mockResolvedValue([]), getConfig: vi.fn().mockResolvedValue(config({})) } as unknown as ApiClient}>
+      <SettingsView capacityRequest={1} />
+    </ApiProvider>);
+    expect(screen.getByRole('tab', { name: 'Metasession' })).toHaveAttribute('aria-selected', 'true');
+    expect(observe).toHaveBeenCalled();
+    act(() => { window.dispatchEvent(new CustomEvent(OPEN_PROMPT_SETTINGS_EVENT, { detail: { anchorId: 'prompt-entry-x' } })); });
+    expect(screen.getByRole('tab', { name: 'Prompts & Commands' })).toHaveAttribute('aria-selected', 'true');
+    await act(async () => { window.dispatchEvent(new Event(OPEN_PROMPT_SETTINGS_EVENT)); await new Promise((resolve) => requestAnimationFrame(resolve)); });
+    view.unmount();
+    expect(disconnect).toHaveBeenCalled();
+  });
+
+  it('shows saved configuration and tool snapshots while refreshing after navigation', async () => {
+    const pending = () => new Promise<never>(() => {});
+    const api = {
+      getConfig: vi.fn().mockResolvedValueOnce(config({ meta: { mode: 'warm' } })).mockImplementation(pending),
+      getCommandCatalog: vi.fn().mockResolvedValueOnce([]).mockImplementation(pending),
+      getProviderBootstrap: vi.fn().mockResolvedValue({ defaultProvider: 'copilot', selectionRequired: false, providers: [{ id: 'copilot', installed: true }] }),
+    } as unknown as ApiClient;
+    const tree = (show: boolean) => <ApiProvider value={api}><PageCacheProvider scope={api}>{show && <SettingsView />}</PageCacheProvider></ApiProvider>;
+    const view = render(tree(true));
+    await waitFor(() => expect(api.getCommandCatalog).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    view.rerender(tree(false));
+    view.rerender(tree(true));
+    fireEvent.click(screen.getByRole('tab', { name: 'AI & tools' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copilot settings' }));
+    expect(screen.queryByText('Advanced provider settings')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Other tools & commands' }));
+    expect(screen.getByRole('status', { name: 'Refreshing tool inventory; showing saved snapshot' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Refreshing configuration; showing saved snapshot' })).toBeInTheDocument();
+  });
+
+  it('shows a loader while the tool inventory first loads', async () => {
+    renderSettings({
+      getConfig: vi.fn().mockResolvedValue(config({})),
+      getCommandCatalog: vi.fn(() => new Promise<never>(() => {})),
+      getProviderBootstrap: vi.fn().mockResolvedValue({ defaultProvider: 'copilot', selectionRequired: false, providers: [] }),
+    });
+    fireEvent.click(await screen.findByRole('tab', { name: 'AI & tools' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Other tools & commands' }));
+    expect(await screen.findByText(/Loading tool inventory/)).toBeInTheDocument();
+  });
+});
+describe('SettingsView search editor drafts and startup links', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+  afterEach(() => { delete (window as unknown as { desktop?: unknown }).desktop; });
+
+  const nativeSchema: Record<string, FieldMeta> = { copilot: { kind: 'object', fields: {
+    executable: { kind: 'string' }, commandProfile: { kind: 'object', fields: { versionArgs: { kind: 'array' } } },
+  } } };
+  const catalog = vi.fn().mockResolvedValue([{ id: 'copilot', label: 'Copilot', category: 'provider', description: 'CLI',
+    config: { namespace: 'copilot', keys: ['executable'] }, required: [], sources: [] }]);
+
+  it('seeds fields missing from a saved search draft and explains uninitialized native settings', async () => {
+    window.localStorage.setItem('cw-settings-search-drafts', JSON.stringify({ copilot: { values: {}, baseValues: {}, conflicts: [] } }));
+    renderSettings({
+      getConfig: vi.fn().mockResolvedValue(configWithSchema({ copilot: { executable: 'copilot', commandProfile: { versionArgs: ['-v'] } } }, nativeSchema)),
+      getCommandCatalog: catalog,
+    });
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Find a setting' }), { target: { value: 'copilot command' } });
+    fireEvent.click(screen.getByRole('button', { name: /Copilot.*Command Profile/ }));
+    expect(((await screen.findByRole('textbox', { name: 'Command Profile' })) as HTMLTextAreaElement).value).toContain('-v');
+    cleanup();
+
+    const empty = configWithSchema({}, nativeSchema);
+    empty.namespaces = ['copilot'];
+    renderSettings({ getConfig: vi.fn().mockResolvedValue(empty), getCommandCatalog: catalog });
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Find a setting' }), { target: { value: 'copilot command' } });
+    fireEvent.click(screen.getByRole('button', { name: /Copilot.*Command Profile/ }));
+    expect(screen.getByRole('note')).toHaveTextContent('not currently initialized');
+  });
+
+  it('discards a conflicting draft from the selected-setting editor', async () => {
+    const first = config({ meta: { mode: 'warm' }, providers: { model: 'a', region: 'east' } });
+    const second = config({ meta: { mode: 'cool' }, providers: { model: 'b', region: 'east' } });
+    openConfigNamespaces('providers');
+    renderSettings({
+      getConfig: vi.fn().mockResolvedValueOnce(first).mockResolvedValue(second),
+      updateConfig: vi.fn().mockResolvedValue({ namespace: 'providers', effective: { model: 'b' }, override: { model: 'b' }, requiresRestart: false }),
+    });
+    const search = await screen.findByRole('searchbox', { name: 'Find a setting' });
+    fireEvent.change(search, { target: { value: 'meta mode' } });
+    fireEvent.click(screen.getByRole('button', { name: /Meta.*Mode/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Mode' }), { target: { value: 'mine' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+    const providers = within((await screen.findByText('Providers')).closest('.config-module-card') as HTMLElement);
+    fireEvent.change(providers.getByDisplayValue('a'), { target: { value: 'b' } });
+    fireEvent.click(providers.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(providers.getByDisplayValue('b')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('tab', { name: 'Search' }));
+    fireEvent.click(screen.getByRole('button', { name: /Meta.*Mode/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard conflicting changes' }));
+    expect(await screen.findByDisplayValue('cool')).toBeInTheDocument();
+  });
+
+  it('opens a prompt stashed by another view and ignores a failing version bridge', async () => {
+    (window as unknown as { desktop: unknown }).desktop = { getVersion: vi.fn().mockRejectedValue(new Error('no version')) };
+    openPromptSettings('prompt-entry-featureTasks-promptTemplate');
+    renderSettings({ getConfig: vi.fn().mockResolvedValue(config({})) });
+    expect(await screen.findByRole('tab', { name: 'Prompts & Commands' })).toHaveAttribute('aria-selected', 'true');
   });
 });

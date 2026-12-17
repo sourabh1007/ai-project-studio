@@ -1,0 +1,111 @@
+{
+  "featureId": "automation-action",
+  "description": "Agentic automation actions: final structured ActionResult from a metasession or report action.",
+  "kind": "agentic",
+  "cases": [
+    {
+      "id": "action-metasession",
+      "featureId": "automation-action",
+      "description": "Metasession action detail is the trimmed, bounded reply.",
+      "input": {
+        "type": "metasession",
+        "prompt": "Rerun the failed CI job and report the result."
+      },
+      "recorded": {
+        "text": "Re-ran job \"test (windows)\"; it passed on retry. The failure was a flaky network test.",
+        "latencyMs": 42000,
+        "inputTokens": 5000,
+        "outputTokens": 60,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "detail",
+          "value": "Re-ran job \"test (windows)\"; it passed on retry. The failure was a flaky network test."
+        },
+        {
+          "type": "length",
+          "path": "detail",
+          "max": 500
+        },
+        {
+          "type": "equals",
+          "path": "report",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "action-report",
+      "featureId": "automation-action",
+      "description": "Report action keeps the full markdown report.",
+      "input": {
+        "type": "report",
+        "prompt": "Summarise open PRs older than 7 days."
+      },
+      "recorded": {
+        "text": "## Stale PRs\n- #398 Retry telemetry — 9 days, waiting on review\n- #377 Planner month view — 12 days, merge conflicts",
+        "latencyMs": 30000,
+        "inputTokens": 4000,
+        "outputTokens": 70,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "detail",
+          "value": "Report generated"
+        },
+        {
+          "type": "markdown-sections",
+          "path": "report",
+          "sections": [
+            "Stale PRs"
+          ]
+        },
+        {
+          "type": "regex",
+          "path": "report",
+          "pattern": "#\\d+"
+        }
+      ]
+    },
+    {
+      "id": "action-long-reply-truncated",
+      "featureId": "automation-action",
+      "description": "A runaway reply is truncated to 500 characters in the activity detail.",
+      "input": {
+        "type": "metasession",
+        "prompt": "Clean up merged branches."
+      },
+      "recorded": {
+        "text": "Deleted merged branches: feature/old-0, feature/old-1, feature/old-2, feature/old-3, feature/old-4, feature/old-5, feature/old-6, feature/old-7, feature/old-8, feature/old-9, feature/old-10, feature/old-11, feature/old-12, feature/old-13, feature/old-14, feature/old-15, feature/old-16, feature/old-17, feature/old-18, feature/old-19, feature/old-20, feature/old-21, feature/old-22, feature/old-23, feature/old-24, feature/old-25, feature/old-26, feature/old-27, feature/old-28, feature/old-29, feature/old-30, feature/old-31, feature/old-32, feature/old-33, feature/old-34, feature/old-35, feature/old-36, feature/old-37, feature/old-38, feature/old-39, feature/old-40, feature/old-41, feature/old-42, feature/old-43, feature/old-44, feature/old-45, feature/old-46, feature/old-47, feature/old-48, feature/old-49, feature/old-50, feature/old-51, feature/old-52, feature/old-53, feature/old-54, feature/old-55, feature/old-56, feature/old-57, feature/old-58, feature/old-59, feature/old-60, feature/old-61, feature/old-62, feature/old-63, feature/old-64, feature/old-65, feature/old-66, feature/old-67, feature/old-68, feature/old-69, feature/old-70, feature/old-71, feature/old-72, feature/old-73, feature/old-74, feature/old-75, feature/old-76, feature/old-77, feature/old-78, feature/old-79.",
+        "latencyMs": 25000,
+        "inputTokens": 3000,
+        "outputTokens": 400,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "length",
+          "path": "detail",
+          "max": 500
+        },
+        {
+          "type": "regex",
+          "path": "detail",
+          "pattern": "…$"
+        }
+      ]
+    }
+  ]
+}

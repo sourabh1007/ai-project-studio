@@ -2,6 +2,7 @@ import { useId, useState, useSyncExternalStore } from 'react';
 import { featureDeletionStore, type FeatureDeletionStore } from '../../lib/feature-deletion-store.js';
 import { CheckIcon, CloseIcon, TrashIcon, WarningIcon } from '../../components/icons.js';
 import { Spinner } from '../../components/loading.js';
+import { TransientNotice } from '../../components/transient-notice.js';
 import './pr-import-status.css';
 
 export function FeatureDeletionStatus({ store = featureDeletionStore }: { store?: FeatureDeletionStore }) {
@@ -21,6 +22,7 @@ export function FeatureDeletionStatus({ store = featureDeletionStore }: { store?
     failed > 0 && `Attention needed: ${failed}`,
   ].filter(Boolean).join(' / ');
   return (
+    <TransientNotice signature={`${working}|${running}|${queued}|${succeeded.length}|${failed}`}>
     <section className="pr-import-status feature-deletion-status" aria-label="Feature deletions"
       data-state={working ? 'running' : failed > 0 ? 'failed' : 'succeeded'}
       data-active={working}>
@@ -52,5 +54,6 @@ export function FeatureDeletionStatus({ store = featureDeletionStore }: { store?
         })}
       </ul>
     </section>
+    </TransientNotice>
   );
 }

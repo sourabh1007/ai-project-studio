@@ -18,7 +18,7 @@ interface Options<T> {
 
 function defaultStore(): KeyValueStore | null {
   try {
-    return typeof window === 'undefined' ? null : window.localStorage;
+    return window.localStorage;
   } catch {
     return null;
   }

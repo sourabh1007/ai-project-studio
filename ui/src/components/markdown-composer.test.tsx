@@ -69,3 +69,24 @@ describe('MarkdownComposer', () => {
     expect(screen.getByRole('button', { name: /Bold/ })).toBeDisabled();
   });
 });
+
+describe('MarkdownComposer shortcuts', () => {
+  it('inserts a link with Ctrl+K, keeps the selection on toolbar press and ignores shortcuts while disabled', () => {
+    const { unmount } = render(<Harness initial="docs" />);
+    const textarea = screen.getByLabelText('Comment body') as HTMLTextAreaElement;
+    textarea.setSelectionRange(0, 4);
+    fireEvent.keyDown(textarea, { key: 'k', ctrlKey: true });
+    expect(textarea.value).toContain('[docs]');
+    fireEvent.keyDown(textarea, { key: 'x', metaKey: true });
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    screen.getAllByRole('button')[2].dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    unmount();
+    render(<Harness initial="locked" disabled />);
+    const locked = screen.getByLabelText('Comment body') as HTMLTextAreaElement;
+    locked.setSelectionRange(0, 6);
+    fireEvent.keyDown(locked, { key: 'b', ctrlKey: true });
+    expect(locked.value).toBe('locked');
+  });
+});

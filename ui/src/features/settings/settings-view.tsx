@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { usePersistentState } from '../../hooks/use-persistent-state.js';
@@ -10,7 +10,7 @@ import type {
 import {
   buildConfigTabs,
   buildFields,
-  fieldHelp,
+  fieldGuidance,
   fieldLabel,
   matchesQuery,
   parseInput,
@@ -21,12 +21,22 @@ import {
 import { Button, Card, EmptyState, ErrorText, IconBadge, ConfirmDialog, Modal } from '../../components/ui.js';
 import { SettingsPage, CollapsibleCard } from './settings-page.js';
 import {
+  ActivityIcon,
+  AdministratorIcon,
+  AiIcon,
+  AuthKeyIcon,
   InfoIcon,
+  IntelligenceIcon,
+  OverviewIcon,
+  PaletteIcon,
+  SessionIcon,
   WorkspaceContextIcon,
+  WriteIcon,
   LogsIcon,
   ConfigIcon,
   AdvancedIcon,
   ChevronIcon,
+  SearchIcon,
 } from '../../components/icons.js';
 import { ErrorState } from '../../components/error-state.js';
 import { Loader, LoadingStatus, Spinner } from '../../components/loading.js';
@@ -40,6 +50,8 @@ import { NetworkActivitySection } from './network-activity-section.js';
 import { DiagnosticsSection } from './diagnostics-section.js';
 import { HealthSection } from './health-section.js';
 import { BackgroundJobsSection } from './background-jobs-section.js';
+import { TeamsSection } from './teams-section.js';
+import { SettingsSearch, SETTINGS_DESTINATIONS } from './settings-search.js';
 import { RetainedImagesSection } from './retained-images-section.js';
 import { RetainedTextSection } from './retained-text-section.js';
 import { WorktreesSection } from './worktrees-section.js';
@@ -66,11 +78,14 @@ import { desktopBridge } from '../../lib/desktop-bridge.js';
 import { ToolsSection } from './tools-section.js';
 import { toolFields, projectToolConfig, projectToolValues, setToolPatch } from './tools-model.js';
 
-function fallbackDraftState(
+/** A namespace's saved draft, or a clean draft seeded from its current values. */
+function namespaceDraftState(
+  store: Record<string, NamespaceDraftState>,
+  namespace: string,
   values: Record<string, ConfigValue>,
   fieldsMeta: Record<string, FieldMeta> | undefined,
 ): NamespaceDraftState {
-  return createNamespaceDraftState(buildFields(values, fieldsMeta));
+  return store[namespace] ?? createNamespaceDraftState(buildFields(values, fieldsMeta));
 }
 
 function fieldPathLabel(path: string): string {
@@ -219,6 +234,12 @@ function ConfigFieldRow({
   const errorId = `${fieldBaseId}-error`;
   const controlId = `${fieldBaseId}-control`;
   const label = fieldPathLabel(field.key);
+  const guidance = fieldGuidance(namespace, field);
+  const help = <dl className="settings-guidance">
+    <dt>Impact</dt><dd>{guidance.impact}</dd>
+    <dt>Safety</dt><dd>{guidance.safety}</dd>
+    <dt>When it applies</dt><dd>{guidance.apply}</dd>
+  </dl>;
 
   return (
     <div className="config-field-row">
@@ -228,8 +249,9 @@ function ConfigFieldRow({
         </label>
         {!compactHelp && <code className="config-field-key">{field.key}</code>}
         {!compactHelp && <span className="config-field-desc" id={descriptionId}>
-          {fieldHelp(field)}
+          {guidance.purpose}
         </span>}
+        {!compactHelp && <details className="settings-field-help"><summary>Impact &amp; safety</summary>{help}</details>}
         {compactHelp ? <button type="button" className="cli-info-button" aria-label={`About ${label}`}
           aria-haspopup="dialog" onClick={() => setHelpOpen(true)}><InfoIcon size={14} /></button> : <button
           type="button"
@@ -264,7 +286,8 @@ function ConfigFieldRow({
         )}
       </div>
       {helpOpen && <Modal title={`${label} setting`} onClose={() => setHelpOpen(false)} size="sm" className="cli-settings-help">
-        <p>{fieldHelp(field)}</p>
+        <p>{guidance.purpose}</p>
+        {help}
         <code>{namespace}.{field.key}</code>
         <div className="cli-provider-actions"><Button variant="secondary" disabled={asking} onClick={() => {
           setHelpOpen(false);
@@ -561,6 +584,7 @@ function NamespaceEditor({
 }
 
 type TabId =
+  | 'search'
   | 'appearance'
   | 'cli'
   | 'config'
@@ -577,8 +601,9 @@ interface TabDef {
   label: string;
 }
 
-// Editable settings first, then Appearance, then informational pages.
+// Search first (the default), then editable settings, Appearance and informational pages.
 const TABS: TabDef[] = [
+  { id: 'search', label: 'Search' },
   { id: 'cli', label: 'Tools & CLIs' },
   { id: 'prompts', label: 'Prompts & Commands' },
   { id: 'metasession', label: 'Metasession' },
@@ -591,6 +616,48 @@ const TABS: TabDef[] = [
   { id: 'health', label: 'System' },
 ];
 
+const CATEGORIES: Array<{ id: string; label: string; description: string; tabs: TabId[]; icon: ComponentType<{ size?: number }> }> = [
+  { id: 'search', label: 'Search', icon: SearchIcon, description: 'Type a setting name, or describe what you want and let AI find it. Nothing changes until you save.', tabs: ['search'] },
+  { id: 'ai', label: 'AI & tools', icon: AiIcon, description: 'Choose your CLI, customize AI behavior and control session capabilities.', tabs: ['cli', 'prompts', 'metasession', 'console'] },
+  { id: 'workspace', label: 'Workspace', icon: WorkspaceContextIcon, description: 'Manage saved teams and shared workspace knowledge.', tabs: ['context'] },
+  { id: 'appearance', label: 'Appearance', icon: PaletteIcon, description: 'Personalize the look, readability and motion of the IDE.', tabs: ['appearance'] },
+  { id: 'privacy', label: 'Privacy & network', icon: AuthKeyIcon, description: 'Inspect outbound connections and how integrations authenticate.', tabs: ['network'] },
+  { id: 'system', label: 'System', icon: OverviewIcon, description: 'Check health, software updates and background jobs.', tabs: ['health', 'background'] },
+  { id: 'advanced', label: 'Advanced', icon: AdvancedIcon, description: 'Detailed module configuration. Keep current values unless you understand their impact.', tabs: ['config'] },
+];
+
+const TAB_ICONS: Partial<Record<TabId, ComponentType<{ size?: number }>>> = {
+  cli: SessionIcon, prompts: WriteIcon, metasession: IntelligenceIcon, console: AdministratorIcon,
+  health: OverviewIcon, background: ActivityIcon,
+};
+
+/** Moves a single highlight under the selected tab so switching glides rather than jumps. */
+function useTabIndicator(activeKey: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (!list) return;
+    const place = () => {
+      // Each tab list always renders exactly one selected tab.
+      const active = list.querySelector<HTMLElement>('[aria-selected="true"]')!;
+      list.style.setProperty('--indicator-x', `${active.offsetLeft}px`);
+      list.style.setProperty('--indicator-w', `${active.offsetWidth}px`);
+      if (list.dataset.indicator !== 'ready') {
+        // Commit the first position before enabling the glide, so a freshly
+        // mounted bar never animates in from the left edge.
+        void list.offsetWidth;
+        list.dataset.indicator = 'ready';
+      }
+    };
+    place();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(place);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [activeKey]);
+  return ref;
+}
+
 export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesRequest?: number; capacityRequest?: number } = {}) {
   const api = useApi();
   const { data, loading, error, cause, reload } = useAsync(
@@ -602,17 +669,29 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
     validate: isSettingsDraftStore,
   });
   const [tab, setTab] = useState<TabId>(TABS[0]!.id);
+  const [searchTarget, setSearchTarget] = useState<{ namespace: string; key: string } | null>(null);
+  const [searchReveal, setSearchReveal] = useState<{ id: string; request: number } | null>(null);
+  const [searchDrafts, setSearchDrafts] = usePersistentState('cw-settings-search-drafts', {}, { validate: isSettingsDraftStore });
+  const category = CATEGORIES.find((entry) => entry.tabs.includes(tab))!;
+  const CategoryIcon = category.icon;
+  const categoryNav = useTabIndicator(category.id);
+  const sectionNav = useTabIndicator(tab);
   useEffect(() => { if (capacityRequest !== undefined) setTab('metasession'); }, [capacityRequest]);
   const [promptAnchor, setPromptAnchor] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [toolsOpen, setToolsOpen] = useState(false);
   const [providerNamespaces, setProviderNamespaces] = useState<string[]>([]);
   const [subTab, setSubTab] = useState<string | null>(null);
-  const { data: catalog, error: catalogError, loading: catalogLoading, reload: reloadCatalog } = useAsync(
+  const { data: catalog, error: catalogError, loading: catalogLoading } = useAsync(
     () => api.getCommandCatalog(), [], 'command-catalog',
   );
   const commandFields = useMemo(() => toolFields(catalog ?? []), [catalog]);
   const editorData = useMemo(() => data ? projectToolConfig(data, commandFields) : null, [data, commandFields]);
+  const rawSearch = searchTarget !== null && commandFields.has(searchTarget.namespace)
+    && !commandFields.get(searchTarget.namespace)!.includes(searchTarget.key);
+  const selectedData = rawSearch ? data : editorData;
+  const selectedDrafts = rawSearch ? searchDrafts : drafts;
+  const setSelectedDrafts = rawSearch ? setSearchDrafts : setDrafts;
   const [restartPending, setRestartPending] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [restartError, setRestartError] = useState<string | null>(null);
@@ -687,6 +766,32 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
       ? (editorData?.namespaces ?? []).filter((namespace) => commandFields.has(namespace))
       : (configTabs.find((t) => t.id === activeSubTab)?.namespaces ?? [])
         .filter((namespace) => !['copilot', 'agency', 'claude'].includes(namespace));
+  useEffect(() => {
+    if (data && searchTarget && rawSearch) {
+      const { namespace } = searchTarget;
+      setSearchDrafts((prev) => ({ ...prev, ...reconcileSettingsDraftStore(
+        prev[namespace] ? { [namespace]: prev[namespace] } : {},
+        { [namespace]: data.current[namespace] ?? {} }, data.schema) }));
+    }
+  }, [data, searchTarget, rawSearch, setSearchDrafts]);
+  function openSearchResult(id: string) {
+    const destination = SETTINGS_DESTINATIONS.find((entry) => entry.id === id);
+    if (destination) {
+      setSearchTarget(null);
+      // Results are reachable only from the Search category, whose navigation clears
+      // any earlier reveal, so every reveal is a fresh first request.
+      setSearchReveal({ id: destination.id, request: 1 });
+      setTab(destination.tab);
+    } else {
+      const separator = id.indexOf('.');
+      const namespace = id.slice(0, separator);
+      const key = id.slice(separator + 1);
+      if (separator < 1 || !data?.schema?.[namespace]?.fields?.[key]) return;
+      setTab('config');
+      setSearchTarget({ namespace, key });
+    }
+    requestAnimationFrame(() => document.getElementById('settings-content-target')?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+  }
 
   const logDirectory =
     typeof data?.current.logging?.directory === 'string'
@@ -722,28 +827,34 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
   }
 
   function renderNamespace(namespace: string, embedded = false) {
-    const overrideKeys = new Set(Object.keys(editorData?.overrides[namespace] ?? {}));
+    // Namespaces are rendered only after the configuration has loaded.
+    const source = editorData!;
+    const values = source.current[namespace] ?? {};
+    const fieldsMeta = source.schema?.[namespace]?.fields;
+    const overrideKeys = new Set(Object.keys(source.overrides[namespace] ?? {}));
     return <NamespaceEditor key={namespace} namespace={namespace} embedded={embedded}
-      values={editorData?.current[namespace] ?? {}}
-      fieldsMeta={editorData?.schema?.[namespace]?.fields}
+      values={values}
+      fieldsMeta={fieldsMeta}
       overrideKeys={overrideKeys} overridden={overrideKeys.size > 0}
       query={query.trim().toLowerCase()}
-      draftState={drafts[namespace] ?? fallbackDraftState(
-        editorData?.current[namespace] ?? {}, editorData?.schema?.[namespace]?.fields,
-      )}
+      draftState={namespaceDraftState(drafts, namespace, values, fieldsMeta)}
       onDraftChange={(key, next) => setDrafts((prev) => ({
-        ...prev, [namespace]: updateNamespaceDraftValue(
-          prev[namespace] ?? fallbackDraftState(editorData?.current[namespace] ?? {}, editorData?.schema?.[namespace]?.fields),
-          key, next,
+        ...prev, [namespace]: updateNamespaceDraftValue(namespaceDraftState(prev, namespace, values, fieldsMeta), key, next),
+      }))}
+      onDiscardConflicts={(keys) => setDrafts((prev) => ({
+        ...prev, [namespace]: discardNamespaceDraftConflicts(
+          namespaceDraftState(prev, namespace, values, fieldsMeta), buildFields(values, fieldsMeta), keys,
         ),
       }))}
-      onDiscardConflicts={(keys) => setDrafts((prev) => {
-        const fields = buildFields(editorData?.current[namespace] ?? {}, editorData?.schema?.[namespace]?.fields);
-        const current = prev[namespace] ?? fallbackDraftState(editorData?.current[namespace] ?? {}, editorData?.schema?.[namespace]?.fields);
-        return { ...prev, [namespace]: discardNamespaceDraftConflicts(current, fields, keys) };
-      })}
       onSaved={onSaved} />;
   }
+
+  const target = tab === 'config' && searchTarget && selectedData ? {
+    ...searchTarget,
+    values: selectedData.current[searchTarget.namespace] ?? {},
+    fieldsMeta: selectedData.schema?.[searchTarget.namespace]?.fields,
+    overrides: Object.keys(selectedData.overrides[searchTarget.namespace] ?? {}),
+  } : null;
 
   return (
     <>
@@ -796,28 +907,73 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
         </div>
       )}
 
-      <div className="settings-tabs" role="tablist">
-        {TABS.map((t) => (
-          <button
+      <div ref={categoryNav} className="settings-categories" role="tablist" aria-label="Settings categories">
+        {CATEGORIES.map((entry) => {
+          const Icon = entry.icon;
+          return <button key={entry.id} type="button" role="tab"
+            aria-selected={category.id === entry.id} className={`settings-category${category.id === entry.id ? ' is-active' : ''}`}
+            onClick={() => { setSearchTarget(null); setSearchReveal(null); setTab(entry.tabs[0]!); }}><Icon size={15} />{entry.label}</button>;
+        })}
+        <span className="settings-tab-indicator" aria-hidden />
+      </div>
+      <header key={category.id} id="settings-content-target" className="settings-category-header">
+        <span className="settings-category-badge" aria-hidden><CategoryIcon size={18} /></span>
+        <div>
+          <h2 className="settings-category-title">{category.label}</h2>
+          <p className="settings-category-description">{category.description}</p>
+        </div>
+      </header>
+      <div hidden={tab !== 'search'}><SettingsSearch schema={data?.schema ?? {}} onOpen={openSearchResult} /></div>
+      {target && <Card>
+        <div className="page-header"><h2 className="page-title">Selected setting: {fieldLabel(target.key)}</h2>
+          <Button variant="ghost" onClick={() => setSearchTarget(null)}>Close selected setting</Button></div>
+        <p className="field-hint">Advanced configuration in {target.namespace}. Save changes only edited values; Reset restores the entire module. Unfinished edits are preserved on this device.</p>
+        {!Object.hasOwn(target.values, target.key) ? <p role="note" className="field-hint">
+          {data?.schema?.[target.namespace]?.fields?.[target.key]?.description ?? `${target.namespace}.${target.key}`}
+          {' '}This setting is not currently initialized. Its schema is searchable, but this editor only changes effective values.
+          Use the module's supported configuration workflow to initialize it.
+        </p> : <NamespaceEditor key={target.namespace} namespace={target.namespace} embedded
+          values={target.values} fieldsMeta={target.fieldsMeta}
+          overrideKeys={new Set(target.overrides)}
+          overridden={target.overrides.length > 0}
+          query={`${target.namespace}.${target.key}`.toLowerCase()}
+          draftState={namespaceDraftState(selectedDrafts, target.namespace, target.values, target.fieldsMeta)}
+          onDraftChange={(key, next) => setSelectedDrafts((prev) => ({ ...prev, [target.namespace]: updateNamespaceDraftValue(
+            namespaceDraftState(prev, target.namespace, target.values, target.fieldsMeta), key, next) }))}
+          onDiscardConflicts={(keys) => setSelectedDrafts((prev) => ({ ...prev, [target.namespace]: discardNamespaceDraftConflicts(
+            namespaceDraftState(prev, target.namespace, target.values, target.fieldsMeta),
+            buildFields(target.values, target.fieldsMeta), keys) }))}
+          onSaved={(result) => {
+            if (rawSearch) {
+              setSearchDrafts((prev) => applyConfigUpdateToDraftStore(prev, result, selectedData!.schema));
+              if (result.requiresRestart) setRestartPending(true);
+              reload();
+            } else onSaved(result);
+          }} />}
+      </Card>}
+      {category.tabs.length > 1 && <div ref={sectionNav} className="settings-subsections" role="tablist" aria-label={`${category.label} sections`}>
+        {TABS.filter((entry) => category.tabs.includes(entry.id)).map((t) => {
+          const Icon = TAB_ICONS[t.id];
+          return <button
             key={t.id}
             type="button"
             role="tab"
             aria-selected={tab === t.id}
-            className={`settings-tab${tab === t.id ? ' is-active' : ''}`}
+            className={`settings-subsection${tab === t.id ? ' is-active' : ''}`}
             onClick={() => setTab(t.id)}
           >
-            {t.label}
-            {t.id === 'config' && data && (
-              <span className="settings-tab-count">{data.namespaces.length}</span>
-            )}
-          </button>
-        ))}
-      </div>
+            {Icon && <Icon size={14} />}
+            {t.id === 'health' ? 'Health & updates' : t.label}
+          </button>;
+        })}
+        <span className="settings-tab-indicator" aria-hidden />
+      </div>}
 
       {tab === 'appearance' && (
-        <SettingsPage searchLabel="Search Appearance settings…">
+        <SettingsPage key={searchReveal?.request} searchLabel="Search Appearance settings…">
           <CollapsibleCard
             id="appearance-main"
+            revealRequest={searchReveal?.id === 'ui:appearance' ? searchReveal.request : undefined}
             title="Appearance"
             subtitle="Theme, colors, fonts, console and a live preview."
             defaultOpen
@@ -829,9 +985,10 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
       )}
 
       {tab === 'prompts' && (
-        <SettingsPage searchLabel="Search Prompts & Commands…">
+        <SettingsPage key={searchReveal?.request} searchLabel="Search Prompts & Commands…">
           <CollapsibleCard
             id="prompts-main"
+            revealRequest={searchReveal?.id === 'ui:prompts' ? searchReveal.request : undefined}
             title="Prompts & Commands"
             subtitle="Customize the prompts and slash commands used by AI features."
             defaultOpen
@@ -842,14 +999,16 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
         </SettingsPage>
       )}
 
-      {(tab === 'config' || tab === 'cli') && (
+      {((tab === 'config' && !searchTarget) || tab === 'cli') && (
         <div className="settings-panel">
           <Card>
             {tab === 'cli' && <>
-              <CliSection onProviders={setProviderNamespaces} onConfigChanged={() => { reload(); reloadCatalog(); }}
+              <CliSection onProviders={setProviderNamespaces}
                 renderProviderSettings={(provider) => {
                   const namespace = provider.configNamespace ?? provider.id;
-                  return data && commandFields.has(namespace) ? renderNamespace(namespace, true) : null;
+                  return data && commandFields.has(namespace) ? <details className="settings-advanced">
+                    <summary>Advanced provider settings</summary>{renderNamespace(namespace, true)}
+                  </details> : null;
                 }} />
               <div className="cli-settings-options">
                 <button type="button" className="cli-settings-toggle" aria-expanded={toolsOpen}
@@ -919,7 +1078,7 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
       )}
 
       {tab === 'background' && (
-        <SettingsPage searchLabel="Search Background jobs…">
+        <SettingsPage key={searchReveal?.request} searchLabel="Search Background jobs…">
           <BackgroundJobsSection />
           <CollapsibleCard id="background-ai-operations" title="Metasession operations"
             subtitle="Saved results, running AI operations and interrupted work."
@@ -929,9 +1088,10 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
         </SettingsPage>
       )}
       {tab === 'metasession' && (
-        <SettingsPage searchLabel="Search Metasession settings…">
+        <SettingsPage key={searchReveal?.request} searchLabel="Search Metasession settings…">
           <CollapsibleCard
             id="metasession-pools"
+            revealRequest={searchReveal?.id === 'ui:metasessions' ? searchReveal.request : undefined}
             title="Metasession pools"
             subtitle="Warm pool size and live per-instance status."
             keywords={['pool', 'warm', 'metasession', 'instance', 'concurrency']}
@@ -943,6 +1103,7 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
             title="Saved AI operations"
             subtitle="Durable results and interrupted work."
             keywords={['operation', 'credits', 'usage', 'result', 'history']}
+            defaultOpen={false}
           >
             <MetaOperationsSection embedded />
           </CollapsibleCard>
@@ -950,9 +1111,10 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
       )}
 
       {tab === 'console' && (
-        <SettingsPage searchLabel="Search Console control…">
+        <SettingsPage key={searchReveal?.request} searchLabel="Search Console control…">
           <CollapsibleCard
             id="console-control"
+            revealRequest={searchReveal?.id === 'ui:console' ? searchReveal.request : undefined}
             title="Console control"
             subtitle="What AI consoles may do in the IDE, each switchable on or off."
             keywords={['console', 'control', 'mcp', 'ide', 'hooks', 'approval', 'permissions', 'tools']}
@@ -961,6 +1123,7 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
           </CollapsibleCard>
           <CollapsibleCard
             id="console-answers"
+            revealRequest={searchReveal?.id === 'ui:console' ? searchReveal.request : undefined}
             title="Setup questions"
             subtitle="Answers typed for you when a CLI asks a startup question, so new tasks never get stuck."
             keywords={['question', 'answer', 'trust', 'startup', 'stuck', 'prompt']}
@@ -971,9 +1134,10 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
       )}
 
       {tab === 'network' && (
-        <SettingsPage searchLabel="Search Network settings…">
+        <SettingsPage key={searchReveal?.request} searchLabel="Search Network settings…">
           <CollapsibleCard
             id="network-activity"
+            revealRequest={searchReveal?.id === 'ui:network' ? searchReveal.request : undefined}
             title="Network activity"
             subtitle="Outbound integrations and their authentication state."
             keywords={['network', 'integration', 'github', 'azure', 'http', 'auth']}
@@ -984,9 +1148,15 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
       )}
 
       {tab === 'context' && (
-        <SettingsPage searchLabel="Search Workspace context…">
+        <SettingsPage key={searchReveal?.request} searchLabel="Search Workspace context…">
+          <CollapsibleCard id="workspace-teams" title="Teams" subtitle="Saved teams and members for PR reviews."
+            revealRequest={searchReveal?.id === 'ui:teams' ? searchReveal.request : undefined}
+            keywords={['team', 'member', 'roster', 'pull request', 'review']}>
+            <TeamsSection />
+          </CollapsibleCard>
           <CollapsibleCard
             id="workspace-context"
+            revealRequest={searchReveal?.id === 'ui:context' ? searchReveal.request : undefined}
             title="Workspace context"
             subtitle="Global knowledge shared with every repository, feature, and session. Promote durable, workspace-wide conventions here — it is manual-only and never auto-written."
             icon={<WorkspaceContextIcon size={22} />}
@@ -1003,9 +1173,10 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
       )}
 
       {tab === 'health' && (
-        <SettingsPage key={worktreesRequest} searchLabel="Search System…">
+        <SettingsPage key={`${worktreesRequest}:${searchReveal?.request}`} searchLabel="Search System…">
           <CollapsibleCard
             id="health-overview"
+            revealRequest={searchReveal?.id === 'ui:system' ? searchReveal.request : undefined}
             title="System &amp; health"
             subtitle="App info, live backend endpoint latency, subsystem health, and each configured AI provider — all in one place. Restart the app to recover if something is down."
             icon={<InfoIcon size={22} />}
@@ -1040,6 +1211,7 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
             subtitle="The app writes structured logs to a daily file. Open the folder to inspect or share them when reporting an issue."
             icon={<LogsIcon size={22} />}
             tone="neutral"
+            defaultOpen={false}
             keywords={['logs', 'log level', 'directory', 'diagnostics']}
             actions={
               logDirectory && bridge?.revealFile && (
@@ -1064,6 +1236,7 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
             title="Backend & renderer diagnostics"
             subtitle="Recent supervisor, API, and renderer failures with a restart action."
             keywords={['failure', 'crash', 'restart', 'backend', 'renderer']}
+            defaultOpen={false}
           >
             <DiagnosticsSection
               version={version}
@@ -1077,6 +1250,7 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
             title="Retained clipboard images"
             subtitle="Manually manage images retained for AI history."
             keywords={['image', 'clipboard', 'retained', 'attachment', 'cleanup']}
+            defaultOpen={false}
           >
             <RetainedImagesSection bridge={bridge?.attachments} embedded />
           </CollapsibleCard>
@@ -1085,6 +1259,7 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
             title="Retained pasted text"
             subtitle="Manage text files referenced by large session pastes."
             keywords={['text', 'paste', 'retained', 'attachment', 'cleanup']}
+            defaultOpen={false}
           >
             <RetainedTextSection />
           </CollapsibleCard>
@@ -1094,24 +1269,25 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
             subtitle="Inspect and clean up Review Board worktrees."
             keywords={['worktree', 'review', 'git', 'cleanup']}
             revealRequest={worktreesRequest}
+            defaultOpen={false}
           >
             <WorktreesSection embedded />
           </CollapsibleCard></div>
           <CollapsibleCard
             id="diagnostics-advanced"
             title="Advanced"
-            subtitle="Looking for a specific setting? Every module is editable under the Configuration tab."
+            subtitle="Detailed module controls are available under Advanced."
             icon={<AdvancedIcon size={22} />}
             tone="neutral"
             keywords={['advanced', 'configuration', 'module']}
             actions={
               <Button variant="ghost" onClick={() => setTab('config')}>
-                Open Configuration
+                Open Advanced settings
               </Button>
             }
           >
             <p className="page-subtitle">
-              Every module setting is editable under the Configuration tab.
+              Every module setting is editable under Advanced. Check its impact and safety guidance before changing it.
             </p>
           </CollapsibleCard>
         </SettingsPage>

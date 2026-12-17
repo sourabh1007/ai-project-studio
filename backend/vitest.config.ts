@@ -80,6 +80,11 @@ export default defineConfig({
         // its pure accounting (meter), config wrap and report builder are unit
         // tested, but the spawn wiring is exercised e2e like other adapters.
         'src/mcp/mcp-proxy.ts',
+        // Eval harness process entries: the replay entry only binds process IO,
+        // and the live adapter spawns real CLI providers (never run in PR CI).
+        // Their orchestration lives in the unit-tested eval-commands.ts.
+        'src/evals/eval-replay-cli.ts',
+        'src/evals/eval-live-cli.ts',
       ],
       thresholds: {
         lines: 100,

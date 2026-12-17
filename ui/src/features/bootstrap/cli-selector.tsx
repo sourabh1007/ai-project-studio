@@ -16,7 +16,6 @@ export function CliSelector({ onClose, initialProviderId = null, resumeSession =
   const [target, setTarget] = useState<string | null>(initialProviderId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const inFlight = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -30,16 +29,15 @@ export function CliSelector({ onClose, initialProviderId = null, resumeSession =
     return () => { mounted.current = false; };
   }, [api]);
 
-  async function switchCli() {
-    if (!target || !info || inFlight.current) return;
-    inFlight.current = true;
+  // The confirm button stays disabled while busy or before the CLI list loads.
+  async function switchCli(providerId: string, current: ProviderSelectionInfo) {
     setBusy(true);
     setError(null);
     try {
       const selected = await api.switchProvider({
-        providerId: target, remember, expectedRevision: info.revision ?? 0,
+        providerId, remember, expectedRevision: current.revision ?? 0,
       });
-      if (selected.selectionRequired || selected.defaultProvider !== target) {
+      if (selected.selectionRequired || selected.defaultProvider !== providerId) {
         throw new Error('The server did not confirm the selected CLI.');
       }
       announceProvider(resumeSession ? selected : { ...selected, resumeSession: false });
@@ -51,7 +49,6 @@ export function CliSelector({ onClose, initialProviderId = null, resumeSession =
         try { setInfo(await api.getProviderBootstrap()); } catch { /* Keep the last confirmed state. */ }
       }
     } finally {
-      inFlight.current = false;
       if (mounted.current) setBusy(false);
     }
   }
@@ -93,7 +90,7 @@ export function CliSelector({ onClose, initialProviderId = null, resumeSession =
         confirmLabel={busy ? 'Waiting for CLI exit…' : 'Stop CLI work and switch'}
         busy={busy || !info}
         onCancel={() => setTarget(null)}
-        onConfirm={() => void switchCli()}
+        onConfirm={() => void switchCli(target, info!)}
         message={<p>Save unsent composer text before continuing. Running interactive CLI work will be interrupted; history is preserved. Background AI work that cannot be safely stopped will block the switch. The current feature will resume a compatible session or open a new one; old prompts are never submitted automatically.</p>}
       />}
     </Modal>

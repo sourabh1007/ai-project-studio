@@ -22,10 +22,7 @@ export function TopLoadingBar() {
 
   useEffect(() => {
     if (busy || hasError) {
-      if (hideTimer.current !== undefined) {
-        window.clearTimeout(hideTimer.current);
-        hideTimer.current = undefined;
-      }
+      // A pending fade-out timer was already cleared by the previous cleanup.
       setVisible(true);
       return;
     }

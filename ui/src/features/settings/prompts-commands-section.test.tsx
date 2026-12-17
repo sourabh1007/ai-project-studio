@@ -97,3 +97,55 @@ it('keeps prompt deep links working when embedded', async () => {
   await act(async () => {});
   expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
 });
+
+it('shows persisted overrides as modified, reverts edits, restores the default and reports save failures', async () => {
+  const data = config();
+  data.overrides = { featureTasks: { promptTemplate: 'saved override' } };
+  data.current = { ...data.current, featureTasks: { ...data.current.featureTasks, promptTemplate: 'stale snapshot' } };
+  const client = api(data);
+  client.updateConfig.mockRejectedValueOnce(new Error('Config locked')).mockRejectedValueOnce('disk full');
+  render(<ApiProvider value={client as unknown as ApiClient}><PromptsCommandsSection embedded /></ApiProvider>);
+  const editor = await screen.findByLabelText('Feature task-plan generation prompt template');
+  const entry = within(editor.closest('.prompt-entry') as HTMLElement);
+  expect(editor).toHaveValue('saved override');
+  expect(entry.getByText('Modified')).toBeInTheDocument();
+  fireEvent.change(editor, { target: { value: 'draft' } });
+  fireEvent.click(entry.getByRole('button', { name: 'Revert edits' }));
+  expect(editor).toHaveValue('saved override');
+  fireEvent.click(entry.getByRole('button', { name: 'Restore default' }));
+  expect(editor).toHaveValue('Feature task-plan generation default');
+  fireEvent.click(entry.getByRole('button', { name: 'Save' }));
+  expect(await entry.findByText('Config locked')).toBeInTheDocument();
+  fireEvent.click(entry.getByRole('button', { name: 'Save' }));
+  expect(await entry.findByText('disk full')).toBeInTheDocument();
+});
+
+it('renders missing and non-text values as editable text', async () => {
+  const data = config();
+  data.current = { ...data.current, featureTasks: { ...data.current.featureTasks, promptTemplate: 42 } };
+  delete (data.defaults.featureTasks as Record<string, unknown>).promptTemplate;
+  render(<ApiProvider value={api(data) as unknown as ApiClient}><PromptsCommandsSection embedded /></ApiProvider>);
+  expect(await screen.findByLabelText('Feature task-plan generation prompt template')).toHaveValue('42');
+  expect(within(screen.getByLabelText('Feature task-plan generation prompt template').closest('.prompt-entry') as HTMLElement)
+    .getByRole('button', { name: 'Restore default' })).toBeEnabled();
+});
+
+it('reports a failed config load and ignores a deep link to a missing entry', async () => {
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    callback(0);
+    return 1;
+  });
+  const scrollIntoView = vi.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
+  render(<ApiProvider value={api() as unknown as ApiClient}><PromptsCommandsSection focusAnchor="prompt-entry-missing" /></ApiProvider>);
+  await screen.findByText('Task Plans');
+  await act(async () => {});
+  expect(scrollIntoView).not.toHaveBeenCalled();
+  cleanup();
+  const failing = { getConfig: vi.fn().mockRejectedValue(new Error('config offline')), updateConfig: vi.fn() };
+  render(<ApiProvider value={failing as unknown as ApiClient}><PromptsCommandsSection /></ApiProvider>);
+  expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0);
+  cleanup();
+  render(<ApiProvider value={{ getConfig: vi.fn().mockRejectedValue(null) } as unknown as ApiClient}><PromptsCommandsSection /></ApiProvider>);
+  expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0);
+});

@@ -1,0 +1,142 @@
+{
+  "featureId": "pr-file-explain",
+  "description": "Per-file explanation: strict JSON with what it does, what changed and evidence-only review findings.",
+  "cases": [
+    {
+      "id": "explain-code-file",
+      "featureId": "pr-file-explain",
+      "description": "Code file with one concrete finding.",
+      "input": {
+        "path": "src/upload/client.ts",
+        "problemStatement": "Retry transient upload failures.",
+        "diff": "@@ -10,6 +10,9 @@ export async function send(req) {\n-  return fetch(url, req);\n+  return retryUpload(() => fetch(url, req), { attempts: 3 });\n }"
+      },
+      "recorded": {
+        "text": "{\"whatItDoes\":\"HTTP client that sends upload requests.\",\"whatChanged\":\"send now goes through retryUpload with 3 attempts.\",\"review\":[\"retryUpload wraps non-idempotent POSTs; confirm the endpoint dedupes retries.\"]}",
+        "latencyMs": 4000,
+        "inputTokens": 1500,
+        "outputTokens": 80,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "json-schema",
+          "schema": {
+            "type": "object",
+            "required": [
+              "whatItDoes",
+              "whatChanged",
+              "review",
+              "testMethods"
+            ],
+            "properties": {
+              "whatItDoes": {
+                "type": "string",
+                "minLength": 10
+              },
+              "review": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "phrases",
+          "path": "whatChanged",
+          "required": [
+            "retryUpload"
+          ]
+        },
+        {
+          "type": "phrases",
+          "path": "review",
+          "forbidden": [
+            "looks fine",
+            "LGTM"
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 120000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "explain-test-file",
+      "featureId": "pr-file-explain",
+      "description": "Test file with a per-method breakdown.",
+      "input": {
+        "path": "src/upload/client.test.ts",
+        "problemStatement": "Retry transient upload failures.",
+        "isTest": true,
+        "diff": "@@ -1,3 +1,9 @@\n+it('retries 5xx', async () => {\n+  expect(calls).toBe(3);\n+});\n+it('fails fast on 4xx', async () => {});"
+      },
+      "recorded": {
+        "text": "{\"whatItDoes\":\"Unit tests for the upload client.\",\"whatChanged\":\"Adds retry tests.\",\"review\":[],\"methods\":[{\"name\":\"retries 5xx\",\"whatChanged\":\"New: asserts 3 attempts.\"},{\"name\":\"fails fast on 4xx\",\"whatChanged\":\"New: empty body, asserts nothing yet.\"}]}",
+        "latencyMs": 4200,
+        "inputTokens": 1600,
+        "outputTokens": 90,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "testMethods.*.name",
+          "value": [
+            "retries 5xx",
+            "fails fast on 4xx"
+          ]
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "review",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "explain-prose-fallback",
+      "featureId": "pr-file-explain",
+      "description": "Prose instead of JSON keeps the explicit placeholders rather than inventing text.",
+      "replayOnly": true,
+      "input": {
+        "path": "README.md",
+        "changeKind": "modified",
+        "problemStatement": "Docs",
+        "diff": "+More docs"
+      },
+      "recorded": {
+        "text": "This file is the readme and the PR adds docs.",
+        "latencyMs": 1500,
+        "inputTokens": 600,
+        "outputTokens": 15,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "whatItDoes",
+          "value": "No description was produced for this file."
+        },
+        {
+          "type": "equals",
+          "path": "review",
+          "value": []
+        }
+      ]
+    }
+  ]
+}

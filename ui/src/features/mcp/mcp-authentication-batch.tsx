@@ -202,8 +202,8 @@ function AuthenticationBatchSession({ providerId, servers, onClose, onOpenAuth, 
 
   function startBatch() {
     if (locked.current || checking || closed) return;
+    // The start button is disabled until at least one server can authenticate.
     const required = rows.filter(canAuthenticate).map((row) => row.server);
-    if (!required.length) return;
     locked.current = true;
     queue.current = required.slice(1);
     setAuthProgress({ done: 0, total: required.length });
@@ -218,12 +218,13 @@ function AuthenticationBatchSession({ providerId, servers, onClose, onOpenAuth, 
   }
 
   function completeAuthentication(server: McpServerEntry) {
-    if (!active) return;
+    // Completion only arrives from the mounted step for the active server.
+    const current = active!;
     const result = inspectedRow(server);
-    update(active.server.name, () => result);
+    update(current.server.name, () => result);
     callbacks.current.onObserved?.(server);
     if (result.outcome !== 'available') {
-      callbacks.current.onBackgroundError(`${active.server.name}: Sign-in did not return a verified tool inventory.`);
+      callbacks.current.onBackgroundError(`${current.server.name}: Sign-in did not return a verified tool inventory.`);
       stopAuthentication('Sign-in did not return a verified tool inventory. Access is not confirmed.');
       return;
     }

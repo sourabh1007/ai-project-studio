@@ -1,0 +1,119 @@
+{
+  "featureId": "repo-insights",
+  "description": "Repo-insights section enrichment: 1-3 plain sentences grounded in the listed evidence.",
+  "cases": [
+    {
+      "id": "insights-readiness",
+      "featureId": "repo-insights",
+      "description": "Readiness gaps summarised with one next step.",
+      "input": {
+        "section": "readiness",
+        "repository": "ai-project-studio",
+        "evidence": "- [PASS] AGENTS.md: Agent instructions present\n- [FAIL] CODEOWNERS: Ownership file missing\n- [PASS] CI: GitHub workflow present"
+      },
+      "recorded": {
+        "text": "Agent instructions and CI are in place, but there is no CODEOWNERS file, so reviews are not routed automatically. Add a CODEOWNERS file mapping backend/ and ui/ to their owners.",
+        "latencyMs": 1800,
+        "inputTokens": 400,
+        "outputTokens": 45,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "regex",
+          "path": "analysis",
+          "pattern": "^\\s*(#|[-*] )|\\*\\*",
+          "flags": "m",
+          "expect": "no-match"
+        },
+        {
+          "type": "length",
+          "path": "analysis",
+          "max": 600
+        },
+        {
+          "type": "phrases",
+          "path": "analysis",
+          "required": [
+            "CODEOWNERS"
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "insights-skills",
+      "featureId": "repo-insights",
+      "description": "Skills section with entries; mentions only listed skills.",
+      "input": {
+        "section": "skills",
+        "repository": "ai-project-studio",
+        "evidence": "- write-commit (.github/skills/write-commit.md): Structured commit messages\n- create-pr (.github/skills/create-pr.md): Opens a PR"
+      },
+      "recorded": {
+        "text": "The repository defines two skills, write-commit and create-pr, covering commit messages and pull-request creation. Consider a skill for running the backend coverage gate.",
+        "latencyMs": 1700,
+        "inputTokens": 380,
+        "outputTokens": 40,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "regex",
+          "path": "analysis",
+          "pattern": "^\\s*(#|[-*] )|\\*\\*",
+          "flags": "m",
+          "expect": "no-match"
+        },
+        {
+          "type": "phrases",
+          "path": "analysis",
+          "required": [
+            "write-commit",
+            "create-pr"
+          ],
+          "forbidden": [
+            "deploy-prod",
+            ".github/skills/review.md"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "insights-truncated",
+      "featureId": "repo-insights",
+      "description": "A verbose reply is cut to the configured 600 characters.",
+      "replayOnly": true,
+      "input": {
+        "section": "agents",
+        "repository": "r",
+        "evidence": "(none found)"
+      },
+      "recorded": {
+        "text": "No custom agents are defined. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. Adding one would help. ",
+        "latencyMs": 2000,
+        "inputTokens": 300,
+        "outputTokens": 300,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "length",
+          "path": "analysis",
+          "max": 600,
+          "min": 600
+        }
+      ]
+    }
+  ]
+}

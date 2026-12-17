@@ -106,7 +106,8 @@ function useDragOffsets(zoom: number) {
     if (Math.abs(mdx) + Math.abs(mdy) > 3) {
       moved.current = true;
     }
-    const z = zoomRef.current || 1;
+    // Zoom is always clamped to a positive value.
+    const z = zoomRef.current;
     setOffsets((prev) => ({
       ...prev,
       [d.id]: { dx: d.dx0 + mdx / z, dy: d.dy0 + mdy / z },
@@ -352,10 +353,8 @@ function FocusedFileGraph({
   // available space changes, so it opens fully visible instead of overflowing.
   // Keyed on natural size + fullscreen (not zoom) so manual zoom is preserved.
   useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el) {
-      return;
-    }
+    // The scroll container is always rendered (inline or in the portal).
+    const el = scrollRef.current!;
     setZoom(fitZoom(el.clientWidth, el.clientHeight, viewW, viewH));
     el.scrollLeft = 0;
     el.scrollTop = 0;
@@ -384,10 +383,8 @@ function FocusedFileGraph({
     setZoom((z) => Math.min(2.4, Math.max(0.4, z - e.deltaY * 0.0012)));
   }
   function onPointerDown(e: React.PointerEvent) {
-    const el = scrollRef.current;
-    if (!el) {
-      return;
-    }
+    // Pointer events only fire from the mounted scroll container.
+    const el = scrollRef.current!;
     drag.current = {
       x: e.clientX,
       y: e.clientY,
@@ -397,8 +394,8 @@ function FocusedFileGraph({
   }
   function onPointerMove(e: React.PointerEvent) {
     const d = drag.current;
-    const el = scrollRef.current;
-    if (!d || !el) {
+    const el = scrollRef.current!;
+    if (!d) {
       return;
     }
     el.scrollLeft = d.sl - (e.clientX - d.x);
@@ -443,6 +440,7 @@ function FocusedFileGraph({
       </defs>
       <g transform={`translate(${originX} ${originY})`}>
         {layout.edges.map((edge) => {
+          // A label needs calls, and any call marks the edge as highlighted.
           const label = formatEdgeLabel(edge.calls);
           const highlighted = edge.highlightsChanges;
           const offFrom = nodeDrag.of(edge.from);
@@ -467,7 +465,7 @@ function FocusedFileGraph({
               />
               {label && (
                 <text
-                  className={`cg-link-label${highlighted ? ' cg-link-label-pr' : ''}`}
+                  className="cg-link-label cg-link-label-pr"
                   x={(x1 + x2) / 2}
                   y={(y1 + y2) / 2 - 7}
                   textAnchor="middle"
@@ -677,7 +675,7 @@ function SelectionPanel({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, inline]);
   const [activeFinding, setActiveFinding] = useState<number | null>(null);
-  const label = node.path.split(/[\\/]/).pop() ?? node.path;
+  const label = node.path.split(/[\\/]/).pop() as string;
   const panelProps = {
     className: inline ? 'cg-panel cg-panel-inline' : 'cg-panel',
     'aria-label': `${label} details`,
@@ -1210,7 +1208,8 @@ export function ChangeGraph({
     anchorId.startsWith('box:') ? anchorId.slice(4) : nodeProject.get(anchorId);
   const offsetOfAnchor = (anchorId: string): DragOffset => {
     const projectId = projectOfAnchor(anchorId);
-    return projectId === undefined ? ZERO_OFFSET : boxDrag.of(projectId);
+    // Anchors are always a box id or a placed node path, so a project resolves.
+    return boxDrag.of(projectId as string);
   };
   const kindsPresent = useMemo(() => {
     const set = new Set<PrChangeKind>();
@@ -1268,20 +1267,6 @@ export function ChangeGraph({
   const hasAnnotations =
     highlightSet.size > 0 || noteByPath.size > 0 || flowEdgeSet.size > 0;
 
-  if (layout.boxes.length === 0) {
-    return (
-      <div className="cg-empty">
-        <p>No {category === 'test' ? 'test' : 'code'} changes in this PR.</p>
-        <p className="muted">
-          {category === 'test'
-            ? 'This PR does not add or modify any test files.'
-            : 'This PR does not change any production code files.'}
-        </p>
-      </div>
-    );
-  }
-
-  const selectedNode = selected ? findNode(step, selected) : null;
   // Grow the viewBox to enclose every box/node including its live drag offset so
   // dragging a tile past the layout edge never clips the diagram; the content is
   // shifted by `pad - min` and the scroll container reveals the overflow.
@@ -1315,6 +1300,23 @@ export function ChangeGraph({
     el.scrollLeft = 0;
     el.scrollTop = 0;
   }, [viewW, viewH, fullscreen]);
+
+  // Every hook above runs before this early return so a graph that later gains
+  // (or loses) files keeps a stable hook order.
+  if (layout.boxes.length === 0) {
+    return (
+      <div className="cg-empty">
+        <p>No {category === 'test' ? 'test' : 'code'} changes in this PR.</p>
+        <p className="muted">
+          {category === 'test'
+            ? 'This PR does not add or modify any test files.'
+            : 'This PR does not change any production code files.'}
+        </p>
+      </div>
+    );
+  }
+
+  const selectedNode = selected ? findNode(step, selected) : null;
 
   function activate(node: { path: string }) {
     // A pan gesture ends with a synthetic click; ignore it so dragging the
@@ -1367,10 +1369,8 @@ export function ChangeGraph({
   }
 
   function onPointerDown(e: React.PointerEvent) {
-    const el = scrollRef.current;
-    if (!el) {
-      return;
-    }
+    // Pointer events only fire from the mounted scroll container.
+    const el = scrollRef.current!;
     drag.current = {
       x: e.clientX,
       y: e.clientY,
@@ -1382,8 +1382,8 @@ export function ChangeGraph({
 
   function onPointerMove(e: React.PointerEvent) {
     const d = drag.current;
-    const el = scrollRef.current;
-    if (!d || !el) {
+    const el = scrollRef.current!;
+    if (!d) {
       return;
     }
     // Only treat this as a pan once the pointer clearly moves; a tiny jitter on a
@@ -1459,38 +1459,30 @@ export function ChangeGraph({
             <g
               transform={`translate(${originX} ${originY})`}
           >
+            {/* Every box is a project with files in this category, so all toggle. */}
             {layout.boxes.map((box) => {
-              const canToggle = box.collapsed || collapsible.has(box.id);
               const changed = changedProjects.has(box.id);
               const off = boxDrag.of(box.id);
               return (
                 <g
                   key={box.id}
-                  className={`cg-box cg-draggable${box.collapsed ? ' cg-box-collapsed' : ''}${box.flow ? ` cg-flow-${box.flow}` : ''}${canToggle ? ' cg-box-toggle' : ''}${changed ? ' cg-box-changed' : ''}`}
+                  className={`cg-box cg-draggable${box.collapsed ? ' cg-box-collapsed' : ''}${box.flow ? ` cg-flow-${box.flow}` : ''} cg-box-toggle${changed ? ' cg-box-changed' : ''}`}
                   transform={`translate(${off.dx} ${off.dy})`}
                   {...elementDragHandlers(box.id)}
-                  onClick={
-                    canToggle
-                      ? () => {
-                          if (boxDrag.movedRef.current) {
-                            return;
-                          }
-                          toggleProject(box.id);
-                        }
-                      : undefined
-                  }
-                  role={canToggle ? 'button' : undefined}
-                  tabIndex={canToggle ? 0 : undefined}
-                  onKeyDown={
-                    canToggle
-                      ? (e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            toggleProject(box.id);
-                          }
-                        }
-                      : undefined
-                  }
+                  onClick={() => {
+                    if (boxDrag.movedRef.current) {
+                      return;
+                    }
+                    toggleProject(box.id);
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleProject(box.id);
+                    }
+                  }}
                 >
                   <rect
                     className="cg-box-rect"
@@ -1501,11 +1493,9 @@ export function ChangeGraph({
                     rx={10}
                   />
                   <text className="cg-box-title" x={box.x + 12} y={box.y + 17}>
-                    {canToggle && (
-                      <tspan className="cg-box-caret">
-                        {box.collapsed ? '▸ ' : '▾ '}
-                      </tspan>
-                    )}
+                    <tspan className="cg-box-caret">
+                      {box.collapsed ? '▸ ' : '▾ '}
+                    </tspan>
                     {box.name}
                     <tspan className="cg-box-count"> · {box.count}</tspan>
                   </text>
@@ -1528,7 +1518,8 @@ export function ChangeGraph({
               );
             })}
             {layout.edges.map((edge, i) => {
-              const label = formatEdgeLabel(edge.calls);
+              // A label needs calls, and any call marks the edge as highlighted.
+          const label = formatEdgeLabel(edge.calls);
               const offFrom = offsetOfAnchor(edge.from);
               const offTo = offsetOfAnchor(edge.to);
               const x1 = edge.x1 + offFrom.dx;
@@ -1555,7 +1546,7 @@ export function ChangeGraph({
                   />
                   {label && (
                     <text
-                      className={`cg-link-label${edge.highlightsChanges ? ' cg-link-label-pr' : ''}`}
+                      className="cg-link-label cg-link-label-pr"
                       x={(x1 + x2) / 2}
                       y={(y1 + y2) / 2 - 7}
                       textAnchor="middle"

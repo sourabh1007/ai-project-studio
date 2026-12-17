@@ -1,0 +1,38 @@
+[
+  {
+    "name": "ACP 401 behind Agency banners",
+    "category": "auth",
+    "stdout": [],
+    "stderr": [
+      "🤖 Agency 2026.12.8.1",
+      "📁 Log directory: C:\\Users\\dev\\AppData\\Local\\agency\\logs\\session_1",
+      "ACP error -32603: 401 \"unauthorized: token authentication failed\""
+    ],
+    "exitCode": 1,
+    "kind": "auth"
+  },
+  {
+    "name": "rate limited by the wrapped Copilot CLI",
+    "category": "quota",
+    "stdout": ["{\"type\":\"session.error\",\"data\":{\"message\":\"Error: 429 Too Many Requests: rate limit exceeded\"}}"],
+    "stderr": ["🤖 Agency 2026.12.8.1"],
+    "exitCode": 1,
+    "kind": "quota"
+  },
+  {
+    "name": "TCP connect timeout",
+    "category": "network",
+    "stdout": [],
+    "stderr": ["Error: connect ETIMEDOUT 140.82.112.21:443"],
+    "exitCode": 1,
+    "kind": "network"
+  },
+  {
+    "name": "plugin host stopped",
+    "category": "unknown",
+    "stdout": [],
+    "stderr": ["🤖 Agency 2026.12.8.1", "Error: Agency plugin host stopped unexpectedly"],
+    "exitCode": 3,
+    "kind": "unknown"
+  }
+]

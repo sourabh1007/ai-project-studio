@@ -18,6 +18,8 @@ import {
   removeRepoWorkspaceTabs,
   removeAgentWorkspaceTabs,
   setWorkspaceSplit,
+  fileTabId,
+  fileTabLabel,
   changesTabId,
   changesTabLabel,
   sessionViewLabel,
@@ -555,5 +557,75 @@ describe('workspace-tabs', () => {
       expect(closedRight.activeId).toBe('a');
       expect(closedRight.splitId).toBe(null);
     });
+  });
+});
+
+describe('persisted and file tabs', () => {
+  const s1 = session({ id: 's1', name: 'Fix parser' });
+  const fileTab = (path = 'out/deck.html'): WorkspaceTab => ({ kind: 'file', id: fileTabId('s1', path), label: fileTabLabel(path), session: s1, path });
+
+  it('names file tabs per session and path', () => {
+    expect(fileTabId('s1', 'out\\deck.html')).toBe('file:s1:out/deck.html');
+    expect(fileTabLabel('C:\\out\\deck.html')).toBe('deck.html');
+    expect(fileTabLabel('out/dir/')).toBe('dir');
+    expect(fileTabLabel('')).toBe('');
+  });
+
+  it('validates every persisted tab kind and rejects malformed entries', () => {
+    const f = feature({ id: 'f1', summary: 'Done', orderIndex: undefined, parentFeatureId: 'p' });
+    const valid = (tab: unknown) => isWorkspaceTabsState({ tabs: [tab], activeId: null });
+    expect(valid({ kind: 'review-board', id: 'r', label: 'R', feature: f })).toBe(true);
+    expect(valid({ kind: 'pr-review-tracker', id: 't', label: 'T', feature: f, prs: [{ featureId: 'c', number: 1, title: 'x' }] })).toBe(true);
+    expect(valid({ kind: 'pr-review-tracker', id: 't', label: 'T', feature: f, prs: [{ featureId: 'c', number: '1', title: 'x' }] })).toBe(false);
+    expect(valid({ kind: 'agent', id: 'a', label: 'A', agentId: 'x', attachmentId: 'y', feature: f })).toBe(true);
+    expect(valid({ kind: 'agent', id: 'a', label: 'A', agentId: 1, attachmentId: 'y', feature: f })).toBe(false);
+    expect(valid({ kind: 'repo', id: 'r', label: 'R', repo: repo({ id: 'r1' }) })).toBe(true);
+    expect(valid({ ...sessionTab(session({ id: 's', exitCode: 0, groupId: 'g' })) })).toBe(true);
+    expect(valid({ ...sessionTab(session({ id: 's', exitCode: '0' as unknown as number })) })).toBe(false);
+    expect(valid(fileTab())).toBe(true);
+    expect(valid({ ...fileTab(), mode: 'source' })).toBe(true);
+    expect(valid({ ...fileTab(), mode: 'raw' })).toBe(false);
+    expect(valid({ kind: 'changes', id: 'c', label: 'C', session: s1, path: null, mode: 'code-graph' })).toBe(true);
+    expect(valid({ kind: 'changes', id: 'c', label: 'C', session: s1, path: null, mode: 'toString' })).toBe(false);
+    expect(valid({ kind: 'mystery', id: 'm', label: 'M' })).toBe(false);
+    expect(valid({ kind: 1, id: 'm', label: 'M' })).toBe(false);
+    expect(valid('tab')).toBe(false);
+    expect(valid({ kind: 'feature', id: 'f', label: 'F', feature: { ...f, orderIndex: 'x' } })).toBe(false);
+  });
+
+  it('returns the same state when nothing needs normalizing and drops duplicates otherwise', () => {
+    const state = openWorkspaceTab(emptyWorkspaceTabsState(), sessionTab(s1));
+    expect(normalizeWorkspaceTabsState(state)).toBe(state);
+    const doubled = normalizeWorkspaceTabsState({ ...state, tabs: [...state.tabs, ...state.tabs] });
+    expect(doubled.tabs).toHaveLength(1);
+  });
+
+  it('activates a file tab beside its console', () => {
+    let state = openWorkspaceTab(emptyWorkspaceTabsState(), sessionTab(s1));
+    state = openWorkspaceTab(state, fileTab());
+    expect(activateWorkspaceTab(state, fileTab().id)).toMatchObject({ activeId: 's1', splitId: fileTab().id });
+  });
+
+  it('reconciles file, repo, changes and tracker tabs against partial sources', () => {
+    const unnamed = { ...s1, name: '  ' };
+    const parent = feature({ id: 'p' });
+    const state: ReturnType<typeof emptyWorkspaceTabsState> = {
+      tabs: [
+        fileTab(), sessionTab(s1, 'Kept label'),
+        { kind: 'changes', id: changesTabId('s1'), label: 'Changes · old', session: s1, path: null },
+        { kind: 'repo', id: 'repo:r1', label: 'old', repo: repo({ id: 'r1' }) },
+        { kind: 'repo', id: 'repo:r2', label: 'gone', repo: repo({ id: 'r2' }) },
+        { kind: 'pr-review-tracker', id: 'bulk', label: 'Bulk', feature: parent, prs: [{ featureId: 'c', number: 1, title: 'x' }] },
+      ],
+      activeId: 's1',
+      splitId: null,
+    };
+    const next = reconcileWorkspaceTabsState(state, {
+      sessionsByFeature: new Map([['f1', new Map([['s1', unnamed]])]]),
+      repos: new Map([['r1', repo({ id: 'r1', name: 'acme/renamed' })]]),
+    });
+    expect(next.tabs.map((tab) => tab.label)).toEqual(['deck.html', 'Kept label', 'Changes · old', 'acme/renamed', 'Bulk Review · Feature']);
+    expect(next.tabs[0]).toMatchObject({ session: unnamed });
+    expect(reconcileWorkspaceTabsState({ ...state, tabs: state.tabs.slice(3, 4) }, {}).tabs[0]?.label).toBe('old');
   });
 });

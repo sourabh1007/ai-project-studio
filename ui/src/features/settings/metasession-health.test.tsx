@@ -178,7 +178,7 @@ describe('shared metasession health', () => {
     window.addEventListener(OPEN_METASESSIONS_EVENT, opened);
     render(<ApiProvider value={client}><Alerts /></ApiProvider>);
     await waitFor(() => expect(getToasts()).toHaveLength(1));
-    expect(getToasts()[0]).toMatchObject({ kind: 'error', title: 'Metasessions need your help', durationMs: null });
+    expect(getToasts()[0]).toMatchObject({ kind: 'error', title: 'Metasessions need your help', durationMs: 10_000 });
     expect(screen.getByRole('alert')).toBeInTheDocument();
     getToasts()[0]!.action!.onSelect();
     expect(opened).toHaveBeenCalledOnce();

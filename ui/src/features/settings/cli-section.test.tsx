@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import { ApiError, createApiClient, type ProviderSelectionInfo } from '../../lib/api.js';
@@ -205,5 +205,62 @@ describe('CLI settings', () => {
     expect(bootstrap).toHaveBeenCalledTimes(1);
     expect(select).not.toHaveBeenCalled();
     expect(switcher).not.toHaveBeenCalled();
+  });
+});
+
+describe('CLI settings help, shortcuts and setup', () => {
+  it('explains preferences, Agency and unavailable installation in help dialogs', async () => {
+    mount({
+      defaultProvider: 'copilot', selectionRequired: false, providers: [
+        { id: 'agency', installed: false, installAvailable: false },
+      ],
+    });
+    expect(await screen.findByText('Active CLI:')).toBeInTheDocument();
+    expandPreferences();
+    fireEvent.click(screen.getByRole('button', { name: 'About CLI preferences' }));
+    expect(screen.getByRole('dialog', { name: 'CLI preferences' })).toHaveTextContent('Unavailable IDE features are hidden by default.');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'About Agency' }));
+    const dialog = screen.getByRole('dialog', { name: 'Agency information' });
+    expect(dialog).toHaveTextContent('Availability follows Microsoft-network detection');
+    expect(dialog).toHaveTextContent('Automatic installation unavailable.');
+  });
+
+  it('persists and broadcasts a valid picker shortcut and ignores invalid values', async () => {
+    mount();
+    await screen.findByText('Active CLI:');
+    expandPreferences();
+    const changed = vi.fn();
+    window.addEventListener('cw-cli-shortcut-changed', changed);
+    const select = screen.getByRole('combobox');
+    fireEvent.change(select, { target: { value: 'y' } });
+    expect(select).toHaveValue('y');
+    fireEvent.change(select, { target: { value: 'invalid' } });
+    expect(select).toHaveValue('y');
+    expect(changed).toHaveBeenCalledTimes(1);
+    window.removeEventListener('cw-cli-shortcut-changed', changed);
+  });
+
+  it('reports non-Error idle-stop failures', async () => {
+    const h = mount({ ...info, blockers: [{ kind: 'warm-pool', id: 'pool', label: 'idle warm pool' }] });
+    await screen.findByText('Active CLI:');
+    h.stop.mockRejectedValue('pool busy');
+    fireEvent.click(screen.getByText('Switching requirements (1)', { selector: 'summary' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop idle background CLI workers' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('pool busy');
+  });
+
+  it('refreshes CLI status after the picker closes and opens CLI setup for missing CLIs', async () => {
+    const h = mount();
+    await expandCli('Copilot');
+    fireEvent.click(screen.getByRole('button', { name: 'Use Copilot' }));
+    const picker = await screen.findByRole('dialog', { name: 'Choose active CLI' });
+    fireEvent.click(within(picker).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Choose active CLI' })).toBeNull());
+    await waitFor(() => expect(h.bootstrap.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await expandCli('Claude Code');
+    fireEvent.click(screen.getByRole('button', { name: 'Open CLI setup' }));
+    await waitFor(() => expect(h.bootstrap.mock.calls.length).toBeGreaterThanOrEqual(3));
   });
 });

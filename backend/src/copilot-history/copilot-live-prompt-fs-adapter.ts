@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 
 import type { BackgroundWorkConfig } from '../kernel/background-work-config.js';
+import type { WorkerAdmission } from '../kernel/worker-admission.js';
 import {
   createBackgroundWorkRunner,
   type BackgroundWorker,
@@ -25,6 +26,8 @@ export interface LivePromptFsReaderDeps {
   maxScanBytes: number;
   /** Worker pool limits: concurrency, queue depth, per-scan timeout, memory. */
   worker: BackgroundWorkConfig;
+  /** Process-wide isolate gate shared with the other worker runners. */
+  admission?: WorkerAdmission;
 }
 
 export interface LiveScanInput {
@@ -142,6 +145,7 @@ export function createLivePromptFsReader(
   const runner = createBackgroundWorkRunner<LiveScanInput, LivePromptTurn | null>({
     config: deps.worker,
     spawn,
+    admission: deps.admission,
   });
   return {
     latest(sessionId: string, signal?: AbortSignal): Promise<LivePromptTurn | null> {

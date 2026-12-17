@@ -1,0 +1,48 @@
+[
+  {
+    "sourceKey": "[201,\"2026-12-02T08:30:00.000Z\"]",
+    "event": {
+      "sessionId": "3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b",
+      "featureId": "feature-contract",
+      "turnIndex": 0,
+      "provider": "agency",
+      "requestedModel": "claude-sonnet-4.5",
+      "resolvedModel": "claude-sonnet-4.5",
+      "operation": "chat",
+      "inputTokens": 5100,
+      "outputTokens": 720,
+      "reasoningOutputTokens": 0,
+      "cost": 1,
+      "nanoAiu": 1000000000,
+      "serviceRequestId": null,
+      "startedAt": "2026-12-02T08:30:00.000Z",
+      "endedAt": "2026-12-02T08:30:00.000Z"
+    }
+  },
+  {
+    "sourceKey": "[204,\"2026-12-02T08:30:07.000Z\"]",
+    "event": {
+      "sessionId": "3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b",
+      "featureId": "feature-contract",
+      "turnIndex": 0,
+      "provider": "agency",
+      "requestedModel": "claude-sonnet-4.5",
+      "resolvedModel": "gpt-5.4",
+      "operation": "chat",
+      "inputTokens": 640,
+      "outputTokens": 75,
+      "reasoningOutputTokens": 32,
+      "cost": 1,
+      "nanoAiu": 1000000000,
+      "serviceRequestId": null,
+      "startedAt": "2026-12-02T08:30:07.000Z",
+      "endedAt": "2026-12-02T08:30:07.000Z"
+    }
+  },
+  {
+    "issue": {
+      "status": "retrying",
+      "reason": "source-values-not-ready"
+    }
+  }
+]

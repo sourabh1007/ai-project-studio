@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_UI_PREFERENCES } from '../../lib/ui-preferences.js';
 import { AppearanceSection } from './appearance-section.js';
+import { writeAppearance } from '../../hooks/appearance-storage.js';
 
 const hooks = vi.hoisted(() => ({
   modeCalls: [] as string[],
@@ -129,4 +130,40 @@ it('previews the IDE with live tokens and the console with the resolved scheme a
   fireEvent.click(screen.getByRole('button', { name: /^IDE color scheme: / }));
   const nord = within(screen.getByRole('listbox', { name: 'IDE color scheme' })).getByRole('option', { name: 'Nord' });
   expect(nord.querySelector('[data-palette="nord"]')).toHaveAttribute('data-theme', 'dark');
+});
+it('reports appearance save failures until a later save succeeds', () => {
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Disk full'); });
+  try {
+    writeAppearance('cw-test-appearance', 'x');
+  } finally {
+    write.mockRestore();
+  }
+  render(<AppearanceSection />);
+  expect(screen.getByText('Appearance changes could not be saved: Disk full')).toBeInTheDocument();
+  act(() => writeAppearance('cw-test-appearance', 'y'));
+  expect(screen.queryByText(/could not be saved/)).toBeNull();
+});
+
+it('applies custom accent colors and notification placement', () => {
+  render(<AppearanceSection />);
+  fireEvent.change(screen.getByLabelText('Custom accent color'), { target: { value: '#00ff88' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Notifications' }), { target: { value: 'top-right' } });
+  expect(hooks.prefsCalls).toEqual([{ accent: '#00ff88' }, { toastPlacement: 'top-right' }]);
+});
+
+it('adds one screen-reader heading to a collapsible host and removes it on unmount', () => {
+  const host = document.createElement('div');
+  host.className = 'settings-collapsible-body';
+  document.body.append(host);
+  try {
+    const first = render(<AppearanceSection embedded />, { container: host.appendChild(document.createElement('div')) });
+    const second = render(<AppearanceSection embedded />, { container: host.appendChild(document.createElement('div')) });
+    expect(host.querySelectorAll('[data-embedded-heading="appearance"]')).toHaveLength(1);
+    expect(host.firstElementChild).toHaveTextContent('Appearance');
+    second.unmount();
+    first.unmount();
+    expect(host.querySelector('[data-embedded-heading="appearance"]')).toBeNull();
+  } finally {
+    host.remove();
+  }
 });

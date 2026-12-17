@@ -10,10 +10,33 @@ import {
   buildConfigTabs,
   fieldLabel,
   fieldHelp,
+  fieldGuidance,
   type SettingField,
   type ControlKind,
 } from './settings-model.js';
 import type { ConfigValue, FieldMeta } from './types.js';
+
+describe('fieldGuidance', () => {
+  it.each([
+    ['auth', 'token', 'authentication'],
+    ['meta', 'poolSize', 'CPU and memory'],
+    ['usage', 'pollInterval', 'background load'],
+    ['logging', 'directory', 'storage location'],
+    ['review', 'prompt', 'instructions'],
+    ['feature', 'mode', 'module'],
+    ['meta', 'maxTokens', 'module'],
+  ])('explains impact and safety for %s.%s', (namespace, key, impact) => {
+    const help = fieldGuidance(namespace, { key, control: 'text', value: '' });
+    expect(help.purpose).toContain(fieldLabel(key));
+    expect(help.impact).toContain(impact);
+    expect(help.safety.length).toBeGreaterThan(30);
+    expect(help.apply).toContain('Save first');
+  });
+  it('prefers the module description over generic purpose text', () => {
+    expect(fieldGuidance('meta', { key: 'size', control: 'number', value: 1,
+      meta: { kind: 'number', description: 'Maximum parallel AI workers.' } }).purpose).toBe('Maximum parallel AI workers.');
+  });
+});
 
 describe('isMultiline', () => {
   it('is true for newlines or long strings', () => {

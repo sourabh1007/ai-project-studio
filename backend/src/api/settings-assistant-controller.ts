@@ -7,6 +7,7 @@ import {
 } from '../config/settings-assistant.js';
 import type { Route } from './http-contract.js';
 import { parseInput } from './request-validation.js';
+import { searchSettings, settingsSearchSchema } from '../config/settings-search.js';
 
 export interface SettingsAssistantControllerDeps {
   assistant: SettingsAssistant;
@@ -35,6 +36,14 @@ export function createSettingsAssistantRoutes(
   deps: SettingsAssistantControllerDeps,
 ): Route[] {
   return [
+    {
+      method: 'post',
+      path: '/config/search',
+      handler: async (req) => ({
+        status: 200,
+        body: await searchSettings(parseInput(settingsSearchSchema, req.body), deps.schema(), deps.assistant),
+      }),
+    },
     {
       method: 'post',
       path: '/config/assistant',

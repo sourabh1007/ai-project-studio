@@ -81,10 +81,8 @@ export function MarkdownComposer({
     if (disabled) {
       return;
     }
-    const el = ref.current;
-    const start = el ? el.selectionStart : value.length;
-    const end = el ? el.selectionEnd : value.length;
-    const result = applyMarkdownFormat(value, start, end, format);
+    const el = ref.current!;
+    const result = applyMarkdownFormat(value, el.selectionStart, el.selectionEnd, format);
     onChange(result.value);
     setPending({ start: result.selectionStart, end: result.selectionEnd });
   };

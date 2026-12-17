@@ -8,6 +8,7 @@ import {
   DEFAULT_CLARIFY_PROMPT_TEMPLATE,
 } from './new-task-prompt.js';
 import { DEFAULT_REFINE_PROMPT_TEMPLATE } from '../refine-chat/refine-chat.js';
+import { DEFAULT_LIVE_PLAN_PROMPT_TEMPLATE } from './new-task-live-plan.js';
 
 /** Configuration schema for the New Task agent. */
 export const NEW_TASK_NAMESPACE = 'newTask';
@@ -59,6 +60,16 @@ export const newTaskConfigSchema = z.object({
    * the information still missing. Placeholders: {{problem}}, {{context}}.
    */
   clarifyPromptTemplate: z.string().min(1),
+  /**
+   * Plan-studio prompt: turns the planning console's transcript into a compact,
+   * diagram-first, agent-ready plan plus next-question suggestions.
+   * Placeholders: {{transcript}}, {{notes}}, {{previousPlan}}.
+   */
+  livePlanPromptTemplate: z.string().min(1),
+  /** Newest console characters sent to the live planner. */
+  livePlanMaxTranscriptChars: z.number().int().min(1_000).max(200_000),
+  /** Budget for one live-plan turn, in milliseconds. */
+  livePlanTimeoutMs: z.number().int().min(5_000).max(600_000),
 });
 
 export type NewTaskConfig = z.infer<typeof newTaskConfigSchema>;
@@ -79,4 +90,7 @@ export const newTaskDefaults: NewTaskConfig = {
   reviewPromptTemplate: DEFAULT_REVIEW_PROMPT_TEMPLATE,
   refinePromptTemplate: DEFAULT_REFINE_PROMPT_TEMPLATE,
   clarifyPromptTemplate: DEFAULT_CLARIFY_PROMPT_TEMPLATE,
+  livePlanPromptTemplate: DEFAULT_LIVE_PLAN_PROMPT_TEMPLATE,
+  livePlanMaxTranscriptChars: 24_000,
+  livePlanTimeoutMs: 120_000,
 };

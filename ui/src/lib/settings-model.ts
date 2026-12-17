@@ -280,6 +280,32 @@ export function fieldHelp(field: SettingField): string {
   return generatedHelp(field);
 }
 
+export function fieldGuidance(namespace: string, field: SettingField) {
+  const key = `${namespace}.${field.key}`.toLowerCase();
+  let impact = 'Changes this module’s behavior. Dependent features may behave differently; keep the saved value if the purpose is unclear.';
+  let safety = 'Advanced control. Keep the current or default value unless you understand the module. Record the previous value before changing it.';
+  if (/credential|permission|auth|accesstoken|apitoken|refreshtoken|password|secret|trust|approval/.test(key)) {
+    impact = 'Can change authentication or what tools are permitted to do. Incorrect values can prevent access or weaken an approval boundary.';
+    safety = 'Security-sensitive. Do not paste credentials here; use supported native sign-in or environment references. Review changes carefully.';
+  } else if (/worker|concurr|queues?|pool|memory/.test(key)) {
+    impact = 'Changes background capacity or resource limits. Higher capacity can use more CPU and memory; lower limits can delay or reject work.';
+  } else if (/timeout|interval|delay|poll|retry/.test(key)) {
+    impact = 'Changes how long work waits, how often it runs, or when it retries. Shorter waits can fail slow operations; frequent checks add background load.';
+  } else if (/directory|filepath|database|executable|command|args/.test(key)) {
+    impact = 'Changes a storage location or external command. Invalid paths or arguments can prevent the related feature from starting or finding its data.';
+    safety = 'Change carefully. Check paths and permissions first; back up stored data before changing its location.';
+  } else if (/prompt|instruction/.test(key)) {
+    impact = 'Changes instructions provided to AI features. Future responses and tool behavior can change.';
+    safety = 'Review the full instructions, keep a copy of the previous text, and never include secrets.';
+  }
+  return {
+    purpose: field.meta?.description || `${fieldLabel(field.key)} configures ${fieldLabel(namespace)}. ${fieldHelp(field)}`,
+    impact,
+    safety,
+    apply: 'Save first, then follow the editor’s live-apply or restart message. Existing sessions may retain earlier values.',
+  };
+}
+
 /** Builds the ordered editable fields for one namespace. */
 export function buildFields(
   values: Record<string, ConfigValue>,

@@ -126,4 +126,23 @@ describe('desktop lifecycle', () => {
     paint();
     expect(ready).not.toHaveBeenCalled();
   });
+
+  it('reveals once even when work registers after reveal or between paint frames', async () => {
+    const ready = vi.fn();
+    vi.stubGlobal('desktop', { ready });
+    const late = deferred();
+    const view = render(<DesktopLifecycle>Shell</DesktopLifecycle>);
+    paint();
+    view.rerender(<DesktopLifecycle>Shell<Panel load={() => late.promise} /></DesktopLifecycle>);
+    paint();
+    expect(ready).not.toHaveBeenCalled();
+    await act(async () => late.resolve('Late panel'));
+    paint(); paint();
+    expect(ready).toHaveBeenCalledOnce();
+    const after = deferred();
+    view.rerender(<DesktopLifecycle>Shell<Panel load={() => late.promise} /><Panel load={() => after.promise} /></DesktopLifecycle>);
+    await act(async () => after.resolve('After reveal'));
+    paint(); paint();
+    expect(ready).toHaveBeenCalledOnce();
+  });
 });

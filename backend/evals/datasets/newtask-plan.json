@@ -1,0 +1,138 @@
+{
+  "featureId": "newtask-plan",
+  "description": "Plan step: terse markdown plan with Overview/Validation sections and a NEWTASK-META trailer.",
+  "cases": [
+    {
+      "id": "plan-with-meta",
+      "featureId": "newtask-plan",
+      "description": "Plan with categories and a valid metadata trailer.",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts."
+      },
+      "recorded": {
+        "text": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.\n<!--NEWTASK-META {\"title\":\"Add bounded retries to the upload client\",\"summary\":\"Retries transient upload failures up to 3 times with jittered backoff; 4xx still fails fast.\"} -->",
+        "latencyMs": 48000,
+        "inputTokens": 9000,
+        "outputTokens": 400,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "markdown-sections",
+          "path": "plan",
+          "sections": [
+            "Overview",
+            "Backend",
+            "Validation"
+          ],
+          "ordered": true
+        },
+        {
+          "type": "regex",
+          "path": "plan",
+          "pattern": "NEWTASK-META",
+          "expect": "no-match"
+        },
+        {
+          "type": "json-schema",
+          "path": "title",
+          "schema": {
+            "type": "string",
+            "maxLength": 72
+          }
+        },
+        {
+          "type": "known-ids",
+          "path": "plan",
+          "extract": "`(src/[^`]+)`",
+          "allowed": [
+            "src/upload/retry.ts",
+            "src/upload/client.ts"
+          ],
+          "minCount": 2
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 600000,
+          "maxOutputTokens": 6000
+        }
+      ]
+    },
+    {
+      "id": "plan-missing-meta",
+      "featureId": "newtask-plan",
+      "description": "No trailer: plan kept, title/summary null.",
+      "replayOnly": true,
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts."
+      },
+      "recorded": {
+        "text": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "latencyMs": 40000,
+        "inputTokens": 9000,
+        "outputTokens": 380,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "title",
+          "value": null
+        },
+        {
+          "type": "equals",
+          "path": "summary",
+          "value": null
+        },
+        {
+          "type": "markdown-sections",
+          "path": "plan",
+          "sections": [
+            "Overview",
+            "Validation"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "plan-suggestion",
+      "featureId": "newtask-plan",
+      "description": "A reviewer suggestion is honoured in the regenerated plan.",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "suggestion": "Also emit a retry-count metric."
+      },
+      "recorded": {
+        "text": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.\n3. `src/upload/metrics.ts` — emit upload.retry.count.\n<!--NEWTASK-META {\"title\":\"Add retries and a retry-count metric to uploads\",\"summary\":\"Bounded retries plus a retry metric.\"} -->",
+        "latencyMs": 45000,
+        "inputTokens": 9200,
+        "outputTokens": 420,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "plan",
+          "required": [
+            "retry.count"
+          ]
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "title",
+          "value": "Add retries and a retry-count metric to uploads"
+        }
+      ]
+    }
+  ]
+}

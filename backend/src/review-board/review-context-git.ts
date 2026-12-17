@@ -66,13 +66,15 @@ export function createGitReviewContextSource(
     return result.stdout.toString();
   };
   return {
-    async pin(repositoryPath, headSha, baseBranch, signal) {
+    async pin(repositoryPath, headSha, baseBranch, signal, targetRef) {
       if (!headSha) throw new Error('Review has no pinned HEAD');
       checkedRevision(headSha);
       const base = checkedRef(baseBranch);
       const head = checkedRevision((await command(repositoryPath, ['rev-parse', '--verify', '--end-of-options', `${headSha}^{commit}`], signal)).trim());
       if (head.toLowerCase() !== headSha.toLowerCase()) throw new Error('Git HEAD does not match review revision');
       const resolveTarget = () => command(repositoryPath, ['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`], signal);
+      const fetchObjects = (source: string) =>
+        command(repositoryPath, ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', source], signal);
       let targetOutput: string;
       try {
         targetOutput = await resolveTarget();
@@ -81,7 +83,15 @@ export function createGitReviewContextSource(
         if (!validRevision(base)) throw error;
         // A live PR target may have advanced beyond the locally fetched objects.
         // Fetch only that immutable commit, without changing refs or the checkout.
-        await command(repositoryPath, ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', base], signal);
+        try {
+          await fetchObjects(base);
+        } catch (fetchError) {
+          signal?.throwIfAborted();
+          // Some servers (e.g. Azure Repos) refuse unadvertised commits by SHA.
+          // Fetch the target branch's objects instead; refs stay untouched.
+          if (!targetRef) throw fetchError;
+          await fetchObjects(`refs/heads/${checkedRef(targetRef.replace(/^refs\/heads\//, ''))}`);
+        }
         targetOutput = await resolveTarget();
       }
       const target = checkedRevision(targetOutput.trim());

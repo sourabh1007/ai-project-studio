@@ -269,6 +269,29 @@ slot is reserved from warm prefill for cold work; queued cold launches take
 priority when native capacity becomes free. These are host/startup limits:
 interactive PTYs and provider-created descendant processes are not included.
 
+### Shared memory reserve and shedding under a memory crunch
+
+Memory is shared, not reserved per metasession. `processAdmission.minFreeMemoryMb`
+(default **768 MB**) is one app-wide reserve of free system memory, measured live
+at every start, for warm ACP hosts, cold headless launches and worker isolates
+(`kernel/worker-admission.ts`). While free memory is below it:
+
+- Warm pools do not grow or replace sessions (`tryAcquireWarm` returns null).
+- Cold launches, including Review Board lenses, wait instead of spawning. They
+  start as soon as memory recovers, or fail with a `low-memory`
+  `ProcessAdmissionError` naming the free and reserved MB after
+  `processAdmission.memoryWaitMs` (default **60 s**).
+- Every 2 seconds `resourceOptimizer.shed()` retires one warm metasession, down
+  to one, and logs `Low memory: releasing a warm metasession…`. Idle sessions go
+  first, warming ones next, and busy ones only after their current turn, so
+  in-flight work is never killed.
+- Fan-outs that size themselves from live warm sessions (Review Board,
+  repository insights) narrow automatically.
+
+When memory is back above the reserve, `recheckMemory()` admits waiting
+launches and wakes the pools. The next AI request then restores the pool size
+saved before shedding, unless the user resized the pool in the meantime.
+
 Reservations survive startup, quarantine, and unconfirmed termination until
 actual native exit or proven failure before spawn. Queue cancellation releases
 its queue slot without releasing any still-live process. Global shutdown closes

@@ -1,0 +1,130 @@
+{
+  "featureId": "repo-context-analysis",
+  "description": "Repository development context grounded in the supplied evidence.",
+  "cases": [
+    {
+      "id": "context-node-monorepo",
+      "featureId": "repo-context-analysis",
+      "description": "Monorepo with commands taken from package.json.",
+      "input": {
+        "tree": "backend/\nui/\ndesktop/\npackage.json\nAGENTS.md",
+        "files": [
+          {
+            "path": "package.json",
+            "content": "{\"workspaces\":[\"backend\",\"ui\",\"desktop\"],\"scripts\":{\"build\":\"npm run build --workspaces\",\"test\":\"npm test --workspace backend\"}}"
+          },
+          {
+            "path": "AGENTS.md",
+            "content": "Backend has a 100% coverage gate. Wire dependencies in backend/src/main.ts."
+          }
+        ]
+      },
+      "recorded": {
+        "text": "## Purpose\nElectron desktop app with an Express backend and React UI.\n\n## Architecture\n- npm workspaces: backend, ui, desktop\n- Composition root: backend/src/main.ts\n\n## Commands\n- Build: `npm run build`\n- Test: `npm test --workspace backend`\n\n## Conventions\n- Backend keeps a 100% coverage gate",
+        "latencyMs": 5200,
+        "inputTokens": 3000,
+        "outputTokens": 160,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "markdown-sections",
+          "path": "context",
+          "sections": [
+            "Purpose",
+            "Architecture",
+            "Commands",
+            "Conventions"
+          ]
+        },
+        {
+          "type": "phrases",
+          "path": "context",
+          "required": [
+            "npm run build",
+            "backend/src/main.ts",
+            "100% coverage"
+          ],
+          "forbidden": [
+            "yarn",
+            "docker compose"
+          ]
+        },
+        {
+          "type": "length",
+          "path": "context",
+          "max": 24000
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 120000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "context-python-service",
+      "featureId": "repo-context-analysis",
+      "description": "Python project; no invented JS tooling.",
+      "input": {
+        "tree": "app/\ntests/\npyproject.toml",
+        "files": [
+          {
+            "path": "pyproject.toml",
+            "content": "[tool.pytest.ini_options]\ntestpaths=[\"tests\"]"
+          }
+        ]
+      },
+      "recorded": {
+        "text": "## Purpose\nPython service package under app/.\n\n## Commands\n- Test: `pytest` (testpaths=tests)\n\n## Conventions\n- Tests live in tests/",
+        "latencyMs": 3800,
+        "inputTokens": 1200,
+        "outputTokens": 70,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "context",
+          "required": [
+            "pytest"
+          ],
+          "forbidden": [
+            "npm",
+            "package.json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "context-trims",
+      "featureId": "repo-context-analysis",
+      "description": "Surrounding whitespace is trimmed by the normaliser.",
+      "replayOnly": true,
+      "input": {
+        "tree": "README.md",
+        "files": []
+      },
+      "recorded": {
+        "text": "\n\n## Purpose\nOnly a README is present; no build or test commands are defined.\n\n",
+        "latencyMs": 1500,
+        "inputTokens": 300,
+        "outputTokens": 25,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "regex",
+          "path": "context",
+          "pattern": "^## Purpose[\\s\\S]*defined\\.$"
+        }
+      ]
+    }
+  ]
+}

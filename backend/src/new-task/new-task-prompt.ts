@@ -12,19 +12,19 @@
  * without invoking a provider.
  */
 
+import { fillPromptTemplate } from '../kernel/prompt-template.js';
+
 /**
- * Substitute every `{{key}}` placeholder in a template with its value. Missing
- * placeholders are left untouched so a partially-filled template still renders.
+ * Substitute every `{{key}}` placeholder in a template with its value, in one
+ * pass and literally (see kernel/prompt-template.ts), so user text containing
+ * `{{context}}` or `$&` is never rewritten. Missing placeholders are left
+ * untouched so a partially-filled template still renders.
  */
 export function applyTemplate(
   template: string,
   vars: Record<string, string>,
 ): string {
-  let output = template;
-  for (const [key, value] of Object.entries(vars)) {
-    output = output.split(`{{${key}}}`).join(value);
-  }
-  return output;
+  return fillPromptTemplate(template, vars);
 }
 
 /** Fallback text used when the user leaves the context blank. */

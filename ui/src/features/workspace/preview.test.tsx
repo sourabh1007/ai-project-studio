@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import type { ApiClient } from '../../lib/api.js';
 import type { PreviewFile, PreviewFileDiff, PullRequestPreview, Session } from '../../lib/types.js';
-import { PreviewPane, SESSION_FILES_POLL_MS } from './preview-panel.js';
+import { PreviewFileList, PreviewPane, SESSION_FILES_POLL_MS } from './preview-panel.js';
 import { PullRequestPreviewView } from './preview-view.js';
 import { CHANGES_POLL_MS } from './use-working-changes.js';
 
@@ -354,5 +354,67 @@ describe('PR preview', () => {
     const api = client({ getPreviewFileDiff: vi.fn().mockResolvedValue(fileDiff({ hunks: [] })) });
     render(wrap(api, <PullRequestPreviewView session={{ id: 's1' } as Session} path="src/app.ts" onSelectPath={vi.fn()} />));
     expect(await screen.findByText(/No line changes/)).toBeInTheDocument();
+  });
+});
+
+describe('PR preview edge cases', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('marks the selected file in the file tree', () => {
+    render(wrap(client(), <PreviewFileList files={[file('src/a.ts'), file('src/b.ts')]} selectedPath="src/b.ts" onSelect={vi.fn()} />));
+    const selected = screen.getByText('b.ts').closest('li')!;
+    expect(selected).toHaveClass('is-selected');
+    expect(selected).toHaveAttribute('aria-selected', 'true');
+    expect(within(selected).getByRole('button')).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByText('a.ts').closest('li')).not.toHaveClass('is-selected');
+  });
+
+  it('reads session files only while visible and keeps an unchanged list', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const getSessionFileList = vi.fn().mockResolvedValue({ cwd: 'C:/r', files: [{ path: 'C:/r/Makefile', name: 'Makefile', insideFolder: true }] });
+    const api = client({ getSessionFileList });
+    const view = render(wrap(api, <PreviewPane sessionId="s1" active={false} onOpen={vi.fn()} onOpenFile={vi.fn()} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(SESSION_FILES_POLL_MS); });
+    expect(getSessionFileList).not.toHaveBeenCalled();
+    view.rerender(wrap(api, <PreviewPane sessionId="s1" active onOpen={vi.fn()} onOpenFile={vi.fn()} />));
+    const row = await screen.findByText('Makefile');
+    await act(async () => { await vi.advanceTimersByTimeAsync(SESSION_FILES_POLL_MS); });
+    expect(getSessionFileList.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Makefile')).toBe(row);
+    expect(row.closest('button')!.querySelector('svg')).not.toBeNull();
+  });
+
+  it('shows a deleted file as a removal and falls back to the PR diff for committed files', async () => {
+    localStorage.setItem('cw-preview-file-mode', JSON.stringify('review'));
+    const api = client({
+      getPullRequestPreview: vi.fn().mockResolvedValue(preview({ files: [file('src/gone.ts', { kind: 'deleted' })] })),
+      getPreviewFileDiff: vi.fn().mockResolvedValue(fileDiff({ path: 'src/gone.ts', hunks: [{ id: 'h1', header: '@@ -1 +0,0 @@', oldStart: 1, oldLines: 1, newStart: 0, newLines: 0, lines: ['-removed line'] }] })),
+      getWorkingChanges: vi.fn().mockResolvedValue({
+        root: 'C:/repo', branch: 'b', head: 'abc', upstream: null, ahead: null, behind: null, truncated: false, untrackedScanned: false, compare: null, undo: [],
+        files: [{ path: 'other.ts', kind: 'modified', staged: false, unstaged: true, additions: 1, deletions: 0, binary: false, touchedBySession: true, actions: { hunks: true, stage: true, unstage: false, revert: true }, note: null }],
+      }),
+    });
+    const view = render(wrap(api, <PullRequestPreviewView session={{ id: 's1' } as Session} path="src/gone.ts" onSelectPath={vi.fn()} />));
+    await waitFor(() => expect(view.container.textContent).toContain('removed line'));
+    expect(screen.queryByRole('radio', { name: 'Review edits' })).toBeNull();
+    expect(screen.getByText('Deleted:')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Show commit box' })).toBeInTheDocument();
+  });
+
+  it('keeps the last rendered preview when a refresh fails', async () => {
+    localStorage.setItem('cw-preview-file-mode', JSON.stringify('rendered'));
+    const getPreviewFileContent = vi.fn().mockResolvedValue({ path: 'README.md', exists: true, tooLarge: false, content: '# Readme', encoding: 'utf8' });
+    const api = client({ getPullRequestPreview: vi.fn().mockResolvedValue(preview({ files: [file('README.md')] })), getPreviewFileContent });
+    const session = { id: 's1' } as Session;
+    const view = render(wrap(api, <PullRequestPreviewView session={session} path="README.md" onSelectPath={vi.fn()} />));
+    expect(await screen.findByRole('heading', { name: 'Readme' })).toBeInTheDocument();
+    getPreviewFileContent.mockRejectedValue(new Error('locked'));
+    view.rerender(wrap(api, <PullRequestPreviewView session={session} path="README.md" onSelectPath={vi.fn()} liveSignal={1} />));
+    expect(await screen.findByText('Showing the last preview: locked')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Readme' })).toBeInTheDocument();
   });
 });

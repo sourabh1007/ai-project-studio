@@ -42,10 +42,15 @@ export function Loader({ label = 'Loading' }: { label?: string }) {
   return <BrandedLoader title={label} compact />;
 }
 
+/**
+ * Background-refresh indicator shown while previously loaded content stays on
+ * screen. It floats in the corner of the nearest positioned container and takes
+ * no layout space, so refreshes never push the page around; quick refreshes
+ * finish before its delayed fade-in and are never seen.
+ */
 export function LoadingStatus({ label }: { label: string }) {
-  return <span className="loading-status">
+  return <span className="loading-status" title={label}>
     <Spinner size={14} label={label} showLabel={false} />
-    <span aria-hidden="true">{label}</span>
   </span>;
 }
 

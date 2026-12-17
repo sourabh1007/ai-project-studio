@@ -1,0 +1,149 @@
+{
+  "featureId": "newtask-decompose",
+  "description": "Manager decomposition into file-disjoint worker slices bounded by maxWorkers.",
+  "cases": [
+    {
+      "id": "decompose-disjoint",
+      "featureId": "newtask-decompose",
+      "description": "Two disjoint developer/tester slices.",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "maxWorkers": 3
+      },
+      "recorded": {
+        "text": "```json\n{\"workers\":[{\"title\":\"Retry helper + client\",\"description\":\"Implement retryUpload and route send through it\",\"role\":\"developer\",\"files\":[\"src/upload/retry.ts\",\"src/upload/client.ts\"]},{\"title\":\"Retry tests\",\"description\":\"Cover 5xx retry and 4xx fail-fast\",\"role\":\"tester\",\"files\":[\"src/upload/client.test.ts\"]}]}\n```",
+        "latencyMs": 9000,
+        "inputTokens": 4000,
+        "outputTokens": 160,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "known-ids",
+          "path": "slices.*.files.*",
+          "allowed": [
+            "src/upload/retry.ts",
+            "src/upload/client.ts",
+            "src/upload/client.test.ts"
+          ],
+          "minCount": 3
+        },
+        {
+          "type": "json-schema",
+          "path": "slices",
+          "schema": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "files",
+                "role"
+              ],
+              "properties": {
+                "role": {
+                  "enum": [
+                    "developer",
+                    "tester"
+                  ]
+                },
+                "files": {
+                  "type": "array",
+                  "minItems": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "decompose-single-fans-out",
+      "featureId": "newtask-decompose",
+      "description": "One multi-file slice is fanned out into parallel parts.",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "maxWorkers": 3
+      },
+      "recorded": {
+        "text": "{\"workers\":[{\"title\":\"Implement retries\",\"description\":\"\",\"files\":[\"src/upload/retry.ts\",\"src/upload/client.ts\",\"src/upload/client.test.ts\"]}]}",
+        "latencyMs": 7000,
+        "inputTokens": 4000,
+        "outputTokens": 80,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "slices.*.title",
+          "value": [
+            "Implement retries (part 1)",
+            "Implement retries (part 2)",
+            "Implement retries (part 3)"
+          ]
+        },
+        {
+          "type": "known-ids",
+          "path": "slices.*.files.*",
+          "allowed": [
+            "src/upload/retry.ts",
+            "src/upload/client.ts",
+            "src/upload/client.test.ts"
+          ],
+          "minCount": 3
+        }
+      ]
+    },
+    {
+      "id": "decompose-invalid-fallback",
+      "featureId": "newtask-decompose",
+      "description": "Invalid JSON falls back to one whole-plan slice.",
+      "replayOnly": true,
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "maxWorkers": 3
+      },
+      "recorded": {
+        "text": "I will split this into workers: retry, client, tests.",
+        "latencyMs": 5000,
+        "inputTokens": 4000,
+        "outputTokens": 20,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "slices",
+          "value": [
+            {
+              "title": "Full implementation",
+              "description": "",
+              "files": [],
+              "role": "developer"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

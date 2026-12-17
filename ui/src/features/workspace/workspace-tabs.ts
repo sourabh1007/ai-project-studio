@@ -322,9 +322,9 @@ export function normalizeWorkspaceTabsState(
   const activeId = normalizeActiveId(tabs, state.activeId);
   const splitId = normalizeSplitId(tabs, activeId, state.splitId);
   if (
-    tabs === state.tabs &&
+    tabs.length === state.tabs.length &&
     activeId === state.activeId &&
-    splitId === (state.splitId ?? null)
+    splitId === state.splitId
   ) {
     return state;
   }

@@ -58,3 +58,37 @@ it('supports pointer activation and retains focus ownership through a reversible
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(launcher).toHaveFocus();
 });
+
+it('wraps arrow navigation, shows sections and shortcuts, and closes on Escape or an outside press', () => {
+  const run = vi.fn();
+  const close = vi.fn();
+  const commands = [
+    { id: 'one', title: 'First command', section: 'Go to', shortcut: 'Ctrl+1', run },
+    { id: 'two', title: 'Second command', run },
+  ];
+  render(<CommandPalette open commands={commands} onClose={close} />);
+  const search = screen.getByRole('combobox');
+  const options = () => screen.getAllByRole('option');
+  expect(screen.getByText('Go to')).toBeInTheDocument();
+  expect(screen.getByText('Ctrl+1')).toBeInTheDocument();
+  fireEvent.keyDown(search, { key: 'ArrowUp' });
+  expect(search).toHaveAttribute('aria-activedescendant', options()[1].id);
+  fireEvent.keyDown(search, { key: 'ArrowDown' });
+  expect(search).toHaveAttribute('aria-activedescendant', options()[0].id);
+  fireEvent.mouseEnter(options()[1]);
+  expect(search).toHaveAttribute('aria-activedescendant', options()[1].id);
+  const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+  options()[1].dispatchEvent(press);
+  expect(press.defaultPrevented).toBe(true);
+  fireEvent.keyDown(search, { key: 'Tab' });
+  fireEvent.mouseDown(screen.getByRole('dialog'));
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(search, { key: 'Escape' });
+  fireEvent.mouseDown(screen.getByRole('dialog').parentElement!);
+  expect(close).toHaveBeenCalledTimes(2);
+  fireEvent.change(search, { target: { value: 'zzz' } });
+  fireEvent.keyDown(search, { key: 'ArrowDown' });
+  fireEvent.keyDown(search, { key: 'ArrowUp' });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(run).not.toHaveBeenCalled();
+});

@@ -39,12 +39,8 @@ const HEALTH_LABEL: Record<ConnectionState, string> = {
   offline: 'unknown',
 };
 
-function readPlatform(): string {
-  return typeof navigator === 'undefined' ? 'unknown' : navigator.platform;
-}
-
-function readUserAgent(): string {
-  return typeof navigator === 'undefined' ? 'unknown' : navigator.userAgent;
+function readNavigator(field: 'platform' | 'userAgent'): string {
+  return typeof navigator === 'undefined' ? 'unknown' : navigator[field];
 }
 
 function FailureList({ failures }: { failures: readonly FailureEntry[] }) {
@@ -145,8 +141,8 @@ export function DiagnosticsSection({
   const buildReport = () =>
     buildDiagnostics({
       version,
-      platform: readPlatform(),
-      userAgent: readUserAgent(),
+      platform: readNavigator('platform'),
+      userAgent: readNavigator('userAgent'),
       connection: connection.state,
       health: HEALTH_LABEL[connection.state],
       logDirectory: resolvedLogDirectory,
@@ -204,7 +200,7 @@ export function DiagnosticsSection({
         </div>
         <div style={{ display: 'contents' }}>
           <dt>Platform</dt>
-          <dd>{readPlatform()}</dd>
+          <dd>{readNavigator('platform')}</dd>
         </div>
         {resolvedLogDirectory && (
           <div style={{ display: 'contents' }}>

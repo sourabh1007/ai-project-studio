@@ -1,0 +1,163 @@
+{
+  "featureId": "review-perspectives",
+  "description": "Review Board perspective: validated JSON review scored with the review-quality metrics (evidence validity, blocker recall, false positives).",
+  "cases": [
+    {
+      "id": "security-blocker-found",
+      "featureId": "review-perspectives",
+      "description": "Finds the seeded unbounded-retry blocker with valid located evidence.",
+      "input": {
+        "perspectiveId": "security",
+        "vars": {
+          "prNumber": "412",
+          "prTitle": "Add bounded retries to the upload client",
+          "baseBranch": "main",
+          "filesChanged": "2",
+          "description": "Adds retries.",
+          "modelDigest": "TypeScript backend",
+          "changedFiles": "- src/upload/retry.ts\n- src/upload/client.ts"
+        }
+      },
+      "recorded": {
+        "text": "```json\n{\"assessment\":\"concerns\",\"skipped\":false,\"summary\":\"Inspected retryUpload and client.send.\",\"rationale\":[{\"label\":\"Risk\",\"detail\":\"src/upload/retry.ts — retryUpload ignores Retry-After.\"}],\"checks\":[{\"item\":\"Retry bounds\",\"finding\":\"attempts are configurable without a cap\",\"status\":\"concern\"}],\"findings\":[{\"id\":\"f1\",\"title\":\"Cap retryUpload attempts\",\"detail\":\"attempts is caller-controlled with no upper bound; clamp it to 5.\",\"severity\":\"high\",\"evidence\":[{\"source\":\"src/upload/retry.ts — retryUpload\",\"reason\":\"Loop runs `attempts` times with no cap\",\"confidence\":0.9,\"location\":{\"path\":\"src/upload/retry.ts\",\"line\":6,\"side\":\"RIGHT\"}}]}]}\n```",
+        "latencyMs": 30000,
+        "inputTokens": 9000,
+        "outputTokens": 400,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "review-quality",
+          "path": "analysis",
+          "capturedFiles": [
+            {
+              "path": "src/upload/retry.ts",
+              "lines": [
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            {
+              "path": "src/upload/client.ts",
+              "lines": [
+                12
+              ]
+            }
+          ],
+          "issues": [
+            {
+              "id": "unbounded-retry",
+              "blocker": true,
+              "source": "src/upload/retry.ts"
+            }
+          ],
+          "labels": {
+            "security/ai-0": "unbounded-retry"
+          }
+        },
+        {
+          "type": "equals",
+          "path": "findingCount",
+          "value": 1
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 300000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "testing-no-concerns",
+      "featureId": "review-perspectives",
+      "description": "A clean lens returns an empty findings array with a concrete summary.",
+      "input": {
+        "perspectiveId": "testing",
+        "vars": {
+          "prNumber": "412",
+          "prTitle": "Add bounded retries to the upload client",
+          "baseBranch": "main",
+          "filesChanged": "2",
+          "description": "Adds retries.",
+          "modelDigest": "TypeScript backend",
+          "changedFiles": "- src/upload/retry.ts\n- src/upload/client.ts"
+        }
+      },
+      "recorded": {
+        "text": "```json\n{\"assessment\":\"no-concerns\",\"skipped\":false,\"summary\":\"client.test.ts covers 5xx retry and 4xx fail-fast.\",\"rationale\":[],\"checks\":[{\"item\":\"Retry tests\",\"finding\":\"Both paths asserted\",\"status\":\"pass\"}],\"findings\":[]}\n```",
+        "latencyMs": 20000,
+        "inputTokens": 9000,
+        "outputTokens": 120,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "review-quality",
+          "path": "analysis",
+          "capturedFiles": [
+            {
+              "path": "src/upload/retry.ts",
+              "lines": [
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            {
+              "path": "src/upload/client.ts",
+              "lines": [
+                12
+              ]
+            }
+          ],
+          "issues": []
+        },
+        {
+          "type": "equals",
+          "path": "analysis.assessment",
+          "value": "no-concerns"
+        }
+      ]
+    },
+    {
+      "id": "prose-rejected",
+      "featureId": "review-perspectives",
+      "description": "Prose instead of the JSON envelope is rejected, never counted as a clean review.",
+      "replayOnly": true,
+      "input": {
+        "perspectiveId": "performance",
+        "vars": {
+          "prNumber": "412",
+          "prTitle": "Add bounded retries to the upload client",
+          "baseBranch": "main",
+          "filesChanged": "2",
+          "description": "Adds retries.",
+          "modelDigest": "TypeScript backend",
+          "changedFiles": "- src/upload/retry.ts\n- src/upload/client.ts"
+        }
+      },
+      "recorded": {
+        "text": "The change looks fine from a performance standpoint.",
+        "latencyMs": 8000,
+        "inputTokens": 9000,
+        "outputTokens": 15,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "error",
+          "includes": "Invalid review response for performance"
+        }
+      ]
+    }
+  ]
+}

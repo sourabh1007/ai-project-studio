@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useConnectionStatus } from '../hooks/use-connection-status.js';
 import { desktopBridge } from '../lib/desktop-bridge.js';
 import type { ConnectionStatus } from '../lib/connection-status.js';
+import { TransientNotice } from './transient-notice.js';
 
 /**
  * A slim, non-blocking banner shown at the top of the shell whenever the app is
@@ -47,6 +48,8 @@ function ConnectionBannerContent({
   }`;
 
   return (
+    <TransientNotice signature={`${status.state}|${liveInterrupted}|${liveHistoryLimited}|${restartFailed}`}
+      durationMs={stopped ? null : undefined}>
     <div
       className={`connection-banner connection-banner--${liveWarning ? 'backend-down' : status.state}`}
       role={stopped ? 'alert' : 'status'}
@@ -76,5 +79,6 @@ function ConnectionBannerContent({
         </button>
       )}
     </div>
+    </TransientNotice>
   );
 }

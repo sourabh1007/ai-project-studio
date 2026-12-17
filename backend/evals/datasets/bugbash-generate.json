@@ -1,0 +1,147 @@
+{
+  "featureId": "bugbash-generate",
+  "description": "Scenario generation: concrete, runnable edge-case scenarios.",
+  "cases": [
+    {
+      "id": "generate-scenarios",
+      "featureId": "bugbash-generate",
+      "description": "Two concrete scenarios with steps and expected output.",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "focus": "Encoding and filtering"
+      },
+      "recorded": {
+        "text": "```json\n{\"scenarios\":[{\"title\":\"Export with a model filter\",\"input\":\"Filter model = gpt-5\",\"steps\":[\"Open Usage\",\"Filter model to gpt-5\",\"Click Export CSV\"],\"expectedOutput\":\"CSV contains only gpt-5 rows\",\"confirmation\":\"\"},{\"title\":\"Model name with a comma\",\"input\":\"Row with model \\\"foo, bar\\\"\",\"steps\":[\"Seed a row with model \\\"foo, bar\\\"\",\"Export\"],\"expectedOutput\":\"Field is quoted: \\\"foo, bar\\\"\",\"confirmation\":\"Confirm seeding custom rows is allowed\"}]}\n```",
+        "latencyMs": 12000,
+        "inputTokens": 2000,
+        "outputTokens": 300,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "json-schema",
+          "path": "scenarios",
+          "schema": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "input",
+                "steps",
+                "expectedOutput",
+                "confirmation"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "steps": {
+                  "type": "array",
+                  "minItems": 1
+                },
+                "expectedOutput": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "labelled-items",
+          "path": "scenarios",
+          "field": "title",
+          "labels": [
+            {
+              "id": "filter",
+              "keywords": [
+                "filter"
+              ]
+            },
+            {
+              "id": "escaping",
+              "keywords": [
+                "comma",
+                "quote"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 120000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "generate-defaults",
+      "featureId": "bugbash-generate",
+      "description": "Optional fields default and blank steps are removed.",
+      "replayOnly": true,
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded."
+      },
+      "recorded": {
+        "text": "```json\n{\"scenarios\":[{\"title\":\"Empty export\",\"steps\":[\"Clear all filters\",\" \",\"Export\"]}]}\n```",
+        "latencyMs": 8000,
+        "inputTokens": 2000,
+        "outputTokens": 50,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "scenarios",
+          "value": [
+            {
+              "title": "Empty export",
+              "input": "",
+              "steps": [
+                "Clear all filters",
+                "Export"
+              ],
+              "expectedOutput": "",
+              "confirmation": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "generate-invalid",
+      "featureId": "bugbash-generate",
+      "description": "Malformed JSON yields no scenarios.",
+      "replayOnly": true,
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded."
+      },
+      "recorded": {
+        "text": "```json\n{\"scenarios\": [ {\"title\": \"x\" \n```",
+        "latencyMs": 6000,
+        "inputTokens": 2000,
+        "outputTokens": 20,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "scenarios",
+          "value": []
+        }
+      ]
+    }
+  ]
+}

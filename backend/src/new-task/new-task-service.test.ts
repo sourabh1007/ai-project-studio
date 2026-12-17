@@ -687,6 +687,47 @@ describe('new-task-service applyRefinedPlan', () => {
   });
 });
 
+describe('new-task-service adoptPlan', () => {
+  it('adopts the console plan as an approved plan on a prepared worktree, ready to implement', async () => {
+    const { service, deps, renames } = harness();
+    const prepare = vi.spyOn(deps.git, 'prepareWorktree');
+    const run = await service.adoptPlan('a1', 'f1', {
+      problem: ' Add retry ', context: 'console notes', plan: '  ## Goal\nRetry  ',
+      title: ' Add upload retry ', summary: ' Retries uploads. ', baseBranch: ' release ',
+    });
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ baseBranch: 'release', runId: 'a1', resume: false }));
+    expect(run).toMatchObject({
+      status: 'planned', problem: 'Add retry', context: 'console notes', plan: '## Goal\nRetry',
+      title: 'Add upload retry', summary: 'Retries uploads.', branch: 'copilot/new-task-a1',
+    });
+    expect(run.planLog[0]).toContain('planning console');
+    expect(renames).toEqual([{ featureId: 'f1', name: 'Add upload retry' }]);
+    const implementSink = sink();
+    await service.implement('a1', implementSink);
+    expect(implementSink.failure).toBeNull();
+    expect(implementSink.finished?.status).toBe('pr-created');
+  });
+
+  it('defaults the title, summary, context and base branch and reuses the previous branch', async () => {
+    const { service, deps, renames } = harness();
+    service.saveInputs('a1', 'f1', { problem: 'Old', context: '' });
+    deps.repo.update({ ...service.get('a1')!, branch: 'old-branch' });
+    const prepare = vi.spyOn(deps.git, 'prepareWorktree');
+    const run = await service.adoptPlan('a1', 'f1', { problem: 'Fix login\nmore', plan: 'PLAN', title: '  ', summary: null });
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ baseBranch: 'main', previousBranch: 'old-branch' }));
+    expect(run).toMatchObject({ title: 'Fix login', summary: null, context: '' });
+    expect(renames).toEqual([{ featureId: 'f1', name: 'Fix login' }]);
+  });
+
+  it('rejects a blank plan or problem without touching git', async () => {
+    const { service, deps } = harness();
+    const prepare = vi.spyOn(deps.git, 'prepareWorktree');
+    await expect(service.adoptPlan('a1', 'f1', { problem: 'P', plan: '  ' })).rejects.toThrow('non-empty plan');
+    await expect(service.adoptPlan('a1', 'f1', { problem: ' ', plan: 'PLAN' })).rejects.toThrow('problem statement is required');
+    expect(prepare).not.toHaveBeenCalled();
+  });
+});
+
 describe('new-task-service clarify', () => {
   it('runs an AI turn and returns the parsed clarification', async () => {
     const runDetailed = vi.fn<NewTaskServiceDeps['ai']['runDetailed']>(async () => ({

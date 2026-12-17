@@ -1,0 +1,8 @@
+{
+  "models": [
+    { "id": "default", "label": "Default (Claude Code picks)" },
+    { "id": "sonnet", "label": "Claude Sonnet" },
+    { "id": "opus", "label": "Claude Opus" },
+    { "id": "haiku", "label": "Claude Haiku" }
+  ]
+}

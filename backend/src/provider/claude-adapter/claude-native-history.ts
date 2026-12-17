@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { z } from 'zod';
 import { createBackgroundWorkRunner, type BackgroundWorker } from '../../kernel/background-work-runner.js';
+import type { WorkerAdmission } from '../../kernel/worker-admission.js';
 import { claudeConfigSchema, type ClaudeConfig } from './config.js';
 import { createClaudeHistoryCache, type ClaudeHistoryFile, type ClaudeHistorySnapshot } from './claude-history-cache.js';
 import { claudeRecord } from './claude-protocol.js';
@@ -158,6 +159,8 @@ export interface ClaudeNativeHistoryDeps {
   baseEnv?: Record<string, string | undefined>;
   home?: string;
   spawnWorker?: (input: ClaudeHistoryWorkInput) => BackgroundWorker<ClaudeHistorySnapshot>;
+  /** Process-wide isolate gate shared with the other worker runners. */
+  admission?: WorkerAdmission;
 }
 
 export function createClaudeNativeHistoryStore(config: ClaudeConfig, deps: ClaudeNativeHistoryDeps = {}) {
@@ -167,6 +170,7 @@ export function createClaudeNativeHistoryStore(config: ClaudeConfig, deps: Claud
   const runner = createBackgroundWorkRunner<ClaudeHistoryWorkInput, ClaudeHistorySnapshot>({
     config: { maxWorkers: 1, maxQueued: 0, timeoutMs: config.historyTimeoutMs, workerMemoryMb: config.historyWorkerMemoryMb },
     spawn: (input) => (deps.spawnWorker ?? spawnClaudeHistoryWorker)(input),
+    admission: deps.admission,
   });
   return {
     read: cache.read,

@@ -137,6 +137,28 @@ it('waits for the user before commands that need approval', async () => {
   expect(await outcome(declined)).toEqual({ status: 'declined', message: 'The user declined this in the IDE.' });
 });
 
+it('tolerates commands that omit optional arguments', async () => {
+  const revealFile = vi.fn();
+  (window as unknown as { desktop: unknown }).desktop = { revealFile };
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  const { api, controls, outcome } = setup();
+  await outcome(send('toggle_sidebar', {}));
+  const toggle = vi.mocked(controls.setSidebarOpen).mock.calls[0]![0] as (current: boolean) => boolean;
+  expect(toggle(true)).toBe(false);
+  expect((await outcome(send('open_url', { url: 'https://z.dev' }))).status).toBe('done');
+  expect(open).toHaveBeenCalledWith('https://z.dev', '_blank', 'noopener,noreferrer');
+  expect((await outcome(send('open_url', {}))).status).toBe('failed');
+  await outcome(send('open_file', {}));
+  expect(api.getSessionFileContent).toHaveBeenLastCalledWith('s1', '');
+  await outcome(send('reveal_file', {}));
+  expect(api.getSessionFileContent).toHaveBeenLastCalledWith('s1', '');
+  expect((await outcome(send('reveal_file', {}, { origin: { sessionId: null, featureId: null } }))).message).toBe('Showed  in the file manager.');
+  expect(revealFile).toHaveBeenLastCalledWith('');
+  expect((await outcome(send('notify', {}))).message).toBe('Notification shown.');
+  await outcome(send('create_planner_task', {}));
+  expect(api.createPlannerTask).toHaveBeenLastCalledWith({ title: '' });
+});
+
 it('forgets the oldest command ids past its limit', async () => {
   const { api } = setup();
   for (let index = 0; index < 205; index += 1) send('describe_screen');

@@ -2,10 +2,12 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAgentUsage } from './use-agent-usage.js';
 import type { MetaOperationSummary } from '../features/meta-operations/meta-operation-types.js';
-import { applyStreamEvent, initialLiveState } from '../lib/stream.js';
+import { applyStreamEvent, initialLiveState, type LiveState } from '../lib/stream.js';
 
 const api = vi.hoisted(() => ({ listMetaOperations: vi.fn() }));
 vi.mock('../app/api-context.js', () => ({ useApi: () => api }));
+const host = vi.hoisted(() => ({ value: null as null | { live: unknown } }));
+vi.mock('../features/monitoring/monitoring-host.js', () => ({ useMonitoringHost: () => host.value }));
 const operation = (nanoAiu: number): MetaOperationSummary => ({
   operationId: 'one', featureId: 'f', label: 'Review board', sessionIds: ['s'],
   state: 'completed', outcome: 'returned',
@@ -18,6 +20,7 @@ class Source extends EventTarget {
 }
 beforeEach(() => {
   api.listMetaOperations.mockReset();
+  host.value = null;
   Source.instances = [];
   vi.stubGlobal('EventSource', Source);
 });
@@ -97,5 +100,41 @@ describe('useAgentUsage', () => {
     expect(result.current.aic).toBeNull();
     expect(Source.instances[0].close).toHaveBeenCalled();
     unmount();
+  });
+  it('uses the monitoring host stream, coalesces overlapping refreshes and rejects cursor loops', async () => {
+    host.value = { live: initialLiveState };
+    let resolve!: (value: unknown) => void;
+    api.listMetaOperations.mockReturnValueOnce(new Promise((done) => { resolve = done; }))
+      .mockResolvedValue({ items: [operation(1e9)], nextCursor: null });
+    const { result, rerender } = renderHook(({ live }) => useAgentUsage('f', 'Review board', undefined, live), {
+      initialProps: { live: undefined as LiveState | undefined },
+    });
+    expect(Source.instances).toHaveLength(0);
+    let state: LiveState = initialLiveState;
+    const bump = (n: number) => (state = applyStreamEvent(state, { type: 'meta.usage.updated', featureId: `x${n}`, operationId: 'o' }));
+    rerender({ live: bump(1) });
+    rerender({ live: bump(2) });
+    expect(api.listMetaOperations).toHaveBeenCalledTimes(1);
+    await act(async () => { resolve({ items: [operation(2e9)], nextCursor: null }); });
+    await waitFor(() => expect(result.current.aic).toBe(1));
+    expect(api.listMetaOperations).toHaveBeenCalledTimes(2);
+
+    api.listMetaOperations.mockResolvedValue({ items: [], nextCursor: 'loop' });
+    rerender({ live: bump(3) });
+    await waitFor(() => expect(result.current.error).toBe(true));
+  });
+  it('reports a first-load failure for a new feature and ignores malformed notifications', async () => {
+    api.listMetaOperations.mockResolvedValueOnce({ items: [operation(2e9)], nextCursor: null })
+      .mockRejectedValue(new Error('offline'));
+    const { result, rerender } = renderHook(({ feature }) => useAgentUsage(feature, 'Review board'), {
+      initialProps: { feature: 'f' },
+    });
+    await waitFor(() => expect(result.current.aic).toBe(2));
+    rerender({ feature: 'g' });
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.snapshots).toEqual([]);
+    const calls = api.listMetaOperations.mock.calls.length;
+    act(() => Source.instances[1].dispatchEvent(new MessageEvent('meta.usage.updated', { data: 'nope' })));
+    expect(api.listMetaOperations).toHaveBeenCalledTimes(calls);
   });
 });

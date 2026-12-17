@@ -148,21 +148,17 @@ export interface CodeReviewTarget {
 }
 
 /**
- * An evidence source label. When the board can open the underlying Code Review
- * (where the change graph, diffs and changed files live), it renders as a real
- * link that jumps there — straight to the referenced file's diff (with an
- * inline comment box) when the source names one; otherwise it's a plain label.
+ * An evidence source link that jumps to the change graph, diffs and changed
+ * files — straight to the referenced file's diff (with an inline comment box)
+ * when the source names one.
  */
 function EvidenceSource({
   source,
   onOpenCodeReview,
 }: {
   source: string;
-  onOpenCodeReview?: (target?: CodeReviewTarget) => void;
+  onOpenCodeReview: (target?: CodeReviewTarget) => void;
 }) {
-  if (!onOpenCodeReview) {
-    return <span className="rb-evidence-source">{source}</span>;
-  }
   const path = evidencePath(source);
   return (
     <button
@@ -210,7 +206,7 @@ function ExplainModel({
   onOpenCodeReview,
 }: {
   board: ReviewBoard;
-  onOpenCodeReview?: (target?: CodeReviewTarget) => void;
+  onOpenCodeReview: (target?: CodeReviewTarget) => void;
 }) {
   const { model } = board;
   const languages =
@@ -502,22 +498,14 @@ export function ReviewBoardPage({
       const pending = pendingAnalyze;
       setPendingAnalyze(null);
       if (pending) {
+        // Every confirmation (Start, New and Retry review) analyses the whole board.
         void (async () => {
           setActionError(null);
           setBannerHidden(false);
-          if (pending.scope === 'all' || (board?.run && board.run.status !== 'prepared')) {
-            await reviewBoardRunStore.analyze(featureId, runApi, {
-              takeLatest, fresh: Boolean(board?.run && (takeLatest || board.run.status !== 'prepared')),
-              reviewOptions: board?.run?.options,
-            });
-          } else {
-            await reviewBoardRunStore.analyzeOne(
-              featureId,
-              pending.scope,
-              runApi,
-              { takeLatest },
-            );
-          }
+          await reviewBoardRunStore.analyze(featureId, runApi, {
+            takeLatest, fresh: Boolean(board?.run && (takeLatest || board.run.status !== 'prepared')),
+            reviewOptions: board?.run?.options,
+          });
         })().catch((cause) => setActionError(cause instanceof Error ? cause.message : 'Could not start review.'));
       }
     },
@@ -604,18 +592,19 @@ export function ReviewBoardPage({
     groupId?: string;
   } | null>(null);
   useEffect(() => { setPostTarget(null); }, [featureId]);
+  // Only the mounted comment dialog calls this, so a post target always exists.
   const postingFindingIsCurrent = () => {
-    if (!postTarget) return false;
-    const live = reviewBoardRunStore.getState(postTarget.featureId);
+    const target = postTarget!;
+    const live = reviewBoardRunStore.getState(target.featureId);
     return !live.loading && !live.running && !live.prep.active &&
-      live.board?.pull.headSha === postTarget.board.pull.headSha &&
-      live.board?.reviewUpdatedAt === postTarget.board.reviewUpdatedAt &&
-      live.board?.generatedAt === postTarget.board.generatedAt &&
-      live.board?.run?.id === postTarget.board.run?.id &&
-      live.board?.run?.revision === postTarget.board.run?.revision &&
-      (live.board?.perspectives.some((p) => p.findings.some((f) => f.id === postTarget.finding.id)) === true ||
-        live.board?.uniqueFindings?.some((group) => group.finding.id === postTarget.finding.id) === true) &&
-      !live.resolutions[postTarget.finding.id];
+      live.board?.pull.headSha === target.board.pull.headSha &&
+      live.board?.reviewUpdatedAt === target.board.reviewUpdatedAt &&
+      live.board?.generatedAt === target.board.generatedAt &&
+      live.board?.run?.id === target.board.run?.id &&
+      live.board?.run?.revision === target.board.run?.revision &&
+      (live.board?.perspectives.some((p) => p.findings.some((f) => f.id === target.finding.id)) === true ||
+        live.board?.uniqueFindings?.some((group) => group.finding.id === target.finding.id) === true) &&
+      !live.resolutions[target.finding.id];
   };
   // Clicking "Open diff" on a finding opens its referenced file diffs *inline*
   // here (focused, commentable, with the problem/fix framing) instead of
@@ -633,7 +622,7 @@ export function ReviewBoardPage({
   const resolveNodeDiff = useCallback(
     (path: string): { path: string; diff: string } | null => {
       if (!changeGraph) return null;
-      const base = path.split(/[\\/]/).pop() ?? path;
+      const base = path.split(/[\\/]/).pop()!;
       const match =
         changeGraph.nodes.find((n) => n.path === path && n.diff) ??
         changeGraph.nodes.find(
@@ -1025,10 +1014,10 @@ export function ReviewBoardPage({
               disabled={!canApprove}
               title={approved ? 'Approval submitted to the Git provider' : approvalUnavailable}
               onClick={() => {
-                if (!board.pull.headSha) return;
+                // Approval needs a certified identity, which requires a reviewed commit.
                 setApprovalError(null);
                 setPendingApproval({
-                  featureId, headSha: board.pull.headSha,
+                  featureId, headSha: board.pull.headSha!,
                   evidenceRevision: board.reviewUpdatedAt, number: board.pull.number,
                   runId: board.run?.id, assessmentRevision: board.run?.revision,
                   signoffRevision: resolveSignoffIdentity(board)?.assessmentRevision,
@@ -1447,7 +1436,7 @@ export function ReviewBoardPage({
                     selectedAnalyzing ? 'reviewing' : selectedStatus
                   }`}
                 >
-                  {perspectiveBadgeLabel(selectedAnalyzing, selectedStatus ?? selected.status)}
+                  {perspectiveBadgeLabel(selectedAnalyzing, selectedStatus!)}
                 </span>
                 <button
                   type="button"

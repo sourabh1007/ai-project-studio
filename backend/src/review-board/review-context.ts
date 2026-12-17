@@ -6,7 +6,7 @@ import { frontmatterValue, parseDefinition } from '../repo-insights/frontmatter.
 import type { PerspectiveAnalysis, ReviewEvidence } from './review-board-contract.js';
 import { groupReviewFindings } from './review-run.js';
 import { reviewContextText } from './review-board-prompt.js';
-import type { ReviewContextPort, ReviewContextSnapshot, ReviewSkillContext, ReviewRequirement, ReviewRequirementRow } from './review-run-contract.js';
+import type { ReviewContextInput, ReviewContextPort, ReviewContextSnapshot, ReviewSkillContext, ReviewRequirement, ReviewRequirementRow } from './review-run-contract.js';
 
 export interface ReviewContextConfig {
   guidancePaths: string[];
@@ -73,7 +73,8 @@ export interface ReviewContextRead {
 
 /** Every operation reads a pinned Git object, never the checked-out filesystem. */
 export interface ReviewContextSourcePort {
-  pin(repositoryPath: string, headSha: string | null, baseBranch: string | null, signal?: AbortSignal): Promise<ReviewContextRevisions>;
+  pin(repositoryPath: string, headSha: string | null, baseBranch: string | null, signal?: AbortSignal,
+    targetRef?: string | null): Promise<ReviewContextRevisions>;
   listFiles(repositoryPath: string, revision: string, signal?: AbortSignal, paths?: readonly string[]): Promise<{ files: ReviewContextFile[]; truncated?: boolean }>;
   readFile(repositoryPath: string, revision: string, path: string, signal?: AbortSignal): Promise<ReviewContextRead>;
 }
@@ -477,7 +478,7 @@ function extractRequirements(sources: PrioritizedRequirementSource[], config: Re
 
 export function createReviewContextCollector(deps: ReviewContextDeps): ReviewContextPort {
   const config = resolveReviewContextConfig(deps.config);
-  const collect = async (review: PrReview, options: import('./review-run-contract.js').ReviewOptions,
+  const collect = async (review: ReviewContextInput, options: import('./review-run-contract.js').ReviewOptions,
     signal?: AbortSignal, inventoryOnly = false): Promise<ReviewContextSnapshot> => {
       cancelled(signal);
       const warnings: string[] = [];
@@ -535,7 +536,7 @@ export function createReviewContextCollector(deps: ReviewContextDeps): ReviewCon
       if (!nodes.length) warn('Missing change graph evidence');
       let revisions: ReviewContextRevisions | undefined;
       try {
-        revisions = await deps.source.pin(review.worktreePath, review.headSha, review.baseBranch, signal);
+        revisions = await deps.source.pin(review.worktreePath, review.headSha, review.baseBranch, signal, review.pinTargetRef);
         cancelled(signal);
       } catch {
         cancelled(signal);

@@ -1,0 +1,180 @@
+{
+  "featureId": "bugbash-tester",
+  "description": "Agentic tester scenario: final JSON results reference only assigned scenario ids and evidence real runs.",
+  "kind": "agentic",
+  "cases": [
+    {
+      "id": "tester-mixed-results",
+      "featureId": "bugbash-tester",
+      "description": "Pass/fail/blocked results with evidence.",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "scenarios": [
+          {
+            "id": "scenario-1",
+            "title": "Export with a model filter",
+            "steps": [
+              "Open Usage",
+              "Export"
+            ]
+          },
+          {
+            "id": "scenario-2",
+            "title": "Model name with a comma",
+            "steps": [
+              "Open Usage",
+              "Export"
+            ]
+          },
+          {
+            "id": "scenario-3",
+            "title": "Export 100k rows",
+            "steps": [
+              "Open Usage",
+              "Export"
+            ]
+          }
+        ]
+      },
+      "recorded": {
+        "text": "```json\n{\"results\":[{\"id\":\"scenario-1\",\"status\":\"pass\",\"ran\":true,\"actualOutput\":\"12 rows, all gpt-5\",\"observations\":\"ok\",\"reproScript\":\"npm run e2e -- export-filter\"},{\"id\":\"scenario-2\",\"status\":\"fail\",\"ran\":true,\"actualOutput\":\"split into two columns\",\"observations\":\"Not quoted\",\"diagnostics\":\"row 4 has 6 columns\"},{\"id\":\"scenario-3\",\"status\":\"blocked\",\"ran\":false,\"blockedReason\":\"environment\",\"observations\":\"No seed script\"}]}\n```",
+        "latencyMs": 300000,
+        "inputTokens": 40000,
+        "outputTokens": 700,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "known-ids",
+          "path": "results",
+          "field": "id",
+          "allowed": [
+            "scenario-1",
+            "scenario-2",
+            "scenario-3"
+          ],
+          "minCount": 3
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "results.*.status",
+          "value": [
+            "pass",
+            "fail",
+            "blocked"
+          ]
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "results.*.ran",
+          "value": [
+            true,
+            true,
+            false
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 900000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "tester-unevidenced-run",
+      "featureId": "bugbash-tester",
+      "description": "A claimed run with no output or diagnostics is not counted as ran.",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "scenarios": [
+          {
+            "id": "scenario-1",
+            "title": "Export with a model filter",
+            "steps": [
+              "Open Usage",
+              "Export"
+            ]
+          }
+        ]
+      },
+      "recorded": {
+        "text": "```json\n{\"results\":[{\"id\":\"scenario-1\",\"status\":\"pass\",\"ran\":true}]}\n```",
+        "latencyMs": 60000,
+        "inputTokens": 20000,
+        "outputTokens": 40,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "results.0.ran",
+          "value": false
+        },
+        {
+          "type": "equals",
+          "path": "results.0.blockedReason",
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "tester-blocked-default-reason",
+      "featureId": "bugbash-tester",
+      "description": "A result without a status defaults to blocked with reason \"other\".",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "scenarios": [
+          {
+            "id": "scenario-3",
+            "title": "Export 100k rows",
+            "steps": [
+              "Open Usage",
+              "Export"
+            ]
+          }
+        ]
+      },
+      "recorded": {
+        "text": "```json\n{\"results\":[{\"id\":\"scenario-3\",\"observations\":\"Could not find the seed script.\"}]}\n```",
+        "latencyMs": 30000,
+        "inputTokens": 15000,
+        "outputTokens": 20,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "results.0.status",
+          "value": "blocked"
+        },
+        {
+          "type": "equals",
+          "path": "results.0.blockedReason",
+          "value": "other"
+        },
+        {
+          "type": "known-ids",
+          "path": "results",
+          "field": "id",
+          "allowed": [
+            "scenario-1",
+            "scenario-2",
+            "scenario-3"
+          ],
+          "minCount": 1
+        }
+      ]
+    }
+  ]
+}

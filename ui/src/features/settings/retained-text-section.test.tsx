@@ -90,3 +90,31 @@ describe('retained pasted text management', () => {
     expect(f.deleteTextAttachment).not.toHaveBeenCalled();
   });
 });
+
+describe('retained pasted text request admission', () => {
+  it('treats a deletion reply for another file as unconfirmed and admits one delete at a time', async () => {
+    const remove = vi.fn(async () => ({ attachmentId: 'other' }));
+    const f = fixture({ deleteTextAttachment: remove });
+    await f.view.findByText('paste-a1.txt');
+    fireEvent.click(f.view.getByRole('button', { name: 'Delete paste-a1.txt' }));
+    const confirm = f.view.getByRole('button', { name: 'Delete text file' });
+    act(() => {
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+    });
+    expect(await f.view.findByRole('alert')).toHaveTextContent('Deletion was not confirmed');
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it('admits one inventory refresh at a time', async () => {
+    const f = fixture();
+    await f.view.findByText('paste-a1.txt');
+    const refresh = f.view.getByRole('button', { name: 'Refresh text files' });
+    act(() => {
+      fireEvent.click(refresh);
+      fireEvent.click(refresh);
+    });
+    await waitFor(() => expect(f.view.getByRole('button', { name: 'Refresh text files' })).toBeEnabled());
+    expect(f.listTextAttachments).toHaveBeenCalledTimes(2);
+  });
+});

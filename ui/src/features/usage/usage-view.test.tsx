@@ -178,3 +178,53 @@ it('updates immediately in reduced motion and never animates unknown billing as 
   expect(number('Sessions')).toBe('2');
   expect(screen.getByRole('group', { name: 'AI credits (AIC): 2.00' }).querySelector('.dash-kpi-value')).toHaveTextContent('2.00');
 });
+
+it('explains empty breakdowns and shows a USD estimate separately from AIC', async () => {
+  const api = client();
+  const empty = (ide: boolean) => async (granularity: UsageGranularity, window?: UsageWindow) => {
+    const data = rollup(granularity, window!, ide);
+    return { ...data, totals: { ...data.totals, usdEstimate: 0.5 }, periods: [], byModel: [], byProvider: [] };
+  };
+  vi.mocked(api.getUsageRollup).mockImplementation(empty(false));
+  vi.mocked(api.getIdeUsageRollup).mockImplementation(empty(true));
+  vi.mocked(api.getIdeActivity).mockResolvedValue({ records: [] } as never);
+  await mount(api);
+  expect(screen.getByRole('group', { name: 'USD estimate (not AIC): $0.5000' })).toBeInTheDocument();
+  expect(screen.getByText('No usage recorded in this window yet.')).toBeInTheDocument();
+  expect(screen.getByText('No model usage yet.')).toBeInTheDocument();
+  expect(screen.getByText('No provider usage yet.')).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'IDE metasessions' })); });
+  expect(screen.getByText('No metasession activity captured yet.')).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Workspace' })); });
+  expect(screen.getByRole('tab', { name: 'Workspace' })).toHaveAttribute('aria-selected', 'true');
+});
+
+it('keeps missing billing unavailable in breakdowns and labels anonymous captures', async () => {
+  const api = client();
+  vi.mocked(api.getIdeUsageRollup).mockImplementation(async (granularity: UsageGranularity, window?: UsageWindow) => {
+    const data = rollup(granularity, window!, true);
+    return { ...data, periods: [{ ...data.periods[0]!, nanoAiu: null }], byProvider: [{ ...data.byProvider[0]!, nanoAiu: null }] };
+  });
+  vi.mocked(api.getIdeActivity).mockResolvedValue({ records: [
+    { sessionId: 'p', featureId: null, providerId: 'copilot', requestedModel: 'auto', resolvedModel: null, transport: 'warm-acp',
+      providerSessionId: null, purpose: 'summary', label: null, inputTokens: null, outputTokens: null, nanoAiu: null, credits: null, capturedAt: '2026-11-02T10:00:00Z' },
+    { sessionId: 'q', featureId: null, providerId: 'copilot', requestedModel: 'auto', resolvedModel: 'gpt', transport: 'warm-acp',
+      providerSessionId: null, purpose: null, label: null, inputTokens: null, outputTokens: null, nanoAiu: 1e9, credits: null, capturedAt: '2026-11-02T11:00:00Z' },
+  ] } as never);
+  await mount(api);
+  await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'IDE metasessions' })); });
+  expect(screen.getByText('Unavailable AIC')).toBeInTheDocument();
+  expect(screen.getByText('summary')).toBeInTheDocument();
+  expect(screen.getByText('Metasession work')).toBeInTheDocument();
+  expect(screen.getByText('—')).toBeInTheDocument();
+});
+
+it('reports an initial load failure without a previous snapshot', async () => {
+  const api = client();
+  vi.mocked(api.getUsageRollup).mockRejectedValue(new Error('Usage store offline'));
+  vi.mocked(api.getIdeActivity).mockRejectedValue(new Error('Activity offline'));
+  await mount(api);
+  expect(screen.getByText("Couldn't load usage: Usage store offline")).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'IDE metasessions' })); });
+  expect(screen.getByText('No metasession activity captured yet.')).toBeInTheDocument();
+});

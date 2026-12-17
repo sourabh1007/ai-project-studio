@@ -107,3 +107,33 @@ export function fitReviewContext(evidence: string, skills: readonly PromptSkill[
   const fittedSkills = fitSkills(skills, skillBudget, omissions);
   return { evidence: fitEvidence(evidence, budget - skillBudget, omissions), skills: fittedSkills, omissions };
 }
+
+/** Re-fitting attempts before accepting the closest result. */
+const MAX_FIT_ATTEMPTS = 6;
+
+/**
+ * Fits the context so its SERIALIZED form (JSON escaping plus everything that
+ * travels with it) stays within `budget`. Escaping quotes, backslashes and
+ * newlines in source code can nearly double raw evidence, so measuring the raw
+ * evidence alone let prompts reach twice the configured limit.
+ */
+export function fitSerializedReviewContext(
+  evidence: string,
+  skills: readonly PromptSkill[],
+  budget: number,
+  serialize: (fitted: FittedReviewContext) => string,
+): { fitted: FittedReviewContext; serialized: string } {
+  let target = budget;
+  let fitted = fitReviewContext(evidence, skills, target);
+  let serialized = serialize(fitted);
+  for (let attempt = 0; attempt < MAX_FIT_ATTEMPTS && serialized.length > budget && target > 1; attempt += 1) {
+    target = Math.max(1, Math.floor(target * (budget / serialized.length) * 0.95));
+    fitted = fitReviewContext(evidence, skills, target);
+    serialized = serialize(fitted);
+  }
+  if (serialized.length > budget) {
+    fitted = { ...fitted, omissions: [...fitted.omissions,
+      'Requirements, resources and warnings alone exceed the context budget; code evidence is minimal.'] };
+  }
+  return { fitted, serialized };
+}

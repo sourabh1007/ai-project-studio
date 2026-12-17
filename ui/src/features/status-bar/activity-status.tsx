@@ -12,8 +12,9 @@ export function ActivityStatus() {
     return () => window.clearInterval(timer);
   }, [busy]);
   const delayed = activityDelay(activity, Date.now());
-  const label = activity.error ?? (busy ? activity.label : 'Ready');
-  const detail = delayed === null ? label ?? '' :
+  // Pending operations always carry a label.
+  const label = activity.error ?? (busy ? activity.label! : 'Ready');
+  const detail = delayed === null ? label :
     `${label} Oldest pending request: ${delayed}s. Still waiting for a response; progress is unknown. Wait, or retry a failed read. Check the result before repeating a save or other action.`;
   return (
     <span className={`statusbar-activity ${activity.error ? 'is-error' : busy ? 'is-busy' : 'is-idle'}`}

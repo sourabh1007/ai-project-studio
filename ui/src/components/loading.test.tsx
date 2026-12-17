@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
-import { BrandedLoader, Loader, Spinner } from './loading.js';
+import { BrandedLoader, Loader, LoadingGlyph, LoadingStatus, Skeleton, SkeletonCards, SkeletonList, Spinner } from './loading.js';
 import { ViewSkeleton } from './view-skeleton.js';
 
 afterEach(() => {
@@ -77,4 +77,23 @@ it('does not reset hint rotation when an equivalent inline array is rendered aga
   view.rerender(<BrandedLoader hints={['First hint', 'Second hint']} />);
   act(() => vi.advanceTimersByTime(200));
   expect(screen.getByText('Second hint')).toBeVisible();
+});
+
+it('renders hidden placeholders shaped like the content they stand in for', () => {
+  const { container } = render(<>
+    <LoadingStatus label="Refreshing" />
+    <LoadingGlyph /><LoadingGlyph size={20} />
+    <SkeletonList />
+    <SkeletonList rows={1} />
+    <Skeleton />
+    <Skeleton width={40} height={40} radius="50%" />
+    <SkeletonCards />
+    <SkeletonCards cards={1} lines={3} />
+  </>);
+  expect(container.querySelector('.loading-status')).toHaveAttribute('title', 'Refreshing');
+  expect(container.querySelectorAll('.skeleton-row')).toHaveLength(4);
+  expect(container.querySelectorAll('.skeleton-card')).toHaveLength(4);
+  const lines = container.querySelectorAll('.skeleton-cards')[1].querySelectorAll<HTMLElement>('.skeleton-card-line');
+  expect([...lines].map((line) => line.style.width)).toEqual(['100%', '100%', '60%']);
+  expect(container.querySelectorAll('[aria-hidden="true"].skeleton-block').length).toBeGreaterThan(0);
 });

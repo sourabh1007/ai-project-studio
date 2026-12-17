@@ -72,3 +72,10 @@ describe('connection banner', () => {
     expect(screen.getByRole('status')).toHaveAttribute('title', expect.stringContaining('Recent data stays visible'));
   });
 });
+
+it('uses a status supplied by the host instead of probing again', () => {
+  probe.mockClear();
+  render(<ConnectionBanner status={deriveConnectionStatus({ browserOnline: false, lastProbe: 'error' })} />);
+  expect(screen.getByRole('status')).toHaveTextContent('You are offline');
+  expect(probe).not.toHaveBeenCalled();
+});

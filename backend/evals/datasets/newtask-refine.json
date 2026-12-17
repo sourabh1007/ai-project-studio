@@ -1,0 +1,155 @@
+{
+  "featureId": "newtask-refine",
+  "description": "Plan refinement chat: {reply, revised} where revised is the complete markdown plan or null.",
+  "cases": [
+    {
+      "id": "refine-revises-plan",
+      "featureId": "newtask-refine",
+      "description": "A requested change returns a complete revised plan.",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "message": "Cap attempts at 5 instead of 3."
+      },
+      "recorded": {
+        "text": "```json\n{\"reply\":\"Updated the cap to **5** attempts.\",\"revised\":\"## Overview\\nWrap upload calls in a bounded retry with jittered backoff.\\n\\n## Backend\\n1. `src/upload/retry.ts` — new retryUpload (max 5, jitter).\\n2. `src/upload/client.ts` — route send through retryUpload.\\n\\n## Validation\\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.\"}\n```",
+        "latencyMs": 9000,
+        "inputTokens": 3000,
+        "outputTokens": 260,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "revised",
+          "required": [
+            "max 5",
+            "## Overview",
+            "## Validation"
+          ],
+          "forbidden": [
+            "max 3"
+          ]
+        },
+        {
+          "type": "length",
+          "path": "reply",
+          "max": 500
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "refine-question-only",
+      "featureId": "newtask-refine",
+      "description": "A question leaves the plan unchanged (revised null).",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "message": "Why jitter?"
+      },
+      "recorded": {
+        "text": "```json\n{\"reply\":\"Jitter spreads retries out so many clients do not retry in lockstep.\",\"revised\":null}\n```",
+        "latencyMs": 5000,
+        "inputTokens": 3000,
+        "outputTokens": 50,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "revised",
+          "value": null
+        },
+        {
+          "type": "phrases",
+          "path": "reply",
+          "required": [
+            "lockstep"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "refine-prose-fallback",
+      "featureId": "newtask-refine",
+      "description": "Non-JSON prose becomes the reply and never silently replaces the plan.",
+      "replayOnly": true,
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Thoughts?"
+          },
+          {
+            "role": "assistant",
+            "content": "Looks good."
+          }
+        ],
+        "message": "Anything else?"
+      },
+      "recorded": {
+        "text": "Nothing else — the plan covers retries and tests.",
+        "latencyMs": 4000,
+        "inputTokens": 3100,
+        "outputTokens": 20,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "value": {
+            "reply": "Nothing else — the plan covers retries and tests.",
+            "revised": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "fenced-plan-revision",
+      "featureId": "newtask-refine",
+      "description": "Regression: a revised plan that itself contains a ``` diagram fence (as the plan template encourages) must survive fenced-JSON extraction instead of being silently dropped.",
+      "replayOnly": true,
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "message": "Cap attempts at 5 instead of 3."
+      },
+      "recorded": {
+        "text": "```json\n{\"reply\":\"Updated the cap to **5** attempts.\",\"revised\":\"## Overview\\nWrap upload calls in a bounded retry with jittered backoff.\\n```\\nupload() ─▶ retryUpload() ─▶ client.send()\\n```\\n\\n## Backend\\n1. `src/upload/retry.ts` — new retryUpload (max 5, jitter).\\n2. `src/upload/client.ts` — route send through retryUpload.\\n\\n## Validation\\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.\"}\n```",
+        "latencyMs": 9000,
+        "inputTokens": 3000,
+        "outputTokens": 300,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "revised",
+          "required": [
+            "max 5",
+            "## Validation"
+          ]
+        }
+      ]
+    }
+  ]
+}

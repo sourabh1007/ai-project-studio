@@ -99,6 +99,7 @@ import type {
   BugBashRefineResult,
   NewTaskRefineResult,
   NewTaskClarifyResult,
+  NewTaskLivePlan,
   ReviewBoardChatReply,
   ReviewBoardChatContext,
   PerspectiveAnalysis,
@@ -910,6 +911,33 @@ export function createApiClient(options: ApiClientOptions = {}) {
         `/features/${featureId}/new-task/${attachmentId}/clarify`,
         jsonBody({ problem, context }),
       ),
+    // Plan studio: the planning console's recent text for the live preview.
+    getNewTaskConsole: (featureId: string, attachmentId: string, sessionId: string, signal?: AbortSignal) =>
+      request<{ text: string }>(
+        `/features/${featureId}/new-task/${attachmentId}/console?sessionId=${encodeURIComponent(sessionId)}`,
+        signal ? { signal } : undefined,
+      ),
+    // Plan studio: one live-plan metasession turn over the console discussion.
+    livePlanNewTask: (
+      featureId: string,
+      attachmentId: string,
+      body: { sessionId?: string | null; notes?: string; previousPlan?: string },
+      signal?: AbortSignal,
+    ) =>
+      request<NewTaskLivePlan>(
+        `/features/${featureId}/new-task/${attachmentId}/live-plan`,
+        { ...jsonBody(body), ...(signal ? { signal } : {}) },
+      ),
+    // Plan studio: adopt the agreed plan as the run's approved plan.
+    adoptNewTaskPlan: (
+      featureId: string,
+      attachmentId: string,
+      body: { problem: string; context?: string; plan: string; title?: string | null; summary?: string | null },
+    ) =>
+      request<{ run: NewTaskRun }>(
+        `/features/${featureId}/new-task/${attachmentId}/adopt-plan`,
+        jsonBody(body),
+      ),
     getBugBash: (featureId: string, attachmentId: string) =>
       request<{ run: BugBashRun | null }>(
         `/features/${featureId}/bug-bash/${attachmentId}`,
@@ -1472,6 +1500,16 @@ export function createApiClient(options: ApiClientOptions = {}) {
       question: string;
     }) =>
       request<{ answer: string }>('/config/assistant', jsonBody(input)),
+    searchSettings: (input: {
+      query: string;
+      namespaces?: string[];
+      ui: Array<{ id: string; label: string; description: string }>;
+    }) => request<{
+      suggestions: Array<{ id: string; label: string; description: string; reason: string }>;
+      limited: boolean;
+    }>('/config/search', jsonBody(input), undefined, 60_000),
+    improvePrompt: (draft: string) =>
+      request<{ prompt: string }>('/prompts/improve', jsonBody({ draft }), undefined, 60_000),
     getAgencyStatus: () => request<AgencyStatus>('/agency/status'),
     getSystemHealth: () => request<SystemHealthReport>('/system-health'),
     getProviderBootstrap: async () => {

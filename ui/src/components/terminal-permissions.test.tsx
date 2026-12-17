@@ -134,3 +134,39 @@ describe('terminal permission controls', () => {
     expect(screen.getByRole('button', { name: 'Run this session as administrator' })).toBeDisabled();
   });
 });
+
+describe('terminal permission edge cases', () => {
+  it('polls created sessions only and ignores stopped ones', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const ownClient = { getTerminalPermission: vi.fn().mockResolvedValue(standard), setTerminalPermission: h.set };
+      render(<><SessionPermissionIcon sessionId="new" sessionStatus="created" client={ownClient} />
+        <SessionPermissionIcon sessionId="old" sessionStatus="exited" client={ownClient} /></>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      const calls = ownClient.getTerminalPermission.mock.calls.map(([id]) => id);
+      expect(calls.filter((id) => id === 'new').length).toBeGreaterThan(1);
+      expect(calls.filter((id) => id === 'old')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('re-requests consent for an ended administrator process, ignores repeat clicks and Escape while pending, and reports plain failures', async () => {
+    h.get.mockResolvedValue({ ...standard, mode: 'administrator', needsConsent: true });
+    let reject!: (reason: unknown) => void;
+    h.set.mockReturnValue(new Promise((_, fail) => { reject = fail; }));
+    render(<TerminalPermissions sessionId="s1" client={client} onChanged={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Administrator session' }));
+    await screen.findByRole('button', { name: 'Switch to standard permissions' });
+    const rerun = screen.getByRole('button', { name: 'Run this session as administrator' });
+    await waitFor(() => expect(rerun).toBeEnabled());
+    fireEvent.click(rerun);
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to standard permissions' }));
+    expect(h.set).toHaveBeenCalledOnce();
+    expect(h.set).toHaveBeenCalledWith('s1', 'administrator');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await act(async () => reject('UAC cancelled'));
+    expect(screen.getByRole('alert')).toHaveTextContent('UAC cancelled');
+  });
+});

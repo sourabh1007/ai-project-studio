@@ -431,9 +431,6 @@ function AutomationCard({
         };
 
   function requestRunNow() {
-    if (authActionsBlocked || !canExecute) {
-      return;
-    }
     if (automation.uncertainty) {
       setRetryError(null);
       setConfirmingRetry(true);
@@ -443,13 +440,9 @@ function AutomationCard({
   }
 
   async function signInAndResume() {
-    if (!canExecute) return;
     setSignInError(null);
     if (signInKind === 'github') {
       setSignInOpen(true);
-      return;
-    }
-    if (signingIn) {
       return;
     }
     setSigningIn(true);

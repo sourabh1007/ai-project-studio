@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { Worker } from 'node:worker_threads';
 import { backgroundWorkDefaults, backgroundWorkConfigSchema } from './background-work-config.js';
 import { createBackgroundWorkRunner } from './background-work-runner.js';
+import { createWorkerAdmission, WorkerMemoryError } from './worker-admission.js';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -315,5 +316,48 @@ describe('legacy config without a termination deadline', () => {
     });
     expect(await runner.run(0)).toBe(2);
     expect(await runner.closeWithin()).toBe(true);
+  });
+
+  it('spawns only after the shared admission grants a slot and returns it after exit', async () => {
+    const admission = createWorkerAdmission({ maxConcurrent: 1, minFreeMemoryMb: () => 0, freeMemoryMb: () => 1000 });
+    const held = await admission.acquire();
+    const spawn = vi.fn(() => ({ result: Promise.resolve(7), terminate: async () => {} }));
+    const runner = createBackgroundWorkRunner<number, number>({ config, spawn, admission });
+    const run = runner.run(0);
+    await Promise.resolve();
+    expect(spawn).not.toHaveBeenCalled();
+    held();
+    expect(await run).toBe(7);
+    expect(admission.stats().active).toBe(0);
+  });
+
+  it('rejects without spawning when admission refuses on low memory', async () => {
+    const admission = createWorkerAdmission({ maxConcurrent: 1, minFreeMemoryMb: () => 512, freeMemoryMb: () => 64 });
+    const spawn = vi.fn();
+    const runner = createBackgroundWorkRunner<number, number>({ config, spawn, admission });
+    await expect(runner.run(0)).rejects.toBeInstanceOf(WorkerMemoryError);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(runner.stats().active).toBe(0);
+  });
+
+  it('cancels a run waiting for admission and returns a slot granted after the stop', async () => {
+    const grant = deferred<() => void>();
+    const late = vi.fn();
+    let waitSignal: AbortSignal | undefined;
+    const admission = {
+      acquire: (signal?: AbortSignal) => { waitSignal = signal; return grant.promise; },
+      stats: () => ({ active: 0, waiting: 0, maxConcurrent: 1 }),
+    };
+    const spawn = vi.fn();
+    const runner = createBackgroundWorkRunner<number, number>({ config, spawn, admission });
+    const cancel = new AbortController();
+    const run = runner.run(0, { signal: cancel.signal });
+    await Promise.resolve();
+    cancel.abort();
+    await expect(run).rejects.toThrow('cancelled');
+    expect(waitSignal?.aborted).toBe(true);
+    grant.resolve(late);
+    await vi.waitFor(() => expect(late).toHaveBeenCalledOnce());
+    expect(spawn).not.toHaveBeenCalled();
   });
 });

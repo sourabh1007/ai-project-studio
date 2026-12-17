@@ -12,6 +12,9 @@ export interface AsyncState<T> {
   updateData: (update: SetStateAction<T | null>) => void;
 }
 
+/** Data this recent is reused when a hidden page is shown again. */
+const REVEAL_FRESH_MS = 30_000;
+
 /** Runs an async loader on mount and whenever a dependency changes. */
 export function useAsync<T>(
   loader: () => Promise<T>,
@@ -29,6 +32,7 @@ export function useAsync<T>(
   const running = useRef(false);
   const queued = useRef(false);
   const generation = useRef(0);
+  const lastLoad = useRef<{ inputs: readonly unknown[]; at: number } | null>(null);
 
   const updateData = useCallback((update: SetStateAction<T | null>) => {
     generation.current += 1;
@@ -54,6 +58,16 @@ export function useAsync<T>(
       running.current = false;
       return;
     }
+    // Re-showing a kept-alive page with unchanged inputs and recently loaded
+    // data reuses it as-is: refetching everything on every menu switch made
+    // the whole screen churn. Changed deps or an explicit reload still load.
+    const inputs = [...deps, nonce, saveSnapshot];
+    const last = lastLoad.current;
+    if (last && Date.now() - last.at < REVEAL_FRESH_MS && last.inputs.length === inputs.length
+      && last.inputs.every((value, index) => Object.is(value, inputs[index]))) {
+      return;
+    }
+    lastLoad.current = null;
     let active = true;
     const run = ++generation.current;
     running.current = true;
@@ -73,6 +87,7 @@ export function useAsync<T>(
         if (active && generation.current === run) {
           setData(result);
           saveSnapshot(result);
+          lastLoad.current = { inputs, at: Date.now() };
         }
       })
       .catch((err: unknown) => {

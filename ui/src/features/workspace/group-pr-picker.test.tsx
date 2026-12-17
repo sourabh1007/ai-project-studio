@@ -67,4 +67,20 @@ describe('GroupPrPicker', () => {
       await screen.findByText('No open pull requests found.'),
     ).toBeInTheDocument();
   });
+
+  it('searches authorless pull requests and explains when nothing matches', async () => {
+    const client = {
+      listRepoPulls: vi.fn().mockResolvedValue([pull({ number: 3, author: null }), pull({ number: 4 })]),
+    } as unknown as ApiClient;
+    render(
+      <ApiProvider value={client}>
+        <GroupPrPicker repoId="r1" onClose={() => {}} onPick={() => {}} />
+      </ApiProvider>,
+    );
+    expect(await screen.findByRole('button', { name: /PR 3/ })).toHaveTextContent(/feat$/);
+    fireEvent.change(screen.getByLabelText('Search pull requests'), { target: { value: 'octocat' } });
+    expect(screen.queryByRole('button', { name: /PR 3/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search pull requests'), { target: { value: 'nobody' } });
+    expect(screen.getByText('No pull requests match your search.')).toBeInTheDocument();
+  });
 });

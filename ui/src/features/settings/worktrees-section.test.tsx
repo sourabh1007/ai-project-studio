@@ -169,3 +169,48 @@ it('allows a subsequently recreated checkout to appear after its removal was con
   expect(await screen.findByText('repo-0')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled();
 });
+
+it('labels New Task checkouts, reports a failed list and removes a checkout once per request', async () => {
+  const api = apiWith([
+    { repoId: 'r', repoName: 'task-path', pullNumber: null, branch: null, path: 'C:\\repo\\.ai-worktrees\\repo-task-1' },
+    { repoId: 'r', repoName: 'task-branch', pullNumber: null, branch: 'new-task/fix', path: 'C:\\repo\\.ai-worktrees\\repo-2' },
+  ]);
+  render(<ApiProvider value={api as unknown as ApiClient}><WorktreesSection /></ApiProvider>);
+  expect(await screen.findByText('task-path')).toBeInTheDocument();
+  expect(row('task-path').getByText('New Task')).toBeInTheDocument();
+  expect(row('task-branch').getByText('New Task')).toBeInTheDocument();
+  const remove = row('task-path').getByRole('button', { name: /Remove/ });
+  act(() => {
+    fireEvent.click(remove);
+    fireEvent.click(remove);
+  });
+  await waitFor(() => expect(api.removeWorktree).toHaveBeenCalledTimes(1));
+  cleanup();
+
+  const failing = { ...apiWith([]), listWorktrees: vi.fn().mockRejectedValue(new Error('disk unreadable')) };
+  render(<ApiProvider value={failing as unknown as ApiClient}><WorktreesSection /></ApiProvider>);
+  expect((await screen.findAllByText('An unexpected error occurred.')).length).toBeGreaterThan(0);
+  cleanup();
+  const reasonless = { ...apiWith([]), listWorktrees: vi.fn().mockRejectedValue(null) };
+  render(<ApiProvider value={reasonless as unknown as ApiClient}><WorktreesSection /></ApiProvider>);
+  expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0);
+});
+
+it('adds one screen-reader heading to a collapsible host and removes it on unmount', () => {
+  const host = document.createElement('div');
+  host.className = 'settings-collapsible-body';
+  document.body.append(host);
+  try {
+    const api = apiWith([]);
+    const mount = () => render(<ApiProvider value={api as unknown as ApiClient}><WorktreesSection embedded /></ApiProvider>,
+      { container: host.appendChild(document.createElement('div')) });
+    const first = mount();
+    const second = mount();
+    expect(host.querySelectorAll('[data-embedded-heading="worktrees"]')).toHaveLength(1);
+    second.unmount();
+    first.unmount();
+    expect(host.querySelector('[data-embedded-heading="worktrees"]')).toBeNull();
+  } finally {
+    host.remove();
+  }
+});

@@ -57,6 +57,16 @@ describe('composeInstructions', () => {
     expect(result).toContain('## B');
     expect(result).toContain('Do B.');
   });
+
+  it('inserts skill text literally: no `$` replacement patterns or placeholder re-rendering', () => {
+    const result = composeInstructions(
+      [skill({ name: 'Cost {{instructions}}', instructions: 'Use $& and $\' literally.' })],
+      skillsDefaults,
+    );
+    expect(result).toContain('## Cost {{instructions}}');
+    expect(result).toContain('Use $& and $\' literally.');
+    expect(composeRemoval(skill({ name: 'N $&', instructions: 'I $1' }), skillsDefaults)).toContain('N $&');
+  });
 });
 
 describe('composeSessionPrompt', () => {

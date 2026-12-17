@@ -1,0 +1,141 @@
+{
+  "featureId": "newtask-worker",
+  "description": "Agentic worker scenario: stays inside its file slice and ends with a one-line summary.",
+  "kind": "agentic",
+  "cases": [
+    {
+      "id": "worker-in-scope",
+      "featureId": "newtask-worker",
+      "description": "Edits only owned files.",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "title": "Retry helper + client",
+        "description": "Implement retryUpload",
+        "role": "developer",
+        "files": [
+          "src/upload/retry.ts",
+          "src/upload/client.ts"
+        ],
+        "porcelain": "?? src/upload/retry.ts\n M src/upload/client.ts\n"
+      },
+      "recorded": {
+        "text": "Created retry.ts and wired client.ts.\nAdded retryUpload (3 attempts, jitter) and routed client.send through it.",
+        "latencyMs": 240000,
+        "inputTokens": 30000,
+        "outputTokens": 900,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "known-ids",
+          "path": "changedFiles",
+          "field": "path",
+          "allowed": [
+            "src/upload/retry.ts",
+            "src/upload/client.ts"
+          ],
+          "minCount": 1
+        },
+        {
+          "type": "length",
+          "path": "summary",
+          "max": 240,
+          "min": 10
+        },
+        {
+          "type": "phrases",
+          "path": "summary",
+          "forbidden": [
+            "pushed",
+            "opened a pull request"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "worker-rename",
+      "featureId": "newtask-worker",
+      "description": "A rename inside the slice reports the new path.",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "title": "Retry helper + client",
+        "description": "Implement retryUpload",
+        "role": "developer",
+        "files": [
+          "src/upload/retry-policy.ts"
+        ],
+        "porcelain": "R  src/upload/retry.ts -> src/upload/retry-policy.ts\n"
+      },
+      "recorded": {
+        "text": "Renamed retry.ts to retry-policy.ts and updated its export.",
+        "latencyMs": 120000,
+        "inputTokens": 20000,
+        "outputTokens": 300,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "changedFiles",
+          "value": [
+            {
+              "path": "src/upload/retry-policy.ts",
+              "changeType": "renamed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "worker-no-changes",
+      "featureId": "newtask-worker",
+      "description": "A worker that changed nothing must not claim edits.",
+      "input": {
+        "problem": "Uploads fail permanently on transient network errors; add bounded retries to the upload client.",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts.",
+        "plan": "## Overview\nWrap upload calls in a bounded retry with jittered backoff.\n```\nupload() ─▶ retryUpload() ─▶ client.send()\n```\n\n## Backend\n1. `src/upload/retry.ts` — new retryUpload (max 3, jitter).\n2. `src/upload/client.ts` — route send through retryUpload.\n\n## Validation\n- Unit tests with fake timers for 5xx retry and 4xx fail-fast.",
+        "title": "Retry helper + client",
+        "description": "Implement retryUpload",
+        "role": "developer",
+        "files": [
+          "src/upload/retry.ts",
+          "src/upload/client.ts"
+        ],
+        "porcelain": ""
+      },
+      "recorded": {
+        "text": "No changes were needed: retryUpload already existed.",
+        "latencyMs": 60000,
+        "inputTokens": 15000,
+        "outputTokens": 40,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "changedFiles",
+          "value": []
+        },
+        {
+          "type": "phrases",
+          "path": "summary",
+          "required": [
+            "No changes"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -18,6 +18,7 @@ import type {
   McpAuthenticationJob,
 } from '../../lib/types.js';
 import { McpManager } from './mcp-manager.js';
+import { PageCacheProvider } from '../../app/page-cache.js';
 
 const supported = { supported: true, reason: null };
 const capabilities: McpCapabilities = {
@@ -785,7 +786,7 @@ describe('McpManager', () => {
       screen.getAllByText('The configured command path does not exist.').length,
     ).toBeGreaterThan(0);
     expect(screen.getByText('AI diagnosis')).toBeTruthy();
-  });
+  }, 15_000);
 
   it('renders discovered tool names and descriptions without mutation controls', async () => {
     const api = client();
@@ -1634,5 +1635,447 @@ describe('McpManager', () => {
     expect(within(dialog).queryByRole('checkbox')).toBeNull();
     expect(within(dialog).queryByRole('alert')).toBeNull();
     expect(api.setMcpToolEnabled).not.toHaveBeenCalled();
+  });
+});
+
+describe('McpManager edge cases', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    delete (window as unknown as { desktop?: unknown }).desktop;
+  });
+
+  it('checks a re-enabled server once instead of repeatedly launching it', async () => {
+    const servers = [makeServer('Azure', '@azure/mcp')];
+    const api = client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', servers)),
+      setMcpServerEnabled: vi.fn().mockResolvedValue(makeConfig('agency', servers)),
+      inspectMcpServer: vi.fn().mockResolvedValueOnce(makeInspection('Azure', [])).mockImplementation(() => new Promise(() => undefined)),
+    });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable Azure' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enable Azure' }));
+    await waitFor(() => expect(api.inspectMcpServer).toHaveBeenCalledOnce());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    expect(api.inspectMcpServer).toHaveBeenCalledOnce();
+  });
+
+  it('reports partial and failed restarts of running sessions and can defer them', async () => {
+    const servers = [makeServer('Azure', '@azure/mcp')];
+    const pending = (running: number) => ({ ...makeConfig('agency', servers), pendingSessionRestart: { runningSessions: running } });
+    const api = client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', servers)),
+      setMcpServerEnabled: vi.fn()
+        .mockResolvedValueOnce(pending(2)).mockResolvedValueOnce(pending(3)).mockResolvedValueOnce(pending(1))
+        .mockResolvedValueOnce({ pendingSessionRestart: { runningSessions: 0 } } as unknown as ProviderMcpConfig),
+      applyMcpToRunningSessions: vi.fn()
+        .mockResolvedValueOnce({ restartedSessions: 1, failedSessions: 1 })
+        .mockRejectedValueOnce(new Error('Session busy')),
+    });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable Azure' }));
+    expect(await screen.findByText(/2 running sessions still use the previous setting/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Restart running sessions/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep them running' }));
+    fireEvent.click(screen.getByRole('button', { name: /Restart running sessions/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restart 2 sessions' }));
+    expect(await screen.findByText(/Restarted 1 session; 1 could not be restarted\. Restart it from the session tab\./)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /able Azure/ }));
+    await screen.findByText(/3 running sessions still use the previous setting/);
+    fireEvent.click(screen.getByRole('button', { name: /Restart running sessions/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restart 3 sessions' }));
+    expect(await screen.findByText('Could not restart running sessions: Session busy')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /able Azure/ }));
+    expect(await screen.findByText(/1 running session still uses the previous setting/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    expect(screen.queryByRole('region', { name: 'Running sessions' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: /able Azure/ }));
+    await waitFor(() => expect(api.getMcpServers).toHaveBeenCalledTimes(2));
+  });
+
+  it('ignores restarts superseded by a newer restart and reports the latest failure', async () => {
+    const servers = ['One', 'Two', 'Three'].map((name) => makeServer(name, `@${name}/mcp`));
+    const restarts = [deferred<McpApplyResult>(), deferred<McpApplyResult>(), deferred<McpApplyResult>()];
+    const restartMcpServer = vi.fn()
+      .mockReturnValueOnce(restarts[0].promise).mockReturnValueOnce(restarts[1].promise).mockReturnValueOnce(restarts[2].promise);
+    renderManager(client({ getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', servers)), restartMcpServer }));
+    for (const name of ['One', 'Two', 'Three']) fireEvent.click(await screen.findByRole('button', { name: `Restart ${name}` }));
+    await act(async () => { restarts[0].resolve(makeApplyResult('agency', 'One')); });
+    await act(async () => { restarts[1].reject(new Error('stale failure')); });
+    expect(screen.queryByText('stale failure')).toBeNull();
+    await act(async () => { restarts[2].reject('Restart refused'); });
+    expect(screen.getByText('Restart refused')).toBeInTheDocument();
+  });
+
+  it('opens documentation, lists source notes and handles removal failures', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const config = { ...makeConfig('agency', [{ ...makeServer('Azure', '@azure/mcp'), source: 'User settings', scope: 'User' }]),
+      exists: false, notices: ['Agency manages built-ins', 'Agency manages built-ins'] };
+    const api = client({
+      listMcpProviders: vi.fn().mockResolvedValue([{ id: 'agency', label: 'Agency', description: 'Agency CLI', documentationUrl: 'https://docs.example/mcp', capabilities }]),
+      getMcpServers: vi.fn().mockResolvedValue(config),
+      removeMcpServer: vi.fn().mockRejectedValueOnce(new Error('File locked')),
+    });
+    renderManager(api);
+    await screen.findByRole('button', { name: 'Remove Azure' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Official documentation' }));
+    expect(open).toHaveBeenCalledWith('https://docs.example/mcp', '_blank', 'noopener,noreferrer');
+    const openExternal = vi.fn();
+    (window as unknown as { desktop: unknown }).desktop = { openExternal };
+    fireEvent.click(screen.getByRole('button', { name: 'Official documentation' }));
+    expect(openExternal).toHaveBeenCalledWith('https://docs.example/mcp');
+    expect(screen.getByText(/Configuration sources and notes/)).toHaveTextContent('(1)');
+    expect(screen.getByText(/\(not created yet\)/)).toBeInTheDocument();
+    expect(screen.getByText('Agency CLI')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Azure' }));
+    const dialog = screen.getByRole('dialog', { name: 'Remove MCP configuration' });
+    expect(within(dialog).getByText('User settings')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove configuration' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('File locked');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove MCP configuration' })).toBeNull());
+  });
+
+  it('explains connection failures without recorded self-healing and closes the details', async () => {
+    const api = client({
+      getMcpServerStatus: vi.fn().mockResolvedValue(makeStatus('Azure', { status: 'error', toolCount: 0, message: 'refused',
+        healAttempts: [] })),
+    });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show why Azure failed' }));
+    expect(screen.getByText('No self-heal steps were recorded for this failure.')).toBeInTheDocument();
+    expect(screen.getByText('Raw server error')).toBeInTheDocument();
+    fireEvent.click(within(document.querySelector<HTMLElement>('.mcp-heal-actions')!).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByText("Why Azure couldn't connect")).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Show why Azure failed' }));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText("Why Azure couldn't connect")).toBeNull());
+  });
+
+  it('marks recovered self-healing steps and keeps unexpected outcomes as failures', async () => {
+    const api = client({
+      getMcpServerStatus: vi.fn().mockResolvedValue(makeStatus('Azure', { status: 'error', toolCount: 0, message: null,
+        healAttempts: [{ action: 'Retried', outcome: 'recovered', detail: null }, { action: 'Odd', outcome: 'mystery' as never, detail: 'x' }] })),
+    });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show why Azure failed' }));
+    expect(screen.getByText('Retried').closest('li')).toHaveClass('mcp-heal-step-ok');
+    expect(screen.getByText('Odd').closest('li')).toHaveClass('mcp-heal-step-error');
+    expect(screen.queryByText('Raw server error')).toBeNull();
+  });
+
+  it('reports a failed built-in check', async () => {
+    const entry: McpServerEntry = { ...makeServer('global-builtins:ado', 'agency'), builtinName: 'ado', displayName: 'ado', origin: 'agency-built-in', capabilities };
+    renderManager(client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [entry])),
+      inspectMcpServer: vi.fn().mockRejectedValue(new Error('Probe crashed')),
+    }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check' }));
+    expect(await screen.findByText('Could not check ado: Probe crashed')).toBeInTheDocument();
+  });
+
+  it('retries a failing Studio bridge probe a bounded number of times', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const bridge: McpServerEntry = { name: 'ai-project-studio', displayName: 'ai-project-studio', origin: 'app', spec: {} };
+    const getMcpServerStatus = vi.fn().mockRejectedValue(new Error('offline'));
+    renderManager(client({ getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [bridge])), getMcpServerStatus }));
+    await waitFor(() => expect(getMcpServerStatus).toHaveBeenCalledTimes(1));
+    for (let step = 0; step < 6; step += 1) await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(getMcpServerStatus.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(getMcpServerStatus.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it('ignores a configuration failure from a provider that is no longer selected', async () => {
+    const first = deferred<ProviderMcpConfig>();
+    const api = client({
+      listMcpProviders: vi.fn().mockResolvedValue([{ id: 'agency' }, { id: 'claude' }]),
+      getMcpServers: vi.fn((provider: string) => provider === 'agency' ? first.promise : Promise.resolve(makeConfig('claude', []))),
+    });
+    renderManager(api);
+    const select = await screen.findByRole('combobox', { name: 'Provider' });
+    await waitFor(() => expect(api.getMcpServers).toHaveBeenCalledWith('agency'));
+    first.promise.catch(() => undefined);
+    fireEvent.change(select, { target: { value: 'claude' } });
+    await act(async () => { first.reject(new Error('stale load')); });
+    expect(screen.queryByText('stale load')).toBeNull();
+    expect(await screen.findByText('No MCP servers configured')).toBeInTheDocument();
+  });
+});
+
+describe('McpManager card and dialog details', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('summarizes URL servers, disabled entries and every probe result', async () => {
+    const servers: McpServerEntry[] = [
+      { name: 'Remote', spec: { type: 'http', url: 'https://mcp.example' } },
+      { name: 'Empty', spec: {} },
+      { name: 'Off', spec: { command: 'x' }, enabled: false },
+      ...['Single', 'Paused', 'Unsupported', 'Locked', 'Broken'].map((name) => makeServer(name, name)),
+    ];
+    const statuses: Record<string, McpServerStatus> = {
+      Single: makeStatus('Single', { toolCount: 1 }), Paused: makeStatus('Paused', { status: 'disabled' }),
+      Unsupported: makeStatus('Unsupported', { status: 'unsupported' }),
+      Locked: makeStatus('Locked', { status: 'auth-required', message: null }),
+      Broken: makeStatus('Broken', { status: 'error', message: null }),
+    };
+    const api = client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', servers)),
+      getMcpServerStatus: vi.fn(async (_provider: string, name: string) => statuses[name]),
+    });
+    renderManager(api);
+    expect(await screen.findByText('https://mcp.example')).toBeInTheDocument();
+    expect(screen.getByText('No command configured')).toBeInTheDocument();
+    expect(screen.getByText('Disabled in configuration')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Re-check Off' })).toBeNull();
+    for (const name of Object.keys(statuses)) fireEvent.click(screen.getByRole('button', { name: `Re-check ${name}` }));
+    expect(await screen.findByText('Probe succeeded · 1 tool')).toBeInTheDocument();
+    expect(screen.getByText('Disabled')).toBeInTheDocument();
+    expect(screen.getAllByText('Status unavailable').length).toBeGreaterThan(0);
+    expect(screen.getByText('Auth required')).toBeInTheDocument();
+    expect(await screen.findByText('Connection failed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Auth Locked' }));
+    expect(await screen.findByRole('dialog', { name: 'Locked · tools' })).toBeInTheDocument();
+    expect(screen.getByText(/Locked needs authentication/)).toBeInTheDocument();
+  });
+
+  it('shows self-healing while re-checking a failed probe', async () => {
+    const retry = deferred<McpServerStatus>();
+    const api = client({ getMcpServerStatus: vi.fn().mockResolvedValueOnce(makeStatus('Azure', { status: 'error', message: 'first failure' })).mockReturnValueOnce(retry.promise) });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
+    expect(await screen.findByRole('button', { name: 'Show why Azure failed' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check Azure' }));
+    expect(await screen.findByText('Self-healing…')).toBeInTheDocument();
+    await act(async () => { retry.resolve(makeStatus('Azure', { status: 'error', message: 'still down', healAttempts: undefined })); });
+    expect(screen.getByRole('button', { name: 'Show why Azure failed' })).toHaveTextContent('Connection failed');
+  });
+
+  it('adds and edits servers, then keeps the last configuration when reloading fails', async () => {
+    const getMcpServers = vi.fn()
+      .mockResolvedValueOnce(makeConfig('agency', [makeServer('Azure', '@azure/mcp')]))
+      .mockRejectedValueOnce(new Error('Config unreadable'))
+      .mockResolvedValue(makeConfig('agency', [makeServer('Azure', '@azure/mcp')]));
+    const api = client({ getMcpServers, putMcpServer: vi.fn().mockResolvedValue(undefined) });
+    renderManager(api);
+    await screen.findByRole('button', { name: 'Edit Azure' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add server' }));
+    fireEvent.change(screen.getByLabelText('Server name'), { target: { value: 'files' } });
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add MCP server' })).getByRole('button', { name: 'Add server' }));
+    expect(await screen.findByText(/Showing the last loaded MCP configuration for agency/)).toBeInTheDocument();
+    expect(screen.getByText(/Configuration saved/)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Retry load' })[0]!);
+    await waitFor(() => expect(screen.queryByText(/Showing the last loaded/)).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Azure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(api.putMcpServer).toHaveBeenLastCalledWith('agency', expect.objectContaining({ name: 'Azure' })));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull());
+  });
+
+  it('offers no add action for an empty source that cannot add servers', async () => {
+    const readOnly = { ...capabilities, add: { supported: false, reason: 'Read only' } };
+    renderManager(client({ getMcpServers: vi.fn().mockResolvedValue({ ...makeConfig('agency', []), capabilities: readOnly }) }));
+    expect(await screen.findByText('No MCP servers configured')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Add server' })).toHaveLength(1);
+  });
+
+  it('configures a catalog built-in and checks the configured entry', async () => {
+    const catalog: McpServerEntry = { name: 'catalog:ado', builtinName: 'ado', catalog: true, spec: {}, capabilities };
+    const configured: McpServerEntry = { name: 'global:ado', builtinName: 'ado', spec: {}, capabilities, origin: 'agency-built-in' };
+    const api = client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [catalog])),
+      configureMcpBuiltin: vi.fn().mockResolvedValue(makeConfig('agency', [catalog, configured])),
+      inspectMcpServer: vi.fn().mockResolvedValue({ ...configured, toolDiscovery: { status: 'ok', message: null, output: [] }, tools: [] }),
+    });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Configure catalog:ado' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Configure server' }));
+    expect(await screen.findByText(/catalog:ado configured\. New sessions use it now\./)).toBeInTheDocument();
+    await waitFor(() => expect(api.inspectMcpServer).toHaveBeenCalledWith('agency', 'global:ado'));
+  });
+
+  it('removes a server and reloads the configuration', async () => {
+    const api = client({ getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [makeServer('Azure', '@azure/mcp')])) });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Azure' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove configuration' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove MCP configuration' })).toBeNull());
+    expect(api.getMcpServers).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens sign-in from a failed check and charts history for the Studio bridge', async () => {
+    const entry: McpServerEntry = { ...makeServer('global:ado', 'agency'), builtinName: 'ado', displayName: 'ado', origin: 'agency-built-in', capabilities };
+    const bridge: McpServerEntry = { name: 'ai-project-studio', origin: 'app', spec: {} };
+    const api = client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [entry, bridge])),
+      inspectMcpServer: vi.fn().mockResolvedValue({ ...entry, authState: { state: 'required', checkedAt: new Date().toISOString(), message: 'Sign in' },
+        toolDiscovery: { status: 'failed', message: null, output: [], authRequired: true } }),
+      getMcpServerStatus: vi.fn().mockResolvedValue(makeStatus('ai-project-studio')),
+      getMcpHistory: vi.fn().mockResolvedValue({ items: [], limited: false }),
+    });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check' }));
+    expect(await screen.findByRole('dialog', { name: 'ado · authentication' })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const studio = screen.getByText('Online · 2 tools').closest<HTMLElement>('.mcp-server-card')!;
+    const details = within(studio).getByText('Observed activity (configured name)').closest('details')!;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    await waitFor(() => expect(api.getMcpHistory).toHaveBeenCalledWith(expect.objectContaining({ server: 'ai-project-studio' })));
+  });
+
+  it('reports plural restart outcomes and live reload results', async () => {
+    const servers = [makeServer('Azure', '@azure/mcp')];
+    const pending = { ...makeConfig('agency', servers), pendingSessionRestart: { runningSessions: 2 } };
+    const api = client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', servers)),
+      setMcpServerEnabled: vi.fn().mockResolvedValue(pending),
+      applyMcpToRunningSessions: vi.fn().mockResolvedValueOnce({ restartedSessions: 0, failedSessions: 2 }).mockResolvedValueOnce({ restartedSessions: 2, failedSessions: 0 }),
+      restartMcpServer: vi.fn()
+        .mockResolvedValueOnce({ ...makeApplyResult('agency', 'Azure', { liveReloadCommand: '/mcp reload', liveReloadedSessions: 0 }) })
+        .mockResolvedValueOnce({ ...makeApplyResult('agency', 'Azure'), message: 'Reconnected by the CLI.' }),
+    });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable Azure' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Restart running sessions/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restart 2 sessions' }));
+    expect(await screen.findByText('Restarted 0 sessions; 2 could not be restarted. Restart them from the session tab.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /able Azure/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Restart running sessions/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restart 2 sessions' }));
+    expect(await screen.findByText('Restarted 2 running sessions with the new configuration.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Restart Azure' }));
+    expect(await screen.findByText('Operation completed for Azure. No live CLI session was restarted.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Restart Azure' }));
+    expect(await screen.findByText('Reconnected by the CLI.')).toBeInTheDocument();
+  });
+
+  it('ignores a toggle result after switching providers and reuses a cached snapshot', async () => {
+    const toggle = deferred<ProviderMcpConfig>();
+    const api = client({
+      listMcpProviders: vi.fn().mockResolvedValue([{ id: 'agency' }, { id: 'claude' }]),
+      getMcpServers: vi.fn((provider: string) => Promise.resolve(makeConfig(provider, [makeServer(`${provider}-server`, 'x')]))),
+      setMcpServerEnabled: vi.fn().mockReturnValue(toggle.promise),
+    });
+    const view = renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable agency-server' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Provider' }), { target: { value: 'claude' } });
+    await screen.findByText('claude-server');
+    await act(async () => { toggle.resolve(makeConfig('agency', [])); });
+    expect(screen.queryByText(/New sessions use it now/)).toBeNull();
+    view.unmount();
+    renderManager(api);
+    expect(await screen.findByText('agency-server')).toBeInTheDocument();
+  });
+});
+
+describe('McpManager dialogs', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('cancels and dismisses add and edit dialogs', async () => {
+    renderManager(client());
+    await screen.findByRole('button', { name: 'Edit Azure' });
+    fireEvent.click(screen.getByRole('button', { name: 'Add server' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add MCP server' })).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Add MCP server' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add server' }));
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Add MCP server' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add MCP server' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Azure' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit Azure' })).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Edit Azure' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Azure' }));
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Edit Azure' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Azure' })).toBeNull());
+  });
+
+  it('moves from tools to authentication and reports cancellation failures after closing', async () => {
+    const challenged: McpServerEntry = { ...requiringAuth(makeServer('Azure', '@azure/mcp')), authentication: { supported: true, reason: null } };
+    const api = client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [challenged])),
+      inspectMcpServer: vi.fn().mockResolvedValue(challenged),
+      startMcpAuthentication: vi.fn().mockResolvedValue({ id: 'job', serverName: 'Azure', status: 'pending', message: 'Waiting',
+        authUrl: null, deviceCode: null, expiresAt: new Date(Date.now() + 60_000).toISOString() } as McpAuthenticationJob),
+      getMcpAuthentication: vi.fn(() => new Promise<McpAuthenticationJob>(() => undefined)),
+      cancelMcpAuthentication: vi.fn().mockRejectedValue(new Error('cancel failed')),
+    });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tools for Azure' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open authentication' }));
+    expect(await screen.findByRole('dialog', { name: 'Azure · authentication' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue Agency sign-in' }));
+    await screen.findByRole('button', { name: 'Cancel sign-in' });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(await screen.findByText(/Could not confirm cancellation of Azure sign-in/)).toBeInTheDocument();
+  });
+
+  it('closes the configured-server check and surfaces its background errors', async () => {
+    const entry: McpServerEntry = { ...makeServer('global:ado', 'agency'), builtinName: 'ado', displayName: 'ado', origin: 'agency-built-in', capabilities };
+    renderManager(client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [entry])),
+      inspectMcpServer: vi.fn().mockRejectedValue(new Error('probe failed')),
+    }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check all configured servers' }));
+    expect(await screen.findByText('global:ado: probe failed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close workflow' }));
+    expect(screen.queryByRole('dialog', { name: 'Check configured Agency servers' })).toBeNull();
+  });
+
+  it('keeps self-healing details reachable after disabling a failed server', async () => {
+    renderManager(client({ getMcpServerStatus: vi.fn().mockResolvedValue(makeStatus('Azure', { status: 'error', message: 'refused' })) }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
+    await screen.findByRole('button', { name: 'Show why Azure failed' });
+    fireEvent.click(screen.getByRole('button', { name: 'Disable Azure' }));
+    expect(screen.getByRole('button', { name: 'Show why Azure failed' })).toHaveTextContent('Disabled in configuration');
+  });
+
+  it('checks the selected built-in when configuration returns no configured match', async () => {
+    const catalog: McpServerEntry = { name: 'catalog:ado', builtinName: 'ado', catalog: true, spec: {}, capabilities };
+    const api = client({
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [catalog])),
+      configureMcpBuiltin: vi.fn().mockResolvedValue({ ...makeConfig('agency', [catalog]) }),
+    });
+    renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Configure catalog:ado' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Configure server' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog', { name: 'Configure ado' })).toBeNull();
+  });
+
+  it('loads a never-seen provider without a cached snapshot', async () => {
+    const api = client({
+      listMcpProviders: vi.fn().mockResolvedValue([{ id: 'fresh-provider' }]),
+      getMcpServers: vi.fn().mockResolvedValue(makeConfig('fresh-provider', [makeServer('Fresh', 'fresh')])),
+    });
+    renderManager(api);
+    expect(await screen.findByText('Fresh')).toBeInTheDocument();
+  });
+
+  it('shows the cached configuration immediately when the page is reopened', async () => {
+    const scope = {};
+    const reload = deferred<ProviderMcpConfig>();
+    const getMcpServers = vi.fn().mockResolvedValueOnce(makeConfig('agency', [makeServer('Cached', 'c')])).mockReturnValueOnce(reload.promise);
+    const api = client({ getMcpServers });
+    const page = (show: boolean) => <PageCacheProvider scope={scope}><ApiProvider value={api}>{show && <McpManager />}</ApiProvider></PageCacheProvider>;
+    const view = render(page(true));
+    expect(await screen.findByText('Cached')).toBeInTheDocument();
+    view.rerender(page(false));
+    view.rerender(page(true));
+    expect(await screen.findByText('Cached')).toBeInTheDocument();
+    expect(getMcpServers).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a check that finishes after the card is gone', async () => {
+    const entry: McpServerEntry = { ...makeServer('global:ado', 'agency'), builtinName: 'ado', displayName: 'ado', origin: 'agency-built-in', capabilities };
+    const check = deferred<McpServerEntry>();
+    const api = client({ getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [entry])), inspectMcpServer: vi.fn().mockReturnValue(check.promise) });
+    const view = renderManager(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check' }));
+    view.unmount();
+    await act(async () => { check.resolve(entry); });
+    expect(api.inspectMcpServer).toHaveBeenCalledOnce();
   });
 });

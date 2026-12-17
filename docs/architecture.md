@@ -144,6 +144,8 @@ The **New Task** agent (`new-task/`, surfaced through the [agent platform](agent
 
 ```
 Describe (problem + context)
+  ├─ or plan studio: planning console ─▶ new-task-live-plan.ts metasession turns the
+  │     live transcript into an agent-ready plan + suggestions ─▶ adoptPlan (no extra turn)
   ─▶ new-task-service.ts: planner metasession reads the repo ─▶ reviewable plan
   ─▶ user explicitly accepts the plan/refinement (replanning preserves dirty work)
   ─▶ new-task-team.ts: lead agent decomposes the plan into file-disjoint slices

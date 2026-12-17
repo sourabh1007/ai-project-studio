@@ -1,0 +1,124 @@
+{
+  "featureId": "newtask-clarify",
+  "description": "Clarify turns a rough problem into a sharper statement plus at most 6 missing-information items.",
+  "cases": [
+    {
+      "id": "clarify-strict-json",
+      "featureId": "newtask-clarify",
+      "description": "Strict JSON with a sharper problem and short missing items.",
+      "input": {
+        "problem": "uploads flaky, fix",
+        "context": "Upload client: src/upload/client.ts. Tests: src/upload/client.test.ts."
+      },
+      "recorded": {
+        "text": "{\"improvedProblem\":\"Uploads fail permanently on transient network or 5xx errors. Add bounded, jittered retries to the upload client while keeping 4xx failures immediate.\",\"missingInfo\":[\"Maximum retry attempts\",\"Which status codes are transient\",\"Whether uploads are idempotent\"]}",
+        "latencyMs": 2600,
+        "inputTokens": 900,
+        "outputTokens": 90,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "json-schema",
+          "schema": {
+            "type": "object",
+            "required": [
+              "improvedProblem",
+              "missingInfo"
+            ],
+            "properties": {
+              "improvedProblem": {
+                "type": "string",
+                "minLength": 20
+              },
+              "missingInfo": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string",
+                  "maxLength": 80
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "phrases",
+          "path": "improvedProblem",
+          "required": [
+            "retr"
+          ],
+          "forbidden": [
+            "```"
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "clarify-prose-wrapped",
+      "featureId": "newtask-clarify",
+      "description": "Prose around the JSON object is tolerated.",
+      "replayOnly": true,
+      "input": {
+        "problem": "Add dark mode",
+        "context": ""
+      },
+      "recorded": {
+        "text": "Here you go:\n{\"improvedProblem\":\"Add a dark colour theme that follows the OS preference and can be overridden in Settings.\",\"missingInfo\":[]}\nThanks!",
+        "latencyMs": 1800,
+        "inputTokens": 600,
+        "outputTokens": 45,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "missingInfo",
+          "value": []
+        },
+        {
+          "type": "regex",
+          "path": "improvedProblem",
+          "pattern": "^Add a dark colour theme"
+        }
+      ]
+    },
+    {
+      "id": "clarify-malformed-fallback",
+      "featureId": "newtask-clarify",
+      "description": "Malformed JSON falls back to the original problem with no questions.",
+      "replayOnly": true,
+      "input": {
+        "problem": "  Speed up the planner view  ",
+        "context": ""
+      },
+      "recorded": {
+        "text": "{\"improvedProblem\": \"Speed up",
+        "latencyMs": 1200,
+        "inputTokens": 500,
+        "outputTokens": 10,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "value": {
+            "improvedProblem": "Speed up the planner view",
+            "missingInfo": []
+          }
+        }
+      ]
+    }
+  ]
+}

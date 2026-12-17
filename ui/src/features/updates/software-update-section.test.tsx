@@ -84,3 +84,48 @@ it.each([false, true])('keeps the desktop-only update note visible when embedded
   expect(screen.getByText('Automatic updates are available in the desktop app.')).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Software updates' }) === null).toBe(embedded);
 });
+
+it('shows checking, activity, current-version and plain detail states', () => {
+  const model = supportedState({ status: 'checking', currentVersion: null });
+  model.ui = { ...model.ui, busy: true, canDownload: true, canInstall: false, detail: 'Contacting the update server', showActivity: false };
+  updateHook.mockReturnValue(model);
+  const view = render(<SoftwareUpdateSection />);
+  expect(screen.getByRole('button', { name: 'Checking…' })).toBeInTheDocument();
+  expect(screen.getByText('—')).toBeInTheDocument();
+  expect(screen.queryByText('Available version')).toBeNull();
+  expect(screen.getByText('Contacting the update server')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Download update' }));
+  expect(model.download).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: 'Checking…' }));
+  expect(model.check).toHaveBeenCalledOnce();
+  view.unmount();
+
+  const active = supportedState({ status: 'downloading', availableVersion: '0.12.0' });
+  active.ui = { ...active.ui, headline: 'Preparing update…', showActivity: true, detail: 'Verifying', showProgress: true, stalled: true, canInstall: true };
+  updateHook.mockReturnValue(active);
+  render(<SoftwareUpdateSection embedded />);
+  expect(screen.getByRole('button', { name: 'Check for updates' })).toBeInTheDocument();
+  expect(screen.getByRole('progressbar', { name: 'Preparing update…' })).toBeInTheDocument();
+  expect(document.querySelector('.is-stalled')).not.toBeNull();
+  expect(screen.getAllByText('Verifying')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Restart & install' }));
+  expect(active.install).toHaveBeenCalledOnce();
+  expect(screen.queryByText('Available version')).toBeNull();
+});
+
+it('shows checking progress in the embedded header', () => {
+  const model = supportedState({ status: 'checking' });
+  model.ui = { ...model.ui, busy: true, showProgress: true, progressPercent: 5, stalled: false };
+  updateHook.mockReturnValue(model);
+  render(<SoftwareUpdateSection embedded />);
+  expect(screen.getByRole('button', { name: 'Checking…' })).toBeInTheDocument();
+  expect(screen.getByRole('progressbar')).not.toHaveClass('is-stalled');
+});
+
+it('shows an update error with its detail and no progress', () => {
+  const model = supportedState({ error: 'boom' });
+  model.ui = { ...model.ui, detail: 'Update check failed' };
+  updateHook.mockReturnValue(model);
+  render(<SoftwareUpdateSection />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Update check failed');
+});

@@ -135,28 +135,18 @@ function Kpi({
   value,
   label,
   accent,
-  onClick,
 }: {
   value: string;
   label: string;
   accent: string;
-  onClick?: () => void;
 }) {
-  const content = (
-    <>
+  return (
+    <div className="dash-kpi">
       <span className="dash-kpi-bar" style={{ background: accent }} />
       <span className="dash-kpi-value">{value}</span>
       <span className="dash-kpi-label">{label}</span>
-    </>
+    </div>
   );
-  if (onClick) {
-    return (
-      <button type="button" className="dash-kpi dash-kpi-button" onClick={onClick}>
-        {content}
-      </button>
-    );
-  }
-  return <div className="dash-kpi">{content}</div>;
 }
 
 function Section({

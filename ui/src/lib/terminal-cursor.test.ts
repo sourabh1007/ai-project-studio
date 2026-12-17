@@ -92,6 +92,47 @@ describe('cursor settle gate', () => {
     vi.useRealTimers();
   });
 
+  it('keeps the caret steady on its resting row and defers it only on other rows', () => {
+    vi.useFakeTimers();
+    const show = vi.fn();
+    let row: number | undefined = 20;
+    const gate = createCursorSettleGate({
+      row: () => row,
+      schedule: (callback, delay) => window.setTimeout(callback, delay) as unknown as number,
+      cancel: (id) => window.clearTimeout(id),
+      show,
+    });
+    // Nothing has settled yet: the first show waits, then settles on row 20.
+    expect(gate.mode([25], true)).toBe(true);
+    vi.advanceTimersByTime(CURSOR_SETTLE_MS);
+    expect(show).toHaveBeenCalledOnce();
+    // Repaint/typing frames returning to the input row show immediately.
+    for (let frame = 0; frame < 5; frame++) {
+      expect(gate.mode([25], false)).toBe(false);
+      expect(gate.mode([25], true)).toBe(false);
+    }
+    // A frame parked on the spinner row is held back, and cancelled by the return.
+    row = 3;
+    gate.mode([25], false);
+    expect(gate.mode([25], true)).toBe(true);
+    row = 20;
+    gate.mode([25], false);
+    expect(gate.mode([25], true)).toBe(false);
+    vi.advanceTimersByTime(CURSOR_SETTLE_MS * 2);
+    expect(show).toHaveBeenCalledOnce();
+    // A genuine move to another row settles there after the pause.
+    row = 21;
+    expect(gate.mode([25], true)).toBe(true);
+    vi.advanceTimersByTime(CURSOR_SETTLE_MS);
+    expect(show).toHaveBeenCalledTimes(2);
+    expect(gate.mode([25], true)).toBe(false);
+    // An unknown position falls back to deferring.
+    row = Number.NaN;
+    expect(gate.mode([25], true)).toBe(true);
+    gate.dispose();
+    vi.useRealTimers();
+  });
+
   it('drops a pending show on dispose and honours a custom delay', () => {
     vi.useFakeTimers();
     const show = vi.fn();

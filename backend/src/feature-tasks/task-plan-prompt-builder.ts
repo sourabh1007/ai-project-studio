@@ -1,4 +1,5 @@
 import type { Feature } from '../feature/feature-contract.js';
+import { fillPromptTemplate } from '../kernel/prompt-template.js';
 import type { FeatureTasksConfig } from './config.js';
 
 /**
@@ -14,8 +15,9 @@ export function buildTaskPlanPrompt(
     feature.description.trim().length > 0
       ? feature.description
       : config.emptyDescriptionPlaceholder;
-  return config.promptTemplate
-    .replaceAll('{{featureName}}', feature.name)
-    .replaceAll('{{featureDescription}}', description)
-    .replaceAll('{{maxTasks}}', String(config.maxTasks));
+  return fillPromptTemplate(config.promptTemplate, {
+    featureName: feature.name,
+    featureDescription: description,
+    maxTasks: String(config.maxTasks),
+  });
 }

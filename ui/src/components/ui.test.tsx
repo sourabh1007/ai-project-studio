@@ -1,7 +1,10 @@
 import * as React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { Button, Modal, StatusBadge, TRANSIENT_ERROR_MS, TransientErrorText } from './ui.js';
+import {
+  Button, Card, ConfirmDialog, DragHandle, EmptyState, ErrorText, IconBadge, Modal, Stat, StatusBadge,
+  TRANSIENT_ERROR_MS, TransientErrorText,
+} from './ui.js';
 import { PageVisibility } from '../app/page-cache.js';
 
 it('does not leave a cached hidden page modal or focus trap over the active screen', () => {
@@ -252,6 +255,82 @@ describe('TransientErrorText', () => {
       view.rerender(<TransientErrorText error={null} onDismiss={onDismiss} />);
       expect(view.container).toBeEmptyDOMElement();
     } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+describe('presentational primitives', () => {
+  it('renders cards, badges, stats, drag handles, warning and paused statuses', () => {
+    const { container } = render(<>
+      <Card>Plain</Card><Card className="wide">Wide</Card>
+      <IconBadge icon={<svg />} /><IconBadge icon={<svg />} tone="ai" size="hero" glow className="x" />
+      <Stat label="Sessions" value={3} />
+      <DragHandle label="Drag to reorder" />
+      <StatusBadge status="warning" /><StatusBadge status="paused" />
+      <ErrorText error={null} /><ErrorText error="Broken" />
+    </>);
+    expect(container.querySelector('.card.wide')).toHaveTextContent('Wide');
+    expect(container.querySelector('.icon-badge-ai.icon-badge-hero.is-glow.x')).toBeInTheDocument();
+    expect(container.querySelector('.icon-badge-accent.icon-badge-md')).toBeInTheDocument();
+    expect(screen.getByText('Sessions').nextSibling).toHaveTextContent('3');
+    expect(screen.getByRole('img', { name: 'Drag to reorder' })).toBeInTheDocument();
+    expect(container.querySelectorAll('.status-badge svg')).toHaveLength(2);
+    expect(screen.getByRole('alert')).toHaveTextContent('Broken');
+  });
+
+  it('renders rich empty states with optional icon, title, description and action', () => {
+    const act1 = vi.fn();
+    const { rerender, container } = render(<EmptyState message="Nothing here" />);
+    expect(container.querySelector('p.muted')).toHaveTextContent('Nothing here');
+    rerender(<EmptyState title="No sessions" description="Start one" icon={<svg />} action={{ label: 'New session', onClick: act1 }} />);
+    expect(screen.getByRole('note')).toHaveTextContent('No sessionsStart one');
+    fireEvent.click(screen.getByRole('button', { name: 'New session' }));
+    expect(act1).toHaveBeenCalled();
+    rerender(<EmptyState title="Iconless" />);
+    expect(screen.getByRole('note').querySelector('.empty-state-icon')).toBeNull();
+    rerender(<EmptyState icon={<svg />} />);
+    expect(screen.getByRole('note').querySelector('.empty-state-title, .empty-state-desc, button')).toBeNull();
+  });
+
+  it('confirms destructive actions, blocks dismissal while busy and shows failures', () => {
+    const confirm = vi.fn();
+    const cancel = vi.fn();
+    const { rerender } = render(<ConfirmDialog title="Delete feature?" message="This cannot be undone." icon={<svg />}
+      onConfirm={confirm} onCancel={cancel} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(confirm).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(cancel).toHaveBeenCalled();
+    rerender(<ConfirmDialog title="Archive?" message="Later" danger={false} busy error="Archive failed" confirmLabel="Archive"
+      cancelLabel="Keep" icon={<svg />} onConfirm={confirm} onCancel={cancel} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Archive failed');
+    expect(screen.getByRole('button', { name: 'Keep' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+    rerender(<ConfirmDialog title="Plain" message="No icon" onConfirm={confirm} onCancel={cancel} />);
+    expect(document.querySelector('.confirm-dialog-icon')).toBeNull();
+  });
+
+  it('ignores keys while a dialog is animating out and holds transient errors while focused', () => {
+    vi.useFakeTimers();
+    document.documentElement.style.setProperty('--motion-modal-exit', '200ms');
+    try {
+      const onKey = vi.fn();
+      render(<div onKeyDown={onKey}><Modal title="Closing" onClose={() => {}}><button>Inside</button></Modal></div>);
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      expect(onKey).not.toHaveBeenCalled();
+      cleanup();
+      const dismissed = vi.fn();
+      render(<TransientErrorText error="Hold me" onDismiss={dismissed} />);
+      fireEvent.focus(screen.getByRole('alert'));
+      act(() => { vi.advanceTimersByTime(TRANSIENT_ERROR_MS * 2); });
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      fireEvent.blur(screen.getByRole('alert'));
+      act(() => { vi.advanceTimersByTime(TRANSIENT_ERROR_MS + 1_000); });
+      expect(dismissed).toHaveBeenCalled();
+    } finally {
+      cleanup();
+      document.documentElement.style.removeProperty('--motion-modal-exit');
       vi.useRealTimers();
     }
   });

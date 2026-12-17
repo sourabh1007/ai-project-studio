@@ -13,6 +13,7 @@
  */
 
 import { z } from 'zod';
+import { fillPromptTemplate } from '../kernel/prompt-template.js';
 
 /** One message in a refine conversation. */
 export interface RefineChatMessage {
@@ -69,17 +70,14 @@ export const DEFAULT_REFINE_PROMPT_TEMPLATE = [
 
 /**
  * Substitute every `{{key}}` placeholder in a template with its value. Missing
- * placeholders are left untouched so a partially-filled template still renders.
+ * placeholders are left untouched so a partially-filled template still renders;
+ * placeholder text inside a value is never re-rendered.
  */
 export function applyRefineTemplate(
   template: string,
   vars: Record<string, string>,
 ): string {
-  let output = template;
-  for (const [key, value] of Object.entries(vars)) {
-    output = output.split(`{{${key}}}`).join(value);
-  }
-  return output;
+  return fillPromptTemplate(template, vars);
 }
 
 /** Render a conversation as a readable transcript for the prompt. */
@@ -122,14 +120,24 @@ export function buildRefinePrompt(
  * fence and surrounding prose. Returns null when no object-shaped span exists.
  */
 export function extractRefineJson(text: string): string | null {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1] : text;
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1 || end < start) {
-    return null;
+  const span = (candidate: string): string | null => {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    return start === -1 || end === -1 || end < start ? null : candidate.slice(start, end + 1);
+  };
+  // The outermost object first: a revised plan may itself contain ``` fences,
+  // which would cut a fence-delimited extraction short and drop the revision.
+  const whole = span(text);
+  if (whole) {
+    try {
+      JSON.parse(whole);
+      return whole;
+    } catch {
+      // Prose around the JSON contains braces; fall back to the fenced block.
+    }
   }
-  return candidate.slice(start, end + 1);
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  return fenced ? span(fenced[1]) : whole;
 }
 
 const refineSchema = z.object({

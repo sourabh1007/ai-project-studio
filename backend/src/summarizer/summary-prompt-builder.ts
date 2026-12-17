@@ -1,19 +1,9 @@
+import { fillPromptTemplate as applyTemplate } from '../kernel/prompt-template.js';
 import type { SummarizerConfig } from './config.js';
 import type {
   FeatureTranscripts,
   SessionTranscript,
 } from './summarizer-contract.js';
-
-function applyTemplate(
-  template: string,
-  vars: Record<string, string>,
-): string {
-  let output = template;
-  for (const [key, value] of Object.entries(vars)) {
-    output = output.split(`{{${key}}}`).join(value);
-  }
-  return output;
-}
 
 function renderOutput(
   entry: SessionTranscript,

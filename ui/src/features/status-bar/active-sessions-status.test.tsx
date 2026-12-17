@@ -127,4 +127,27 @@ describe('clickable active sessions and read-only IDE debug', () => {
     expect(screen.getAllByText('Not associated')).toHaveLength(2);
     expect(screen.getByText('No activity available for this session.')).toBeTruthy();
   });
-});
+  it('shows loading, empty and unreported details and retries a failed live debug read', async () => {
+    const api = makeApi();
+    let finish!: (value: ActiveSessionsSnapshot) => void;
+    const first = new Promise<ActiveSessionsSnapshot>((resolve) => { finish = resolve; });
+    api.getActiveSessions.mockImplementation(() => first);
+    const { rerender } = render(<ActiveSessionsStatus api={api} live={{ sessionRevision: 1 }} onOpen={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '? active' }));
+    expect(screen.getByText('Loading active sessions…')).toBeInTheDocument();
+    await act(async () => { finish({ ...snapshot, entries: [] }); });
+    expect(screen.getByText('No active sessions.')).toBeInTheDocument();
+    const running = { ...cold, id: 'session:run', state: 'running' as const, provider: null, model: null, purpose: null, label: 'Bare run' };
+    api.getActiveSessions.mockResolvedValue({ ...snapshot, entries: [running] });
+    api.getActiveSessionDebug.mockRejectedValueOnce(new Error('offline'));
+    rerender(<ActiveSessionsStatus api={api} live={{ sessionRevision: 2 }} onOpen={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open live debug: Bare run' }));
+    await flush();
+    expect(screen.getByText('Not reported / Not reported')).toBeInTheDocument();
+    expect(screen.getByText('Not supplied by this operation')).toBeInTheDocument();
+    api.getActiveSessionDebug.mockResolvedValue({ ...emptyDebug, entry: running, state: 'running' });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry live debug' }));
+    await flush();
+    expect(screen.getByText('Live output')).toBeInTheDocument();
+    expect(screen.getByText('No output available.')).toBeInTheDocument();
+  });});

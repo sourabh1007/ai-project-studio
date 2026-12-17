@@ -177,6 +177,11 @@ describe('createApiRoutes', () => {
       'get /active-sessions', 'get /active-sessions/:id/debug',
     ]);
   });
+  it('registers the console prompt improver only when injected', () => {
+    expect(createApiRoutes(deps()).some((route) => route.path === '/prompts/improve')).toBe(false);
+    expect(createApiRoutes({ ...deps(), promptImprover: { improve: async () => 'x' } })
+      .some((route) => route.method === 'post' && route.path === '/prompts/improve')).toBe(true);
+  });
   it('registers the resource snapshot and explicit storage actions when injected', () => {
     const routes = createApiRoutes({ ...deps(), appResources: {} as never });
     expect(routes.filter((r) => r.path.startsWith('/resources')).map((r) => `${r.method} ${r.path}`)).toEqual([
@@ -356,6 +361,7 @@ describe('createApiRoutes', () => {
       'put /config/:namespace',
       'delete /config/:namespace',
       'get /tools/commands',
+      'post /config/search',
       'post /config/assistant',
       'get /meta/operations',
       'get /meta/operations/:operationId',

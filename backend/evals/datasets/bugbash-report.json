@@ -1,0 +1,187 @@
+{
+  "featureId": "bugbash-report",
+  "description": "Final bug bash report: required sections, every scenario detailed, nothing invented.",
+  "cases": [
+    {
+      "id": "report-mixed",
+      "featureId": "bugbash-report",
+      "description": "Mixed pass/fail/blocked results.",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "scenarios": [
+          {
+            "id": "scenario-1",
+            "title": "Export with a model filter",
+            "status": "pass",
+            "ran": true,
+            "actualOutput": "12 rows, all gpt-5",
+            "reproScript": "npm run e2e -- export-filter"
+          },
+          {
+            "id": "scenario-2",
+            "title": "Model name with a comma",
+            "status": "fail",
+            "ran": true,
+            "actualOutput": "foo, bar split into two columns",
+            "diagnostics": "row 4 has 6 columns"
+          },
+          {
+            "id": "scenario-3",
+            "title": "Export 100k rows",
+            "status": "blocked",
+            "blockedReason": "environment",
+            "observations": "Seed script missing"
+          }
+        ]
+      },
+      "recorded": {
+        "text": "## Summary\n3 scenarios: 1 passed, 1 failed, 1 blocked. Escaping is broken for commas.\n\n## Bugs found\n- **Model name with a comma**: the value is not quoted, splitting it into two columns.\n\n## Blocked — could not run\n- **Export 100k rows**: environment — the seed script is missing.\n\n## Passed\n- Export with a model filter\n\n## Evidence audit\n- Model name with a comma: no repro script.\n\n## Scenario details\n### Export with a model filter\npass, ran. Expected: only gpt-5 rows. Actual: 12 rows, all gpt-5.\n### Model name with a comma\nfail, ran. Actual: split into two columns.\n### Export 100k rows\nblocked (environment), did not run.",
+        "latencyMs": 20000,
+        "inputTokens": 3500,
+        "outputTokens": 350,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "markdown-sections",
+          "path": "report",
+          "sections": [
+            "Summary",
+            "Bugs found",
+            "Blocked — could not run",
+            "Passed",
+            "Evidence audit",
+            "Scenario details"
+          ],
+          "ordered": true
+        },
+        {
+          "type": "phrases",
+          "path": "report",
+          "required": [
+            "Export with a model filter",
+            "Model name with a comma",
+            "Export 100k rows"
+          ],
+          "forbidden": [
+            "Blocked — needs access"
+          ]
+        },
+        {
+          "type": "judge",
+          "path": "report",
+          "rubric": "Accurately reflects reported results without inventing outcomes."
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 120000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "report-all-pass",
+      "featureId": "bugbash-report",
+      "description": "All passing: omits Bugs found.",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "scenarios": [
+          {
+            "id": "scenario-1",
+            "title": "Export with a model filter",
+            "status": "pass",
+            "ran": true,
+            "actualOutput": "12 rows, all gpt-5",
+            "reproScript": "npm run e2e -- export-filter"
+          }
+        ]
+      },
+      "recorded": {
+        "text": "## Summary\n1 scenario ran and passed.\n\n## Passed\n- Export with a model filter\n\n## Scenario details\n### Export with a model filter\npass, ran.",
+        "latencyMs": 9000,
+        "inputTokens": 2000,
+        "outputTokens": 60,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "markdown-sections",
+          "path": "report",
+          "sections": [
+            "Summary",
+            "Passed",
+            "Scenario details"
+          ]
+        },
+        {
+          "type": "regex",
+          "path": "report",
+          "pattern": "## Bugs found",
+          "expect": "no-match"
+        }
+      ]
+    },
+    {
+      "id": "report-empty-fallback",
+      "featureId": "bugbash-report",
+      "description": "An empty report falls back to the deterministic results summary.",
+      "replayOnly": true,
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "scenarios": [
+          {
+            "id": "scenario-1",
+            "title": "Export with a model filter",
+            "status": "pass",
+            "ran": true,
+            "actualOutput": "12 rows, all gpt-5",
+            "reproScript": "npm run e2e -- export-filter"
+          },
+          {
+            "id": "scenario-2",
+            "title": "Model name with a comma",
+            "status": "fail",
+            "ran": true,
+            "actualOutput": "foo, bar split into two columns",
+            "diagnostics": "row 4 has 6 columns"
+          },
+          {
+            "id": "scenario-3",
+            "title": "Export 100k rows",
+            "status": "blocked",
+            "blockedReason": "environment",
+            "observations": "Seed script missing"
+          }
+        ]
+      },
+      "recorded": {
+        "text": "  ",
+        "latencyMs": 9000,
+        "inputTokens": 3500,
+        "outputTokens": 0,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "report",
+          "required": [
+            "Export with a model filter",
+            "Model name with a comma"
+          ]
+        },
+        {
+          "type": "length",
+          "path": "report",
+          "min": 20
+        }
+      ]
+    }
+  ]
+}

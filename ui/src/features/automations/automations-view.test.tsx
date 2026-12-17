@@ -877,4 +877,91 @@ describe('AutomationsView', () => {
     expect(screen.getByText('reading logs')).toBeInTheDocument();
     expect(screen.getByText(/final summary/i)).toBeInTheDocument();
   });
+
+  it.each([
+    ['an AI monitor without a Microsoft session', {}, undefined],
+    ['a non-pipeline Azure check', { name: 'Azure health', check: { type: 'http', url: 'https://x' } }, undefined],
+    ['an Azure pipeline without a repository', { check: { type: 'ci-pipeline', provider: 'azure' } }, undefined],
+    ['an Azure pipeline with a URL repository', { check: { type: 'ci-pipeline', provider: 'azure', repo: 'https://dev.azure.com/contoso/p' } }, 'https://dev.azure.com/contoso/p'],
+    ['an Azure pipeline without an organization', { check: { type: 'ci-pipeline', provider: 'azure', repo: '/project' } }, undefined],
+  ] as const)('signs in to Microsoft for %s', async (_name, overrides, target) => {
+    setMicrosoftSignedIn(false);
+    const api = client([automation({ status: 'needs-auth', ...(overrides as Partial<Automation>) })]);
+    renderView(api);
+    const card = (await screen.findByText(overrides && 'name' in overrides ? 'Azure health' : 'Watch CI')).closest('.automation-card') as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: /^Sign in$/i }));
+    await waitFor(() => expect(api.azureSignIn).toHaveBeenCalledWith(target));
+    await waitFor(() => expect(api.resumeAutomation).toHaveBeenCalledWith('a1'));
+    resetMicrosoftSignedIn();
+  });
+
+  it('explains Microsoft sign-in failures without resuming', async () => {
+    setMicrosoftSignedIn(false);
+    const api = client([automation({ status: 'needs-auth' })], {
+      azureSignIn: vi.fn()
+        .mockResolvedValueOnce({ authenticated: false, account: null, message: null })
+        .mockRejectedValueOnce(new Error('Broker crashed'))
+        .mockRejectedValueOnce('nope'),
+    });
+    renderView(api);
+    const card = (await screen.findByText('Watch CI')).closest('.automation-card') as HTMLElement;
+    const signIn = () => fireEvent.click(within(card).getByRole('button', { name: /^Sign in$/i }));
+    signIn();
+    expect(await within(card).findByText('Sign-in did not complete. Please try again.')).toBeInTheDocument();
+    signIn();
+    expect(await within(card).findByText('Broker crashed')).toBeInTheDocument();
+    signIn();
+    expect(await within(card).findByText('Sign-in failed.')).toBeInTheDocument();
+    expect(api.resumeAutomation).not.toHaveBeenCalled();
+    resetMicrosoftSignedIn();
+  });
+
+  it('closes GitHub sign-in or resumes after it completes', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    const api = client([automation({ status: 'needs-auth' })], {
+      githubSignInStart: vi.fn().mockResolvedValue({ userCode: 'A-1', verificationUri: 'https://github.com/login/device', deviceCode: 'd', interval: 0.01, expiresIn: 900 }),
+    });
+    renderView(api);
+    const card = (await screen.findByText('Watch CI')).closest('.automation-card') as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: /^Sign in$/i }));
+    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Sign in to GitHub' }), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    vi.mocked(api.githubSignInPoll).mockResolvedValue({ status: 'success' });
+    fireEvent.click(within(card).getByRole('button', { name: /^Sign in$/i }));
+    await waitFor(() => expect(api.resumeAutomation).toHaveBeenCalledWith('a1'), { timeout: 3000 });
+    vi.restoreAllMocks();
+  });
+
+  it('shows check failures without a scheduled retry and charts occurrences in execution insights', async () => {
+    const monitor = automation({ progress: 'Check failed: offline', nextRunAt: null });
+    const api = client([monitor], {
+      getAutomation: vi.fn().mockResolvedValue({ automation: monitor, subagents: [], runs: [
+        run({ id: 'done', endedAt: '2024-01-01T00:00:05.000Z' }),
+        run({ id: 'open', phase: 'running' as AutomationRun['phase'], endedAt: null }),
+      ] }),
+      listMetaOperations: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+    } as Partial<ApiClient>);
+    renderView(api);
+    expect(await screen.findByText(/The monitor is still watching/)).not.toHaveTextContent('Another check is scheduled');
+    fireEvent.click(screen.getByRole('button', { name: /logs/i }));
+    const details = (await screen.findByText('Execution insights')).closest('details')!;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    expect(await screen.findByRole('region', { name: 'Automation occurrences' })).toBeInTheDocument();
+  });
+
+  it('opens execution insights before any run history has loaded', async () => {
+    const api = client([automation()], {
+      getAutomation: vi.fn(() => new Promise(() => undefined)),
+      listMetaOperations: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+    } as Partial<ApiClient>);
+    renderView(api);
+    await screen.findByText('Watch CI');
+    fireEvent.click(screen.getByRole('button', { name: /logs/i }));
+    const details = screen.getByText('Execution insights').closest('details')!;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    expect(await screen.findByRole('region', { name: 'Automation occurrences' })).toBeInTheDocument();
+    expect(screen.getByText('Loading logs…')).toBeInTheDocument();
+  });
 });

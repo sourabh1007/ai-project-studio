@@ -89,6 +89,16 @@ at the provider; GitHub approval requests also name the reviewed `commit_id`.
 Provider failures are reported rather than presented as successful approvals.
 Older reviews without persisted machine results are not automatically certified.
 
+Preparing a review pins the PR head and the live target-branch commit in the
+review worktree. When that target commit is not available locally, Studio
+fetches it by SHA; if the server refuses unadvertised commits (common on Azure
+Repos), it fetches the target branch's objects instead. Refs, the checkout and
+local files are never changed. Each perspective's captured context is capped
+after JSON serialization by `reviewBoard.maxPromptContextChars` (240,000
+characters, roughly 60K tokens, by default), because perspectives run in
+parallel. Over budget, full file contents go first, then diffs of the remaining
+files, and every omission is stated in the prompt and the activity log.
+
 **Review skills** groups frozen repository guidance, IDE skills and shared
 context, with source revisions, instructions and related comments. Overview
 tags distinguish loaded guidance **captured** for the review from guidance

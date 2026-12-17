@@ -94,3 +94,48 @@ it('does not leak workspace rows into a new scope while its read is pending', as
   view.rerender(<ApiProvider value={api}><SkillUsage scope="internal" signal={0} /></ApiProvider>);
   expect(screen.queryByText('repository skill')).toBeNull();
 });
+
+it('filters to one skill identity from the activity matrix and clears the filter', async () => {
+  const api = client(snapshot([row('repository'), row('ide', { identity: 'other', name: 'other skill' })]));
+  render(<ApiProvider value={api}><SkillUsage signal={0} window={{ from: '2026-01-01', to: '2026-02-01' }} /></ApiProvider>);
+  const table = await screen.findByRole('table', { name: 'Per-skill usage' });
+  const details = screen.getByText('Skill activity matrix').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  expect(screen.getByText(/within the selected Usage time frame/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /^repository skill .*Invoked: 2$/ }));
+  expect(within(table).queryByText('other skill')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear skill identity filter' }));
+  expect(within(table).getByText('other skill')).toBeInTheDocument();
+});
+
+it('rejects malformed snapshots and keeps the previous snapshot when a refresh fails', async () => {
+  const api = client();
+  api.getSkillUsage.mockResolvedValueOnce(snapshot([row('cli')]))
+    .mockRejectedValueOnce('opaque')
+    .mockResolvedValueOnce(null as unknown as SkillUsageSnapshot);
+  render(<ApiProvider value={api}><SkillUsage signal={0} /></ApiProvider>);
+  await screen.findByRole('table', { name: 'Per-skill usage' });
+  const details = screen.getByText('Skill activity matrix').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  expect(screen.getByText(/not the global Usage date filter/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh skills' }));
+  expect(await screen.findByText(/Could not refresh skill usage; showing the previous snapshot: Could not load skill usage/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh skills' }));
+  expect(await screen.findByText(/invalid skill usage snapshot/)).toBeInTheDocument();
+});
+
+it('explains a first load failure and labels skills without a repository in the matrix', async () => {
+  const api = client(snapshot([row('cli', { repoId: null, repoName: null })]));
+  api.getFeatureSkillUsage.mockRejectedValueOnce(new Error('offline'));
+  render(<ApiProvider value={api}><SkillUsage featureId="f1" signal={0} window={{ from: 'a', to: 'b' }} /></ApiProvider>);
+  expect(await screen.findByText('Could not load skill usage: offline')).toBeInTheDocument();
+  expect(api.getFeatureSkillUsage).toHaveBeenCalledWith('f1', { from: 'a', to: 'b' });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh skills' }));
+  await screen.findByRole('table', { name: 'Per-skill usage' });
+  const details = screen.getByText('Skill activity matrix').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  expect(screen.getByText(/cli skill · CLI · No repository · agency/)).toBeInTheDocument();
+});

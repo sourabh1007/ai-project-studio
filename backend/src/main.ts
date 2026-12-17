@@ -16,7 +16,7 @@ import {
   type SessionWorktreeConfig,
 } from './session-worktree/config.js';
 import { fileURLToPath } from 'node:url';
-import { homedir } from 'node:os';
+import { freemem, homedir } from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
@@ -29,7 +29,7 @@ import { createIdGenerator } from './kernel/id-generator.js';
 import { createProcessAdmission } from './kernel/process-admission.js';
 import { createWorkTracker } from './kernel/work-tracker.js';
 import {
-  PROCESS_ADMISSION_NAMESPACE, processAdmissionConfigSchema, processAdmissionDefaults,
+  DEFAULT_MIN_FREE_MEMORY_MB, PROCESS_ADMISSION_NAMESPACE, processAdmissionConfigSchema, processAdmissionDefaults,
   type ProcessAdmissionConfig,
 } from './kernel/process-admission-config.js';
 import { createLogger, guardSink, failureErrorName, type LogLevel, type LogSinkFailure } from './kernel/logger.js';
@@ -188,6 +188,7 @@ import { createMetaRecovery, HEALTH_PROBE_PURPOSE, type MetaRecovery } from './m
 import { classifyMetaFailure } from './meta/meta-failure.js';
 import { aggregateMetaUsage } from './meta/meta-usage-by-service.js';
 import { createGithubDeviceAuth } from './github-auth/github-device-auth.js';
+import { createGithubLogin } from './github-auth/github-login.js';
 import { resolveGhExecutable } from './github-auth/gh-executable.js';
 import {
   createAzureDevOpsAuth,
@@ -355,6 +356,13 @@ import { createContextRepo } from './persistence/context-repo.js';
 import { createConfigOverrideRepo } from './persistence/config-override-repo.js';
 import { createConfigOverrideService } from './config/config-override-service.js';
 import { createSettingsAssistant } from './config/settings-assistant.js';
+import {
+  PROMPT_IMPROVER_NAMESPACE,
+  promptImproverConfigSchema,
+  promptImproverDefaults,
+  type PromptImproverConfig,
+} from './prompt-improver/config.js';
+import { createPromptImprover } from './prompt-improver/prompt-improver.js';
 import { createSelfHealService } from './self-heal/self-heal-service.js';
 import { buildGhInstallPlan } from './self-heal/gh-install.js';
 import type { Healer } from './self-heal/self-heal-contract.js';
@@ -622,6 +630,7 @@ import {
   type NewTaskConfig,
 } from './new-task/config.js';
 import { createNewTaskService } from './new-task/new-task-service.js';
+import { createNewTaskLivePlanner } from './new-task/new-task-live-plan.js';
 import { createNewTaskRunHub } from './new-task/new-task-run-hub.js';
 import type { NewTaskStreamEvent } from './new-task/new-task-run-hub.js';
 import { createNewTaskGit, newTaskWorktreePath } from './new-task/new-task-git.js';
@@ -646,6 +655,8 @@ import type { BugBashEventMap } from './bug-bash/bug-bash-contract.js';
 import { createAgentAttachmentRepo } from './persistence/agent-attachment-repo.js';
 import { createAgentUsageReader } from './persistence/agent-usage-reader.js';
 import { createBackgroundWorkRunner } from './kernel/background-work-runner.js';
+import { createWorkerAdmission } from './kernel/worker-admission.js';
+import { createStallDetector } from './kernel/stall-detector.js';
 import { spawnUsageSummaryWorker, type UsageSummaryWorkInput } from './usage-summary/usage-summary-worker-adapter.js';
 import { spawnDocumentTextWorker, type DocumentTextWorkInput } from './working-changes/document-text-worker-adapter.js';
 import { createWorkingChangesService } from './working-changes/working-changes-service.js';
@@ -735,6 +746,7 @@ async function main(): Promise<void> {
   registry.register({ namespace: LOGGING_NAMESPACE, schema: loggingConfigSchema, defaults: loggingDefaults });
   registry.register({ namespace: CLIENT_OPERATIONS_NAMESPACE, schema: clientOperationsConfigSchema, defaults: clientOperationsDefaults });
   registry.register({ namespace: SUMMARIZER_NAMESPACE, schema: summarizerConfigSchema, defaults: summarizerDefaults });
+  registry.register({ namespace: PROMPT_IMPROVER_NAMESPACE, schema: promptImproverConfigSchema, defaults: promptImproverDefaults });
   registry.register({ namespace: API_NAMESPACE, schema: apiConfigSchema, defaults: apiDefaults });
   registry.register({ namespace: SSE_NAMESPACE, schema: sseConfigSchema, defaults: sseDefaults });
   registry.register({ namespace: BACKGROUND_WORK_NAMESPACE, schema: backgroundWorkConfigSchema, defaults: backgroundWorkDefaults });
@@ -962,6 +974,7 @@ async function main(): Promise<void> {
     secretLookup: (name) => process.env[name],
   });
   const effectiveLogging = config[LOGGING_NAMESPACE] as LoggingConfig;
+  const backgroundWorkConfig = config[BACKGROUND_WORK_NAMESPACE] as BackgroundWorkConfig;
   const jobsConfig = config[BACKGROUND_JOBS_NAMESPACE] as BackgroundJobsConfig;
   const backgroundJobs = createBackgroundJobs({
     now: () => Date.now(), maxJobs: jobsConfig.maxJobs,
@@ -1078,7 +1091,27 @@ async function main(): Promise<void> {
   const resourceMonitor = createSystemResourceSampler(
     config[RESOURCE_PRESSURE_NAMESPACE] as ResourcePressureConfig,
   );
-  const processAdmission = createProcessAdmission(config[PROCESS_ADMISSION_NAMESPACE] as ProcessAdmissionConfig);
+  // One shared memory reserve for every headless CLI and worker isolate: nothing
+  // is reserved per metasession; each start is admitted against live free memory.
+  const freeMemoryMb = () => freemem() / (1024 * 1024);
+  const processAdmission = createProcessAdmission(config[PROCESS_ADMISSION_NAMESPACE] as ProcessAdmissionConfig, {
+    freeMemoryMb,
+  });
+  const sharedMemoryReserveMb = () => processAdmission.limits().minFreeMemoryMb ?? DEFAULT_MIN_FREE_MEMORY_MB;
+  const workerAdmission = createWorkerAdmission({
+    maxConcurrent: backgroundWorkConfig.maxConcurrentWorkers ?? backgroundWorkDefaults.maxConcurrentWorkers,
+    minFreeMemoryMb: sharedMemoryReserveMb,
+    freeMemoryMb,
+    onRefused: (details) => logger.warn('Worker start refused: low free memory', details),
+  });
+  const stallDetector = createStallDetector({
+    now: () => Date.now(), intervalMs: 1_000, thresholdMs: 2_000,
+    onStall: ({ blockedMs }) => logger.warn('Event loop stalled', {
+      blockedMs, heapUsedMb: Math.round(process.memoryUsage().heapUsed / 1048576),
+      freeMemoryMb: Math.round(freeMemoryMb()), workers: workerAdmission.stats(), processes: processAdmission.stats(),
+    }),
+  });
+  setInterval(() => stallDetector.tick(), 1_000).unref();
   type ProviderProbeProcess = { kill(): void; done: Promise<unknown> };
   const providerProbeHandles = new Set<ProviderProbeProcess>();
   const providerProbeWork = createWorkTracker<ProviderProbeProcess>();
@@ -1411,7 +1444,9 @@ async function main(): Promise<void> {
       return { installed };
     },
   };
-  const claudeHistoryStore = createClaudeNativeHistoryStore(claudeConfig, { baseEnv: process.env, home: homedir() });
+  const claudeHistoryStore = createClaudeNativeHistoryStore(claudeConfig, {
+    baseEnv: process.env, home: homedir(), admission: workerAdmission,
+  });
   const installedProviderIds = (): Set<string> => {
     const ids = new Set<string>();
     if (copilotConfig.enabled && copilotBootstrapper.status().installed) {
@@ -1588,7 +1623,20 @@ async function main(): Promise<void> {
         clearTimeout(timer);
       }
     },
-    ghLogin: (token) =>
+    ghLogin: createGithubLogin({
+      identify: async (token) => {
+        const response = await fetch('https://api.github.com/user', {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+          signal: AbortSignal.timeout(15_000),
+          redirect: 'error',
+        });
+        if (!response.ok) return null;
+        const body = await response.json() as { login?: unknown };
+        return typeof body.login === 'string' ? body.login : null;
+      },
+      readToken: (login) => githubAuth.readToken(login),
+      run: ghRun,
+      login: (token) =>
       new Promise((resolve) => {
         const child = execFile(
           ghCommand,
@@ -1608,6 +1656,7 @@ async function main(): Promise<void> {
         );
         child.stdin?.end(`${token}\n`);
       }),
+    }),
   });
   // On a successful in-app sign-in, immediately propagate the new token to
   // sessions rather than waiting for the hourly refresh.
@@ -2137,7 +2186,12 @@ async function main(): Promise<void> {
     },
     reader: createCliMcpLogReader(pathJoin(homedir(), copilotHistoryConfig.subdir, 'session-state')),
     usage: mcpUsageRepo,
-    logger: { warn: (message, data) => { mcpCaptureIssue = message; logger.warn(message, data); } },
+    // A partially readable log is a data-quality note (already logged once per
+    // source); only unreadable logs or failed enumeration fail the job.
+    logger: { warn: (message, data) => {
+      if (message !== 'MCP usage log capture is partial') mcpCaptureIssue = message;
+      logger.warn(message, data);
+    } },
   });
   backgroundJobs.register({
     id: 'mcp-usage', label: 'MCP and skill usage collection', category: 'usage', pausable: true,
@@ -3032,6 +3086,7 @@ async function main(): Promise<void> {
       timeoutMs: copilotHistoryConfig.livePromptTimeoutMs,
       workerMemoryMb: copilotHistoryConfig.livePromptWorkerMemoryMb,
     },
+    admission: workerAdmission,
   });
   const copilotHistoryReader = createCopilotHistoryReader({
     source: createCopilotHistoryDb({
@@ -3316,7 +3371,16 @@ async function main(): Promise<void> {
     now: () => Date.now(), idleWorkerMs: jobsConfig.idleWorkerMs,
     resources: () => resourceMonitor.snapshot(), pools: () => allWarmPools,
     clearUnusedCaches: () => sessionGraphsService?.releaseUnusedCaches?.(Date.now() - jobsConfig.idleWorkerMs),
+    memory: () => processAdmission.memory(),
+    onShed: (details) => logger.warn('Low memory: releasing a warm metasession instead of starting new ones', details),
   });
+  // Memory crunch loop: shed warm metasessions one at a time while free memory
+  // is below the shared reserve, and admit (or time out) memory-blocked launches.
+  const MEMORY_RECHECK_MS = 2_000;
+  setInterval(() => {
+    resourceOptimizer.shed();
+    processAdmission.recheckMemory();
+  }, MEMORY_RECHECK_MS).unref();
   // Keeps the warm pool working on its own; null until the pool starts.
   let metaRecovery: MetaRecovery | null = null;
   let warmPoolStarting = false;
@@ -3962,18 +4026,20 @@ async function main(): Promise<void> {
     },
     config: prReviewConfig,
   });
-  const backgroundWorkConfig = config[BACKGROUND_WORK_NAMESPACE] as BackgroundWorkConfig;
   const backgroundRunner = createBackgroundWorkRunner<ChangeGraphWorkInput, BuiltChangeGraph>({
     config: backgroundWorkConfig,
     spawn: (input, progress) => spawnChangeGraphWorker(input, progress, backgroundWorkConfig.workerMemoryMb),
+    admission: workerAdmission,
   });
   const usageSummaryRunner = createBackgroundWorkRunner<UsageSummaryWorkInput, UsageSummary>({
     config: backgroundWorkConfig,
     spawn: (input, progress) => spawnUsageSummaryWorker(input, progress, backgroundWorkConfig.workerMemoryMb),
+    admission: workerAdmission,
   });
   const documentTextRunner = createBackgroundWorkRunner<DocumentTextWorkInput, string>({
     config: backgroundWorkConfig,
     spawn: (input, progress) => spawnDocumentTextWorker(input, progress, backgroundWorkConfig.workerMemoryMb),
+    admission: workerAdmission,
   });
   const workingChangesConfig = config[WORKING_CHANGES_NAMESPACE] as WorkingChangesConfig;
   const workingChangesService = workingChangesConfig.enabled ? createWorkingChangesService({
@@ -3998,10 +4064,12 @@ async function main(): Promise<void> {
   const sessionChangeGraphRunner = createBackgroundWorkRunner<ChangeGraphWorkInput, BuiltChangeGraph>({
     config: backgroundWorkConfig,
     spawn: (input, progress) => spawnChangeGraphWorker(input, progress, backgroundWorkConfig.workerMemoryMb),
+    admission: workerAdmission,
   });
   const projectScanRunner = createBackgroundWorkRunner<ProjectScanWorkInput, ScannedProject[]>({
     config: backgroundWorkConfig,
     spawn: (input, progress) => spawnProjectScanWorker(input, progress, backgroundWorkConfig.workerMemoryMb),
+    admission: workerAdmission,
   });
   for (const [id, label, runner] of [
     ['review-graphs', 'Review change graphs', backgroundRunner],
@@ -4533,6 +4601,16 @@ async function main(): Promise<void> {
     bus: bus as unknown as EventBus<NewTaskEventMap>,
   });
   const newTaskRunHub = createNewTaskRunHub({ service: newTaskService });
+  // Plan studio: a metasession reads the planning console's live transcript.
+  // Only a running console that belongs to the same feature is readable.
+  const newTaskLivePlanner = createNewTaskLivePlanner({
+    ai: metaAi,
+    config: newTaskConfig,
+    readTranscript: (featureId, sessionId) => {
+      if (sessionRepo.get(sessionId)?.featureId !== featureId) return null;
+      return terminalManager?.get(sessionId)?.transcriptText() ?? null;
+    },
+  });
   // The Bug Bash agent: read the feature's repository to generate edge-case
   // scenarios, then run the accepted ones across a team of parallel tester
   // sub-agents and compile a report. It never edits code or opens a PR, so it
@@ -4996,6 +5074,10 @@ async function main(): Promise<void> {
   const router = express.Router();
   router.post('/sessions/:sessionId/text-attachments', createTextAttachmentBody(textAttachmentsConfig.fileBytes));
   const settingsAssistant = createSettingsAssistant({ ai: metaAi });
+  const promptImprover = createPromptImprover({
+    ai: metaAi,
+    config: () => config[PROMPT_IMPROVER_NAMESPACE] as PromptImproverConfig,
+  });
 
   // Self-healing: environment problems the IDE can fix on the user's behalf
   // (rather than surfacing a dead-end error). Each healer verifies the problem,
@@ -5350,6 +5432,7 @@ async function main(): Promise<void> {
       configSecretPaths,
       configOverrides: configOverrideService,
       settingsAssistant,
+      promptImprover,
       selfHeal: selfHealService,
       systemHealth: healthReportService,
       configSchema: () => describeNamespaces(registry),
@@ -5908,6 +5991,70 @@ async function main(): Promise<void> {
       const plan = typeof body.plan === 'string' ? body.plan : '';
       try {
         const run = newTaskService.applyRefinedPlan(attachmentId, plan);
+        res.json({ run });
+      } catch (error) {
+        const mapped = toErrorResult(error);
+        res.status(mapped.status).json(mapped.body);
+      }
+    },
+  );
+
+  // Plan studio: the planning console's recent text for the live preview.
+  // Cheap (no AI turn), so the UI polls it while the console is open.
+  app.get(
+    `${apiConfig.basePath}/features/:featureId/new-task/:attachmentId/console`,
+    (req, res) => {
+      const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
+      try {
+        res.json({ text: newTaskLivePlanner.consoleTail(req.params.featureId, sessionId, 8_000) });
+      } catch (error) {
+        const mapped = toErrorResult(error);
+        res.status(mapped.status).json(mapped.body);
+      }
+    },
+  );
+
+  // Plan studio: one live-plan metasession turn over the console discussion.
+  // Returns the updated agent-ready plan plus next-question suggestions;
+  // nothing is persisted until the user adopts the plan.
+  app.post(
+    `${apiConfig.basePath}/features/:featureId/new-task/:attachmentId/live-plan`,
+    async (req, res) => {
+      const body = (req.body ?? {}) as { sessionId?: unknown; notes?: unknown; previousPlan?: unknown };
+      const controller = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+      try {
+        res.json(await newTaskLivePlanner.update({
+          featureId: req.params.featureId,
+          attachmentId: req.params.attachmentId,
+          sessionId: typeof body.sessionId === 'string' ? body.sessionId : undefined,
+          notes: typeof body.notes === 'string' ? body.notes : undefined,
+          previousPlan: typeof body.previousPlan === 'string' ? body.previousPlan : undefined,
+          signal: controller.signal,
+        }));
+      } catch (error) {
+        const mapped = toErrorResult(error);
+        res.status(mapped.status).json(mapped.body);
+      }
+    },
+  );
+
+  // Plan studio: adopt the agreed plan as the run's approved plan (prepares
+  // the worktree, marks the run planned) so Implement continues as before.
+  app.post(
+    `${apiConfig.basePath}/features/:featureId/new-task/:attachmentId/adopt-plan`,
+    async (req, res) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const str = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined;
+      try {
+        const run = await newTaskService.adoptPlan(req.params.attachmentId, req.params.featureId, {
+          problem: str(body.problem) ?? '',
+          context: str(body.context),
+          plan: str(body.plan) ?? '',
+          title: str(body.title),
+          summary: str(body.summary),
+          baseBranch: str(body.baseBranch),
+        });
         res.json({ run });
       } catch (error) {
         const mapped = toErrorResult(error);

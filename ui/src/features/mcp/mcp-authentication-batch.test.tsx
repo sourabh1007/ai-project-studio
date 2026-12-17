@@ -406,4 +406,48 @@ describe('McpAuthenticationBatch', () => {
     expect(api.cancelMcpAuthentication).toHaveBeenCalledWith('agency', 'one', 'one-job');
     expect(onBackgroundError).toHaveBeenCalledWith(expect.stringContaining('Could not confirm cancellation'));
   });
+
+  it('stops a failed start, explains unknown failures and missing links, and reports observed completions', async () => {
+    const onObserved = vi.fn();
+    const api = {
+      inspectMcpServer: vi.fn()
+        .mockResolvedValueOnce(inspected('one', 'failed', true))
+        .mockRejectedValueOnce(new Error('Spawn failed'))
+        .mockResolvedValueOnce(server('three', { toolDiscovery: { status: 'failed', authRequired: true, message: null, output: [] } }))
+        .mockRejectedValueOnce('socket closed'),
+      startMcpAuthentication: vi.fn()
+        .mockRejectedValueOnce(new Error('Start offline'))
+        .mockResolvedValueOnce(job('one', { authUrl: null }))
+        .mockResolvedValueOnce(job('one', { status: 'failed', message: '' })),
+      getMcpAuthentication: vi.fn().mockResolvedValue(job('one', { status: 'completed', server: inspected('one') })),
+      cancelMcpAuthentication: vi.fn(),
+    } as unknown as ApiClient;
+    const onBackgroundError = vi.fn();
+    render(<ApiProvider value={api}><McpAuthenticationBatch providerId="agency" servers={[server('one'), server('two'), server('three'), server('four')]}
+      onClose={vi.fn()} onOpenAuth={vi.fn()} onBackgroundError={onBackgroundError} onObserved={onObserved} /></ApiProvider>);
+    await finishChecks();
+    expect(resultRow('two')).toHaveTextContent('Spawn failed');
+    expect(resultRow('four')).toHaveTextContent('socket closed');
+    expect(resultRow('three')).toHaveTextContent('Native sign-in continuation is unavailable for this server.');
+    await beginAuthentication();
+    expect(screen.getByRole('alert')).toHaveTextContent('Start offline');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop reauthentication' }));
+    expect(resultRow('one')).toHaveTextContent('Sign-in stopped. Access is not confirmed');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reauthenticate required servers' })); });
+    expect(screen.getByText('Device code:')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open sign-in page' })).toBeNull();
+    await tick();
+    expect(onObserved).toHaveBeenCalledWith(expect.objectContaining({ name: 'one', tools: expect.any(Array) }));
+    expect(screen.getByText('1 of 1 sign-ins verified.')).toBeInTheDocument();
+  });
+
+  it('uses a default message when a failed job has none', async () => {
+    mount([server('one')], {
+      inspectMcpServer: vi.fn().mockResolvedValue(inspected('one', 'failed', true)),
+      startMcpAuthentication: vi.fn().mockResolvedValue(job('one', { status: 'failed', message: '' })),
+    });
+    await finishChecks();
+    await beginAuthentication();
+    expect(resultRow('one')).toHaveTextContent('Sign-in was not confirmed.');
+  });
 });

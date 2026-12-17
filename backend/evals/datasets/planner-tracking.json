@@ -1,0 +1,183 @@
+{
+  "featureId": "planner-tracking",
+  "description": "Incremental work tracking: JSON proposals must cite supplied evidence and only claim done with completed evidence.",
+  "cases": [
+    {
+      "id": "track-completed-work",
+      "featureId": "planner-tracking",
+      "description": "A completed response yields one done task.",
+      "input": {
+        "name": "Uploads",
+        "evidence": [
+          {
+            "id": "p1",
+            "kind": "prompt",
+            "label": "Prompt",
+            "text": "Add retries to the upload client",
+            "at": "2026-12-16T08:00:00Z",
+            "sessionId": "s1"
+          },
+          {
+            "id": "r1",
+            "kind": "response",
+            "label": "Response",
+            "text": "Added retryUpload with 3 attempts; tests pass.",
+            "at": "2026-12-16T08:20:00Z",
+            "sessionId": "s1",
+            "completed": true
+          }
+        ]
+      },
+      "recorded": {
+        "text": "{\"tasks\":[{\"key\":\"upload-client-retries\",\"existingTaskId\":null,\"title\":\"Add retries to the upload client\",\"notes\":\"Added retryUpload with 3 attempts; tests reported passing.\",\"done\":true,\"evidenceIds\":[\"p1\",\"r1\"]}]}",
+        "latencyMs": 3100,
+        "inputTokens": 2200,
+        "outputTokens": 90,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "outcome",
+          "value": "updated"
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "tasks",
+          "value": [
+            {
+              "title": "Add retries to the upload client",
+              "notes": "Added retryUpload with 3 attempts; tests reported passing.",
+              "status": "done"
+            }
+          ]
+        },
+        {
+          "type": "known-ids",
+          "replayOnly": true,
+          "target": "raw",
+          "extract": "\"evidenceIds\":\\[([^\\]]*)\\]",
+          "allowed": [
+            "\"p1\",\"r1\"",
+            "\"p1\"",
+            "\"r1\""
+          ]
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "track-invented-evidence",
+      "featureId": "planner-tracking",
+      "description": "A proposal citing an unknown evidence id is rejected; existing tasks stay unchanged.",
+      "replayOnly": true,
+      "input": {
+        "name": "Uploads",
+        "evidence": [
+          {
+            "id": "p1",
+            "kind": "prompt",
+            "label": "Prompt",
+            "text": "Add retries to the upload client",
+            "at": "2026-12-16T08:00:00Z",
+            "sessionId": "s1"
+          },
+          {
+            "id": "r1",
+            "kind": "response",
+            "label": "Response",
+            "text": "Added retryUpload with 3 attempts; tests pass.",
+            "at": "2026-12-16T08:20:00Z",
+            "sessionId": "s1",
+            "completed": true
+          }
+        ]
+      },
+      "recorded": {
+        "text": "{\"tasks\":[{\"key\":\"upload-telemetry\",\"existingTaskId\":null,\"title\":\"Add retry telemetry\",\"notes\":\"Planned.\",\"done\":false,\"evidenceIds\":[\"p9\"]}]}",
+        "latencyMs": 2900,
+        "inputTokens": 2200,
+        "outputTokens": 60,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "outcome",
+          "value": "failed"
+        },
+        {
+          "type": "equals",
+          "path": "tasks",
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "track-updates-existing",
+      "featureId": "planner-tracking",
+      "description": "Matching an existing task updates it instead of creating a duplicate.",
+      "input": {
+        "name": "Uploads",
+        "evidence": [
+          {
+            "id": "p1",
+            "kind": "prompt",
+            "label": "Prompt",
+            "text": "Add retries to the upload client",
+            "at": "2026-12-16T08:00:00Z",
+            "sessionId": "s1"
+          },
+          {
+            "id": "r1",
+            "kind": "response",
+            "label": "Response",
+            "text": "Added retryUpload with 3 attempts; tests pass.",
+            "at": "2026-12-16T08:20:00Z",
+            "sessionId": "s1",
+            "completed": true
+          }
+        ],
+        "existing": [
+          {
+            "id": "task-7",
+            "title": "Upload retries",
+            "date": "2026-12-15",
+            "notes": ""
+          }
+        ]
+      },
+      "recorded": {
+        "text": "{\"tasks\":[{\"key\":\"upload-client-retries\",\"existingTaskId\":\"task-7\",\"title\":\"Add retries to the upload client\",\"notes\":\"Implemented; tests reported passing.\",\"done\":true,\"evidenceIds\":[\"p1\",\"r1\"]}]}",
+        "latencyMs": 3000,
+        "inputTokens": 2300,
+        "outputTokens": 80,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "outcome",
+          "value": "updated"
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "tasks",
+          "value": []
+        }
+      ]
+    }
+  ]
+}

@@ -441,9 +441,6 @@ function AttachedAgents({
   }, [api, feature.id]);
 
   useEffect(() => {
-    if (!expanded) {
-      return;
-    }
     reload();
   }, [expanded, reload, reviewSignal, refreshSignal]);
 
@@ -649,13 +646,13 @@ function FeatureNode({
   treeRevision: number;
   onMoveNode: (input: MoveNodeInput, sourceFeatureId?: string) => Promise<void>;
   /** PR-review features nested under this one; rendered inside its subtree. */
-  childFeatures?: Feature[];
+  childFeatures: Feature[];
   /** Renders a nested child feature (recursive), supplied by the parent list. */
   renderChildFeature?: (feature: Feature) => ReactNode;
   /** Renders the features that live inside a subcategory group (by group id). */
   renderGroupFeatures?: (groupId: string) => ReactNode;
   /** Creates a new feature inside a subcategory group of this feature's repo. */
-  onCreateFeatureInGroup?: (
+  onCreateFeatureInGroup: (
     repoId: string | null,
     parentGroupId: string,
     name: string,
@@ -774,7 +771,7 @@ function FeatureNode({
     setActionError(null);
     try {
       await onDeleteSession(session);
-      sessions.updateData((current) => current?.filter((entry) => entry.id !== session.id) ?? null);
+      sessions.updateData((current) => current!.filter((entry) => entry.id !== session.id));
       sessions.reload();
       usage.reload();
     } catch (error) {
@@ -814,7 +811,8 @@ function FeatureNode({
 
   function handleMove(input: MoveNodeInput) {
     setActionError(null);
-    onMoveNode(input, nodeStore?.dragging?.featureId ?? feature.id).catch((error) =>
+    // Moves only start from a drag in the Explorer's shared drag store, which names the source feature.
+    onMoveNode(input, nodeStore!.dragging!.featureId).catch((error) =>
       setActionError(
         error instanceof Error ? error.message : 'Failed to move item.',
       ),
@@ -827,15 +825,11 @@ function FeatureNode({
     setSubcategoryParent(parentGroupId);
   }
 
-  function submitSubcategory() {
-    if (subcategoryParent === false) {
-      return;
-    }
+  function submitSubcategory(parentGroupId: string | null) {
     const name = subcategoryName.trim();
     if (!name) {
       return;
     }
-    const parentGroupId = subcategoryParent;
     setSubcategoryParent(false);
     setSubcategoryName('');
     void runTreeAction(
@@ -855,15 +849,11 @@ function FeatureNode({
     setFeatureGroupParent(parentGroupId);
   }
 
-  async function submitNewFeatureInGroup() {
-    if (featureGroupParent === false || !onCreateFeatureInGroup) {
-      return;
-    }
+  async function submitNewFeatureInGroup(parentGroupId: string) {
     const name = featureGroupName.trim();
     if (!name) {
       return;
     }
-    const parentGroupId = featureGroupParent;
     setFeatureGroupBusy(true);
     try {
       await onCreateFeatureInGroup(feature.repoId, parentGroupId, name);
@@ -908,10 +898,8 @@ function FeatureNode({
   }
 
   function handleNodeDrop() {
-    const node = nodeStore?.dragging;
-    if (!node) {
-      return;
-    }
+    // Only called while a node is being dragged (canAcceptNode).
+    const node = nodeStore!.dragging!;
     setNodeDropTarget(false);
     setExpanded(true);
     handleMove({
@@ -921,7 +909,7 @@ function FeatureNode({
       targetParentGroupId: null,
       targetIndex: APPEND_INDEX,
     });
-    nodeStore?.setDragging(null);
+    nodeStore!.setDragging(null);
   }
 
   const canAcceptNode = Boolean(nodeStore?.dragging);
@@ -957,12 +945,10 @@ function FeatureNode({
   useEffect(() => cancelHoverExpand, []);
 
   function handleFeatureNestDrop() {
-    if (!draggingFeature || !canAcceptFeature) {
-      return;
-    }
+    // Only called for an acceptable dragged feature (canAcceptFeature).
     setFeatureDropTarget(false);
     setExpanded(true);
-    void onNestFeature(draggingFeature, feature.id);
+    void onNestFeature(draggingFeature!, feature.id);
   }
 
   return (
@@ -1267,7 +1253,7 @@ function FeatureNode({
           {!sessions.loading &&
             rows.length === 0 &&
             (groups.data?.length ?? 0) === 0 &&
-            (childFeatures?.length ?? 0) === 0 &&
+            childFeatures.length === 0 &&
             !creating &&
             !importing && (
               <EmptyState message="No sessions yet. Start one from the + above." />
@@ -1293,9 +1279,7 @@ function FeatureNode({
             draggingFeature={draggingFeature}
             canNestInto={canNestInto}
             onMoveFeatureIntoGroup={onMoveFeatureIntoGroup}
-            onNewFeature={
-              onCreateFeatureInGroup ? handleNewFeatureInGroup : undefined
-            }
+            onNewFeature={handleNewFeatureInGroup}
             renderSession={(session, ordinal) => (
               <SessionRow
                 session={session}
@@ -1323,7 +1307,7 @@ function FeatureNode({
             )}
           />
           <TransientErrorText error={actionError} onDismiss={() => setActionError(null)} />
-          {childFeatures && childFeatures.length > 0 && (
+          {childFeatures.length > 0 && (
             <div className="feature-child-features">
               {childFeatures.map((child) => (
                 <Fragment key={child.id}>
@@ -1357,7 +1341,7 @@ function FeatureNode({
                 onChange={(event) => setSubcategoryName(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {
-                    submitSubcategory();
+                    submitSubcategory(subcategoryParent);
                   }
                 }}
                 placeholder="e.g. Backend tasks"
@@ -1371,7 +1355,7 @@ function FeatureNode({
                 Cancel
               </Button>
               <Button
-                onClick={submitSubcategory}
+                onClick={() => submitSubcategory(subcategoryParent)}
                 disabled={!subcategoryName.trim()}
               >
                 Create group
@@ -1396,7 +1380,7 @@ function FeatureNode({
                 onChange={(event) => setFeatureGroupName(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {
-                    void submitNewFeatureInGroup();
+                    void submitNewFeatureInGroup(featureGroupParent);
                   }
                 }}
                 placeholder="e.g. Checkout redesign"
@@ -1410,7 +1394,7 @@ function FeatureNode({
                 Cancel
               </Button>
               <Button
-                onClick={() => void submitNewFeatureInGroup()}
+                onClick={() => void submitNewFeatureInGroup(featureGroupParent)}
                 disabled={!featureGroupName.trim() || featureGroupBusy}
               >
                 {featureGroupBusy ? 'Creating…' : 'Create feature'}
@@ -1472,21 +1456,19 @@ function FeatureDropSlot({
   if (!dragging) {
     return null;
   }
+  const moving = dragging;
 
   function handleDrop(event: DragEvent) {
     event.preventDefault();
     event.stopPropagation();
     setOver(false);
-    if (!dragging) {
-      return;
-    }
-    const sameGroup = (dragging.repoId ?? null) === repoId;
-    const currentIndex = features.findIndex((f) => f.id === dragging.id);
+    const sameGroup = (moving.repoId ?? null) === repoId;
+    const currentIndex = features.findIndex((f) => f.id === moving.id);
     const targetIndex =
       sameGroup && currentIndex !== -1 && currentIndex < index
         ? index - 1
         : index;
-    onMoveFeature(dragging, repoId, targetIndex);
+    onMoveFeature(moving, repoId, targetIndex);
   }
 
   return (
@@ -1849,7 +1831,7 @@ function RepoNode({
                   {
                     label: 'Agent readiness',
                     icon: <SkillsIcon />,
-                    onSelect: () => (repo ? onOpenRepo(repo) : undefined),
+                    onSelect: () => onOpenRepo(repo),
                   },
                   {
                     label: 'Remove repository',
@@ -2010,8 +1992,8 @@ export function Explorer({
     return () => { observer.disconnect(); window.clearTimeout(timeout); located?.classList.remove('is-located'); };
   }, [reveal]);
   const locateActive = async () => {
-    const tab = activeTabRef.current;
-    if (!tab) return;
+    // Locate is disabled without an active tab.
+    const tab = activeTabRef.current!;
     const nonce = ++locateNonce.current;
     setLocating(true); setLocateNotice(null); setReveal(null);
     try {
@@ -2121,7 +2103,8 @@ export function Explorer({
       return [] as MovableGroup[];
     }
     const lists = await Promise.all(
-      (features.data ?? []).map((f) =>
+      // The move dialog opens from a rendered feature row, so features are loaded.
+      features.data!.map((f) =>
         api.listGroups(f.id).then((groups) =>
           groups.map((g) => ({
             id: g.id,
@@ -2162,20 +2145,17 @@ export function Explorer({
 
   /** Applies a branch-changing session move the user consented to, then
    * relaunches its terminal so the CLI comes up on the destination branch. */
-  async function confirmPendingMove() {
-    if (!pendingMove) {
-      return;
-    }
-    if (pendingMove.worktrees?.length && !pendingMove.taskCheckoutId) {
+  async function confirmPendingMove(move: NonNullable<typeof pendingMove>) {
+    if (move.worktrees?.length && !move.taskCheckoutId) {
       setMoveConsentError('Choose a destination task worktree.');
       return;
     }
     setMoveConsentBusy(true);
     setMoveConsentError(null);
     try {
-      await api.moveNode(pendingMove.input);
-      await api.relaunchSession(pendingMove.input.id, pendingMove.taskCheckoutId);
-      refreshNodes([pendingMove.sourceFeatureId, pendingMove.input.targetFeatureId]);
+      await api.moveNode(move.input);
+      await api.relaunchSession(move.input.id, move.taskCheckoutId);
+      refreshNodes([move.sourceFeatureId, move.input.targetFeatureId]);
       setPendingMove(null);
     } catch (error) {
       setMoveConsentError(
@@ -2247,8 +2227,8 @@ export function Explorer({
 
   async function renameFeature(feature: Feature, next: string) {
     await onRenameFeature(feature, next);
-    features.updateData((current) => current?.map((entry) =>
-      entry.id === feature.id ? { ...entry, name: next } : entry) ?? null);
+    features.updateData((current) => current!.map((entry) =>
+      entry.id === feature.id ? { ...entry, name: next } : entry));
     features.reload();
   }
 
@@ -2467,6 +2447,9 @@ export function Explorer({
       [context.repositoryId]: context,
     }));
   }
+  const startReview = (repo: Repository, parentFeatureId: string | null = null, parentGroupId: string | null = null) =>
+    setReviewRepo({ repo, parentFeatureId, parentGroupId });
+  const endFeatureDrag = () => setDraggingFeature(null);
   const orphanFeatures = allFeatures.filter(
     (f) => !f.repoId || !repoList.some((r) => r.id === f.repoId),
   );
@@ -2557,7 +2540,7 @@ export function Explorer({
             setPendingMove(null);
             setMoveConsentError(null);
           }}
-          onConfirm={() => void confirmPendingMove()}
+          onConfirm={() => void confirmPendingMove(pendingMove)}
         />
       )}
 
@@ -2642,7 +2625,8 @@ export function Explorer({
                 allFeatures,
                 movingFeature,
                 repoList,
-                moveGroups.data ?? [],
+                // Loaded (empty) at mount, before any feature row can open this dialog.
+                moveGroups.data!,
               );
               if (targets.length === 0) {
                 return (
@@ -2729,15 +2713,13 @@ export function Explorer({
             onDeleteFeature={deleteFeature}
             onDeleteSession={onDeleteSession}
             onAddFeature={openFeatureForm}
-            onStartReview={(repo, parentFeatureId = null, parentGroupId = null) =>
-              setReviewRepo({ repo, parentFeatureId, parentGroupId })
-            }
+            onStartReview={startReview}
             onDeleteRepo={deleteRepo}
             onContextUpdated={updateContext}
             draggingFeature={draggingFeature}
             canNestInto={canNestInto}
             onFeatureDragStart={setDraggingFeature}
-            onFeatureDragEnd={() => setDraggingFeature(null)}
+            onFeatureDragEnd={endFeatureDrag}
             onMoveFeature={moveFeature}
             onNestFeature={nestFeature}
             onMoveFeatureIntoGroup={moveFeatureIntoGroup}
@@ -2765,15 +2747,13 @@ export function Explorer({
             onDeleteFeature={deleteFeature}
             onDeleteSession={onDeleteSession}
             onAddFeature={openFeatureForm}
-            onStartReview={(repo, parentFeatureId = null, parentGroupId = null) =>
-              setReviewRepo({ repo, parentFeatureId, parentGroupId })
-            }
+            onStartReview={startReview}
             onDeleteRepo={deleteRepo}
             onContextUpdated={updateContext}
             draggingFeature={draggingFeature}
             canNestInto={canNestInto}
             onFeatureDragStart={setDraggingFeature}
-            onFeatureDragEnd={() => setDraggingFeature(null)}
+            onFeatureDragEnd={endFeatureDrag}
             onMoveFeature={moveFeature}
             onNestFeature={nestFeature}
             onMoveFeatureIntoGroup={moveFeatureIntoGroup}

@@ -37,6 +37,27 @@ describe('pinned Git context source', () => {
     await expect(createGitReviewContextSource(aborted).pin('repo', head, base, controller.signal)).rejects.toThrow('cancelled');
     expect(aborted.run).toHaveBeenCalledTimes(2);
   });
+  it('falls back to fetching the live target branch when the server refuses a commit by SHA', async () => {
+    const commands = runner([head, new Error('missing target object'), new Error('not our ref'), '', base, merge]);
+    expect(await createGitReviewContextSource(commands).pin('repo', head, base, undefined, 'refs/heads/master'))
+      .toEqual({ headSha: head, baseSha: base, mergeBaseSha: merge });
+    expect(commands.run.mock.calls[3]![1].slice(3))
+      .toEqual(['fetch', '--no-tags', '--no-write-fetch-head', 'origin', 'refs/heads/master']);
+    await expect(createGitReviewContextSource(runner([head, new Error('missing'), new Error('refused')])).pin('repo', head, base))
+      .rejects.toThrow('refused');
+    await expect(createGitReviewContextSource(runner([head, new Error('missing'), new Error('refused')]))
+      .pin('repo', head, base, undefined, '../evil')).rejects.toThrow('Invalid Git target');
+    const controller = new AbortController();
+    let calls = 0;
+    const aborted: ReviewContextCommandRunner = { run: vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return { stdout: head };
+      if (calls === 3) controller.abort(new Error('cancelled'));
+      throw new Error('missing');
+    }) };
+    await expect(createGitReviewContextSource(aborted).pin('repo', head, base, controller.signal, 'main')).rejects.toThrow('cancelled');
+    expect(aborted.run).toHaveBeenCalledTimes(3);
+  });
   it('scopes large-repository discovery to literal guidance paths in bounded argument batches', async () => {
     const paths = Array.from({ length: 17 }, (_, index) => `rules/group-${index}`);
     const commands = runner([tree('rules/a.md') + tree('rules/a.md'), tree('rules/b.md')]);

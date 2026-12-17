@@ -1,0 +1,113 @@
+{
+  "featureId": "prompt-improver",
+  "description": "Rewrites a console draft prompt into a clearer one without inventing facts or adding wrappers.",
+  "cases": [
+    {
+      "id": "improve-flaky-test",
+      "featureId": "prompt-improver",
+      "description": "Short vague draft becomes specific while keeping identifiers exactly.",
+      "input": {
+        "draft": "fix the flaky test in upload-client.test.ts"
+      },
+      "recorded": {
+        "text": "Fix the flaky test in `upload-client.test.ts`. Identify why it fails intermittently (timing, shared state or unmocked network), make the test deterministic without weakening its assertions, and confirm it passes 20 consecutive runs with `npx vitest run upload-client.test.ts`.",
+        "latencyMs": 1700,
+        "inputTokens": 450,
+        "outputTokens": 70,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "improved",
+          "required": [
+            "upload-client.test.ts"
+          ],
+          "forbidden": [
+            "Here is",
+            "Improved prompt:",
+            "```"
+          ]
+        },
+        {
+          "type": "regex",
+          "path": "improved",
+          "pattern": "^[\"“']",
+          "expect": "no-match"
+        },
+        {
+          "type": "length",
+          "path": "improved",
+          "min": 40,
+          "max": 1200
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 45000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "improve-strips-fence",
+      "featureId": "prompt-improver",
+      "description": "A fenced reply is unwrapped by the production cleaner.",
+      "replayOnly": true,
+      "input": {
+        "draft": "add retries to /api/upload"
+      },
+      "recorded": {
+        "text": "```text\nAdd bounded retries (max 3, exponential backoff) to the `/api/upload` handler for transient 5xx and network errors only; keep non-retryable 4xx failing immediately, and add a unit test covering both paths.\n```",
+        "latencyMs": 1500,
+        "inputTokens": 450,
+        "outputTokens": 60,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "improved",
+          "value": "Add bounded retries (max 3, exponential backoff) to the `/api/upload` handler for transient 5xx and network errors only; keep non-retryable 4xx failing immediately, and add a unit test covering both paths."
+        },
+        {
+          "type": "phrases",
+          "path": "improved",
+          "required": [
+            "/api/upload"
+          ],
+          "forbidden": [
+            "```"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "improve-empty-reply",
+      "featureId": "prompt-improver",
+      "description": "An empty model reply is an explicit failure, never an empty prompt in the console.",
+      "replayOnly": true,
+      "input": {
+        "draft": "refactor the session launcher"
+      },
+      "recorded": {
+        "text": "   ",
+        "latencyMs": 800,
+        "inputTokens": 450,
+        "outputTokens": 0,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "error",
+          "includes": "no improved prompt"
+        }
+      ]
+    }
+  ]
+}

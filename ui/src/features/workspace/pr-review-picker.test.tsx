@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import { PrReviewPicker, parsePullNumber } from './pr-review-picker.js';
 import type { ApiClient } from '../../lib/api.js';
 import type { Repository } from '../../lib/types.js';
 import { TEAM_ROSTER_STORAGE_KEY } from '../../lib/team-roster.js';
+import { SAVED_TEAMS_KEY } from '../../lib/saved-teams.js';
 import { prImportStore } from '../../lib/pr-import-store.js';
 import { AutomationReadinessProvider } from '../../app/automation-readiness.js';
 
@@ -277,6 +278,42 @@ describe('PrReviewPicker selection', () => {
     expect(screen.getByText('PR #1 is already imported or importing.')).toBeInTheDocument();
   });
 
+  it('filters by saved team or individual login, keeps selections, and reflects team edits and deletion live', async () => {
+    const teams = [
+      { id: 'core', name: 'Core', members: ['alice', 'bob'] },
+      { id: 'empty', name: 'Empty', members: [] },
+    ];
+    window.localStorage.setItem(SAVED_TEAMS_KEY, JSON.stringify(teams));
+    const pulls = [
+      { number: 1, title: 'Alice change', url: '', sourceBranch: 'a', author: 'Alice Doe', authorLogin: 'ALICE' },
+      { number: 2, title: 'Bob change', url: '', sourceBranch: 'b', author: 'Bob Doe', authorLogin: 'bob' },
+      { number: 3, title: 'Other change', url: '', sourceBranch: 'c', author: 'Other' },
+    ];
+    renderPicker({ listRepoPulls: vi.fn().mockResolvedValue(pulls) }, vi.fn());
+    fireEvent.click(await screen.findByRole('tab', { name: /Team/ }));
+    fireEvent.change(screen.getByLabelText('PR team'), { target: { value: 'core' } });
+    expect(await screen.findByText('Alice change')).toBeInTheDocument();
+    expect(screen.getByText('Bob change')).toBeInTheDocument();
+    expect(screen.queryByText('Other change')).toBeNull();
+    fireEvent.click(screen.getByText('Bob change'));
+    fireEvent.change(screen.getByLabelText('PR team member'), { target: { value: 'alice' } });
+    expect(screen.getByText('Alice change')).toBeInTheDocument();
+    expect(screen.queryByText('Bob change', { selector: '.pr-title' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Start review (1)' })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('PR team'), { target: { value: 'empty' } });
+    expect(screen.queryByText('Alice change')).toBeNull();
+    expect(screen.queryByText('Other change')).toBeNull();
+    fireEvent.change(screen.getByLabelText('PR team'), { target: { value: 'core' } });
+    teams[0].members = ['bob'];
+    window.localStorage.setItem(SAVED_TEAMS_KEY, JSON.stringify(teams));
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: SAVED_TEAMS_KEY })); });
+    expect(screen.queryByText('Alice change')).toBeNull();
+    window.localStorage.removeItem(SAVED_TEAMS_KEY);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: SAVED_TEAMS_KEY })); });
+    expect(screen.getByLabelText('PR team')).toHaveValue('my-team');
+    expect(screen.getByText('Other change')).toBeInTheDocument();
+  });
+
   it('groups open PRs by author in the Team tab', async () => {
     const pulls = [
       { number: 1, title: 'Add cache', url: 'https://github.com/acme/app/pull/1', sourceBranch: 'f/1', author: 'bianca' },
@@ -295,9 +332,9 @@ describe('PrReviewPicker selection', () => {
     const groupNames = screen
       .getAllByText(/PRs?$/)
       .map((el) => el.previousSibling?.textContent);
-    expect(screen.getByText('aaron')).toBeInTheDocument();
-    expect(screen.getByText('bianca')).toBeInTheDocument();
-    expect(screen.getByText('Unknown author')).toBeInTheDocument();
+    expect(screen.getAllByText('aaron').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('bianca').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Unknown author').length).toBeGreaterThan(0);
     // bianca has two PRs grouped together.
     expect(screen.getByText('2 PRs')).toBeInTheDocument();
     expect(groupNames).toContain('aaron');
@@ -346,8 +383,8 @@ describe('PrReviewPicker selection', () => {
 
     fireEvent.click(await screen.findByRole('tab', { name: /Team/ }));
     // Both authors show before a roster is configured.
-    expect(screen.getByText('aaron')).toBeInTheDocument();
-    expect(screen.getByText('bianca')).toBeInTheDocument();
+    expect(screen.getAllByText('aaron').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('bianca').length).toBeGreaterThan(0);
 
     // Add aaron to the team from his group header.
     fireEvent.click(screen.getByTitle('Add aaron to my team'));
@@ -362,9 +399,153 @@ describe('PrReviewPicker selection', () => {
 
     // Removing aaron via the roster chip restores the everyone view.
     fireEvent.click(screen.getByLabelText('Remove aaron from my team'));
-    expect(screen.getByText('bianca')).toBeInTheDocument();
+    expect(screen.getAllByText('bianca').length).toBeGreaterThan(0);
     expect(
       JSON.parse(window.localStorage.getItem(TEAM_ROSTER_STORAGE_KEY) ?? '[]'),
     ).toEqual([]);
+  });
+});
+
+describe('PrReviewPicker lists, team roster and setup', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    prImportStore.reset();
+  });
+  const pull = (number: number, author: string | null, extra: Record<string, unknown> = {}) => ({
+    number, title: `Change ${number}`, url: `u${number}`, sourceBranch: `b${number}`, author, ...extra,
+  });
+  function renderWith(listRepoPulls: ReturnType<typeof vi.fn>, extra: Record<string, unknown> = {}, onConfirm = vi.fn()) {
+    render(<ApiProvider value={{ listRepoPulls, ...extra } as unknown as ApiClient}>
+      <PrReviewPicker repo={repo} onClose={() => {}} onConfirm={onConfirm} />
+    </ApiProvider>);
+    return onConfirm;
+  }
+  const manualInput = () => screen.getByLabelText('Add by PR number or URL');
+  const openSetup = () => {
+    const details = screen.getByText(/Review setup/).closest('details')!;
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    return details;
+  };
+
+  it('rejects pull request numbers beyond the safe integer range', () => {
+    expect(parsePullNumber('99999999999999999999', 'github')).toBeNull();
+    expect(parsePullNumber('https://github.com/acme/app/pull/99999999999999999999', 'github')).toBeNull();
+  });
+
+  it('switches between my, assigned and all pull requests with their empty states and search', async () => {
+    const listRepoPulls = vi.fn(async (_repo: string, scope: string) => scope === 'all'
+      ? [pull(1, 'ann', { authorLogin: 'ann-login' }), pull(2, null)] : []);
+    renderWith(listRepoPulls);
+    fireEvent.click(await screen.findByRole('tab', { name: /My PRs/ }));
+    expect(await screen.findByText('You have no open pull requests here.')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /My PRs/ })).toHaveClass('is-active');
+    fireEvent.click(screen.getByRole('tab', { name: /Assigned to me/ }));
+    expect(screen.getByText('No pull requests are awaiting your review.')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Assigned to me/ })).toHaveClass('is-active');
+    fireEvent.click(screen.getByRole('tab', { name: /All PRs/ }));
+    const search = await screen.findByLabelText('Search pull requests');
+    fireEvent.change(search, { target: { value: 'ANN-LOGIN' } });
+    expect(screen.getAllByRole('button', { name: /^#\d+\D/ })).toHaveLength(1);
+    fireEvent.change(search, { target: { value: 'nothing' } });
+    expect(screen.getByText('No pull requests match your search.')).toBeInTheDocument();
+  });
+
+  it('toggles listed pull requests, removes chips and adds known or duplicate numbers by keyboard', async () => {
+    const onConfirm = renderWith(vi.fn().mockResolvedValue([pull(7, 'ann'), pull(8, 'bo')]));
+    const first = await screen.findByRole('button', { name: /^#7/ });
+    fireEvent.click(first);
+    expect(first).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(first);
+    expect(first).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.change(manualInput(), { target: { value: '8' } });
+    fireEvent.keyDown(manualInput(), { key: 'a' });
+    fireEvent.keyDown(manualInput(), { key: 'Enter' });
+    expect(screen.getByText('Change 8', { selector: '.pr-chip-title' })).toBeInTheDocument();
+    fireEvent.change(manualInput(), { target: { value: '8' } });
+    fireEvent.keyDown(manualInput(), { key: 'Enter' });
+    expect(manualInput()).toHaveValue('');
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove #8' }));
+    expect(screen.queryByText('Selected pull requests')).toBeNull();
+    fireEvent.click(first);
+    onConfirm.mockRejectedValueOnce('offline');
+    fireEvent.click(screen.getByRole('button', { name: /Start review/ }));
+    expect(await screen.findByText('offline')).toBeInTheDocument();
+  });
+
+  it('builds a quick team from typed names and author toggles, and narrows by member', async () => {
+    renderWith(vi.fn().mockResolvedValue([
+      pull(1, 'Ann Lee', { authorLogin: 'ann' }), pull(2, 'Bo', { createdAt: undefined }),
+    ]));
+    fireEvent.click(await screen.findByRole('tab', { name: /Team/ }));
+    fireEvent.change(screen.getByLabelText('PR team member'), { target: { value: 'Bo' } });
+    expect(screen.queryByText('Change 1')).toBeNull();
+    const draft = screen.getByLabelText('Add a teammate by git username or name');
+    fireEvent.keyDown(draft, { key: 'Enter' });
+    fireEvent.change(draft, { target: { value: 'ann' } });
+    fireEvent.keyDown(draft, { key: 'Enter' });
+    expect(screen.getByLabelText('PR team member')).toHaveValue('');
+    expect(screen.getByText('Change 1')).toBeInTheDocument();
+    expect(screen.queryByText('Change 2')).toBeNull();
+    fireEvent.change(screen.getByLabelText('PR team member'), { target: { value: 'ann' } });
+    fireEvent.change(screen.getByLabelText('PR team'), { target: { value: 'my-team' } });
+    fireEvent.change(draft, { target: { value: 'carol' } });
+    fireEvent.click(draft.closest('.pr-team-add-row')!.querySelector('button')!);
+    expect(screen.getByLabelText('Remove carol from my team')).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('Remove Ann Lee from my team'));
+    expect(screen.getByText('No matching open pull requests for the selected team or member.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Newest' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Longest in review' }));
+    expect(screen.getByRole('button', { name: 'Longest in review' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(screen.getByLabelText('PR team'), { target: { value: 'everyone' } });
+    expect(screen.getByText('Everyone', { selector: '.pr-team-config-title' })).toBeInTheDocument();
+    expect(screen.getByText('Change 2')).toBeInTheDocument();
+    expect(screen.getByText('Change 2').closest('button')!.querySelector('.pr-review-age')).toBeNull();
+  });
+
+  it('shows an age without an opening time when only the age is known', async () => {
+    renderWith(vi.fn().mockResolvedValue([pull(1, 'ann', { createdAt: new Date(Date.now() - 2 * 86_400_000).toISOString() })]));
+    fireEvent.click(await screen.findByRole('tab', { name: /Team/ }));
+    expect(await screen.findByText('2d')).toHaveAttribute('title', expect.stringMatching(/^In review for 2d · opened /));
+  });
+
+  it('applies perspective presets and toggles review options, reporting setup load failures', async () => {
+    let resolveModels!: (value: unknown) => void;
+    const getMetaModels = vi.fn()
+      .mockReturnValueOnce(new Promise((resolve) => { resolveModels = resolve; }))
+      .mockRejectedValue(new Error('offline'));
+    const listSkills = vi.fn().mockResolvedValue([{ id: 'guide', name: 'Guide', kind: 'instruction' }]);
+    const onConfirm = renderWith(vi.fn().mockResolvedValue([]), { getMetaModels, listSkills });
+    const details = openSetup();
+    details.open = false;
+    fireEvent(details, new Event('toggle'));
+    await act(async () => { resolveModels([{ id: 'late', name: 'Late model', enabled: true }]); });
+    expect(screen.queryByRole('option', { name: 'Late model' })).toBeNull();
+    openSetup();
+    expect(await screen.findByText('Some review options could not be loaded. Close and reopen setup to retry.')).toBeInTheDocument();
+    const preset = screen.getByLabelText('Import perspective preset');
+    fireEvent.change(preset, { target: { value: 'all' } });
+    expect(preset).toHaveValue('all');
+    expect(screen.getByLabelText('Testing')).toBeChecked();
+    fireEvent.change(preset, { target: { value: 'security' } });
+    expect(preset).toHaveValue('security');
+    fireEvent.click(screen.getByLabelText('Testing'));
+    expect(preset).toHaveValue('custom');
+    fireEvent.click(screen.getByLabelText('Testing'));
+    fireEvent.click(screen.getByLabelText('Security'));
+    expect(preset).toHaveValue('automatic');
+    fireEvent.change(preset, { target: { value: 'all' } });
+    fireEvent.change(preset, { target: { value: 'automatic' } });
+    expect(screen.getByLabelText('Security')).not.toBeChecked();
+    fireEvent.click(await screen.findByLabelText('Guide'));
+    fireEvent.click(screen.getByLabelText('Guide'));
+    fireEvent.change(screen.getByLabelText('Import review model'), { target: { value: '' } });
+    fireEvent.change(manualInput(), { target: { value: '3' } });
+    fireEvent.keyDown(manualInput(), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: /Start review/ }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith([{
+      number: 3, title: 'PR #3', importOptions: { autoReview: true, reviewOptions: { skillIds: [] } },
+    }]));
   });
 });

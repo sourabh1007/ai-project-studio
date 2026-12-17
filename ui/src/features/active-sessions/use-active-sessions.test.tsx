@@ -75,6 +75,21 @@ describe('one active-session polling cadence', () => {
     expect(result.current.debug).toEqual(debug);
   });
 
+  it('ignores a metadata response that arrives after unmounting', async () => {
+    let finish!: (value: ActiveSessionsSnapshot) => void;
+    const client: ActiveSessionsApi = {
+      getActiveSessions: vi.fn(() => new Promise<ActiveSessionsSnapshot>((resolve) => { finish = resolve; })),
+      getActiveSessionDebug: vi.fn(async () => debug),
+    };
+    const { result, unmount } = renderHook(() => useActiveSessions(client, 'warm:s1'));
+    await flush();
+    unmount();
+    await act(async () => { finish(snapshot); });
+    expect(result.current.snapshot).toBeNull();
+    expect(client.getActiveSessionDebug).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('pauses hidden windows, refreshes on visibility and never overlaps slow reads', async () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     let finish!: (value: ActiveSessionsSnapshot) => void;

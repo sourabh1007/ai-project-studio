@@ -61,7 +61,7 @@ interface EditDialogState extends SaveDialogState {
 
 interface ToolsDialogState {
   providerId: string;
-  requestProviderId?: string;
+  requestProviderId: string;
   serverName: string;
   displayName: string;
   mode: 'tools' | 'auth';
@@ -161,9 +161,9 @@ function useOwnedAsync<T>(
   const reload = useCallback(() => setNonce((value) => value + 1), []);
   /** Adopt a fresh value returned by a mutation instead of reloading it. */
   const replace = useCallback((value: T) => {
-    if (!ownerKey) return;
     requestEpoch.current += 1;
-    setData({ ownerKey, value });
+    // Mutations only adopt results for the selected (non-null) owner.
+    setData({ ownerKey: ownerKey!, value });
     setError(null);
     setLoading(false);
     saveSnapshot(value);
@@ -261,12 +261,8 @@ export function McpManager() {
     setProviderId(providerList[0].id);
   }, [providerId, providers.data, providers.loading]);
 
-  const loadConfig = useCallback(() => {
-    if (!providerId) {
-      throw new Error('Provider is required');
-    }
-    return api.getMcpServers(providerId);
-  }, [api, providerId]);
+  // Only called by useOwnedAsync while a provider is selected.
+  const loadConfig = useCallback(() => api.getMcpServers(providerId!), [api, providerId]);
 
   const config = useOwnedAsync(providerId, loadConfig);
 
@@ -293,7 +289,6 @@ export function McpManager() {
     setCheckRequests((current) => ({ ...current, [serverName]: (current[serverName] ?? 0) + 1 }));
   const clearCheckRequest = useCallback((serverName: string) =>
     setCheckRequests((current) => {
-      if (!(serverName in current)) return current;
       const { [serverName]: _handled, ...rest } = current;
       return rest;
     }), []);
@@ -302,27 +297,16 @@ export function McpManager() {
   useEffect(() => {
     managerActionEpochRef.current += 1;
     setSearch('');
-    setCreating((current) =>
-      current && current.providerId !== providerId ? null : current,
-    );
-    setEditing((current) =>
-      current && current.providerId !== providerId ? null : current,
-    );
-    setRemoving((current) => current && current.providerId !== providerId ? null : current);
-    setConfiguring((current) => current && current.providerId !== providerId ? null : current);
-    setToolsTarget((current) =>
-      current && current.providerId !== providerId ? null : current,
-    );
-    setAuthenticationBatch((current) => current && current.providerId !== providerId ? null : current);
-    setError((current) =>
-      current && current.providerId !== providerId ? null : current,
-    );
-    setBusyKey((current) =>
-      current && current.providerId !== providerId ? null : current,
-    );
-    setNotice((current) =>
-      current && current.providerId !== providerId ? null : current,
-    );
+    // Every dialog, message and busy marker belongs to the previous provider.
+    setCreating(null);
+    setEditing(null);
+    setRemoving(null);
+    setConfiguring(null);
+    setToolsTarget(null);
+    setAuthenticationBatch(null);
+    setError(null);
+    setBusyKey(null);
+    setNotice(null);
     setCheckRequests({});
   }, [providerId]);
 
@@ -392,36 +376,29 @@ export function McpManager() {
     return nextDialogIdRef.current;
   }
 
+  // Create/edit/toggle/restart controls are disabled unless the selected
+  // provider's configuration is loaded and the operation is supported.
   function openCreate() {
-    if (!providerId || !canMutateConfig || !capability('add', capabilities).supported) {
-      return;
-    }
     setError(null);
     setNotice(null);
-    setCreating({ providerId, dialogId: nextDialogId() });
+    setCreating({ providerId: providerId!, dialogId: nextDialogId() });
   }
 
   function openEdit(server: McpServerEntry) {
-    if (!providerId || !canMutateConfig || !capability('edit', server.capabilities, capabilities).supported) {
-      return;
-    }
     setError(null);
     setNotice(null);
     if (server.builtinName) {
-      setConfiguring({ providerId, dialogId: nextDialogId(), server });
+      setConfiguring({ providerId: providerId!, dialogId: nextDialogId(), server });
       return;
     }
-    setEditing({ providerId, dialogId: nextDialogId(), server });
+    setEditing({ providerId: providerId!, dialogId: nextDialogId(), server });
   }
 
   function openTools(server: McpServerEntry, mode: 'tools' | 'auth' = 'tools') {
-    if (!providerId || !canMutateConfig || (!isStudioBridge(server) && !capability('tools', server.capabilities, capabilities).supported)) {
-      return;
-    }
     setError(null);
     setNotice(null);
     setToolsTarget({
-      providerId, requestProviderId: isStudioBridge(server) ? 'studio' : providerId,
+      providerId: providerId!, requestProviderId: isStudioBridge(server) ? 'studio' : providerId!,
       serverName: isStudioBridge(server) ? 'ai-project-studio' : server.name, displayName: server.displayName ?? server.name,
       mode, server,
     });
@@ -470,16 +447,14 @@ export function McpManager() {
   }
 
   async function toggleServer(server: McpServerEntry, enabled: boolean) {
-    if (!providerId || !capability('toggle', server.capabilities, capabilities).supported) return;
-    const owner = providerId;
+    const owner = providerId!;
     const result = await api.setMcpServerEnabled(owner, server.name, enabled);
     adoptMutation(owner, result, `${server.displayName ?? server.name} ${enabled ? 'enabled' : 'disabled'}.`);
     if (enabled && selectedProviderRef.current === owner) requestCheck(server.name);
   }
 
   async function applyToRunningSessions() {
-    if (!providerId || !pendingRunning || applying) return;
-    const owner = providerId;
+    const owner = providerId!;
     setConfirmApply(false);
     setApplying(true);
     setError(null);
@@ -497,18 +472,16 @@ export function McpManager() {
   }
 
   async function restart(server: McpServerEntry) {
-    if (!providerId || !canMutateConfig || !capability('restart', server.capabilities, capabilities).supported) {
-      return;
-    }
+    const owner = providerId!;
     const actionEpoch = ++managerActionEpochRef.current;
-    setBusyKey({ providerId, key: `restart:${server.name}` });
+    setBusyKey({ providerId: owner, key: `restart:${server.name}` });
     setError(null);
     setNotice(null);
     try {
-      const result = await api.restartMcpServer(providerId, server.name);
+      const result = await api.restartMcpServer(owner, server.name);
       if (
         managerActionEpochRef.current !== actionEpoch ||
-        selectedProviderRef.current !== providerId
+        selectedProviderRef.current !== owner
       ) {
         return;
       }
@@ -516,20 +489,20 @@ export function McpManager() {
         result.liveReloadCommand && result.liveReloadedSessions > 0
           ? ` Sent ${result.liveReloadCommand} to ${result.liveReloadedSessions} open session(s).`
           : ' No live CLI session was restarted.';
-      setNotice({ providerId, text: result.message ?? `Operation completed for ${server.displayName ?? server.name}.${suffix}` });
+      setNotice({ providerId: owner, text: result.message ?? `Operation completed for ${server.displayName ?? server.name}.${suffix}` });
       config.reload();
     } catch (err) {
       if (
         managerActionEpochRef.current !== actionEpoch ||
-        selectedProviderRef.current !== providerId
+        selectedProviderRef.current !== owner
       ) {
         return;
       }
-      setError({ providerId, text: normalizeError(err) });
+      setError({ providerId: owner, text: normalizeError(err) });
     } finally {
       if (
         managerActionEpochRef.current === actionEpoch &&
-        selectedProviderRef.current === providerId
+        selectedProviderRef.current === owner
       ) {
         setBusyKey(null);
       }
@@ -656,7 +629,7 @@ export function McpManager() {
         <EmptyState
           icon={<McpIcon size={20} />}
           title="Couldn't load MCP providers"
-          description={providers.error ?? 'Retry loading MCP providers.'}
+          description={providers.error!}
           action={{ label: 'Retry providers', onClick: providers.reload }}
         />
       )}
@@ -712,7 +685,7 @@ export function McpManager() {
         {section.servers.map((server) => (
           <McpServerCard
             key={`${providerId}:${server.name}`}
-            providerId={providerId ?? ''}
+            providerId={providerId!}
             server={server}
             providerLabel={section.label}
             capabilities={server.capabilities ?? capabilities}
@@ -722,11 +695,11 @@ export function McpManager() {
             onEdit={() => openEdit(server)}
             onOpenTools={() => openTools(server)}
             onOpenAuth={() => openTools(server, 'auth')}
-            observed={observations[observationKey(providerId ?? '', server)]}
+            observed={observations[observationKey(providerId!, server)]}
             checkRequest={checkRequests[server.name]}
             onCheckHandled={() => clearCheckRequest(server.name)}
             onObserved={(entry) => setObservations((current) => ({
-              ...current, [observationKey(providerId ?? '', server)]: withObservedAuthState(entry, Date.now()),
+              ...current, [observationKey(providerId!, server)]: withObservedAuthState(entry, Date.now()),
             }))}
             onToggle={(enabled) => toggleServer(server, enabled)}
             onConfigure={() => {
@@ -740,7 +713,7 @@ export function McpManager() {
               }
             }}
             onNotice={(text) =>
-              setNotice({ providerId: providerId ?? '', text })
+              setNotice({ providerId: providerId!, text })
             }
           />
         ))}
@@ -791,14 +764,14 @@ export function McpManager() {
           categoryLabel={categoryLabel}
           onClose={() => setRemoving(null)}
           onRemoved={() => {
-            setRemoving((current) => current?.dialogId === removing.dialogId ? null : current);
+            setRemoving(null);
             if (selectedProviderRef.current === removing.providerId) config.reload();
           }}
         />
       )}
       {toolsTarget && toolsTarget.providerId === providerId && (
         <Modal title={`${toolsTarget.displayName} · ${toolsTarget.mode === 'auth' ? 'authentication' : 'tools'}`} onClose={() => setToolsTarget(null)} size="lg">
-          <McpToolsView providerId={toolsTarget.requestProviderId ?? toolsTarget.providerId} serverName={toolsTarget.serverName}
+          <McpToolsView providerId={toolsTarget.requestProviderId} serverName={toolsTarget.serverName}
             key={`${toolsTarget.providerId}:${toolsTarget.serverName}:${toolsTarget.mode}`}
             mode={toolsTarget.mode} initialServer={observations[`${toolsTarget.providerId}:${toolsTarget.server.name}:${JSON.stringify(toolsTarget.server.spec)}`] ?? toolsTarget.server}
             onRequestAuth={() => setToolsTarget({ ...toolsTarget, mode: 'auth' })}
@@ -806,7 +779,7 @@ export function McpManager() {
               ...current, [`${toolsTarget.providerId}:${toolsTarget.server.name}:${JSON.stringify(toolsTarget.server.spec)}`]: withObservedAuthState(entry, Date.now()),
             }))}
             onOpenAuth={openExternal}
-            onBackgroundError={(text) => setError({ providerId: selectedProviderRef.current ?? toolsTarget.providerId, text })} />
+            onBackgroundError={(text) => setError({ providerId: selectedProviderRef.current!, text })} />
         </Modal>
       )}
       {authenticationBatch && authenticationBatch.providerId === providerId && (
@@ -820,7 +793,7 @@ export function McpManager() {
             if (source) setObservations((current) => ({ ...current, [observationKey(owner, source)]: withObservedAuthState(entry, Date.now()) }));
           }}
           onOpenAuth={openExternal}
-          onBackgroundError={(text) => setError({ providerId: selectedProviderRef.current ?? authenticationBatch.providerId, text })}
+          onBackgroundError={(text) => setError({ providerId: selectedProviderRef.current!, text })}
         />
       )}
     </Card>
@@ -838,10 +811,7 @@ function RemoveMcpServerDialog({ target, categoryLabel, onClose, onRemoved }: {
   const api = useApi();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const locked = useRef(false);
   const remove = async () => {
-    if (locked.current) return;
-    locked.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -850,12 +820,11 @@ function RemoveMcpServerDialog({ target, categoryLabel, onClose, onRemoved }: {
     } catch (err) {
       setError(normalizeError(err));
     } finally {
-      locked.current = false;
       setBusy(false);
     }
   };
   return (
-    <Modal title="Remove MCP configuration" dismissible={!busy} onClose={() => { if (!locked.current) onClose(); }}>
+    <Modal title="Remove MCP configuration" dismissible={!busy} onClose={onClose}>
       <p>Remove <strong>{target.server.displayName ?? target.server.name}</strong> from {categoryLabel}?</p>
       {target.server.source && <p className="field-hint">{target.server.source}</p>}
       <p>This removes this configuration entry, not the server software. Running sessions are unchanged.
@@ -965,7 +934,6 @@ function McpServerCard({
   const [probeError, setProbeError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
-  const actionLock = useRef(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
@@ -1059,16 +1027,19 @@ function McpServerCard({
 
   useEffect(() => () => { checkEpoch.current += 1; }, []);
 
+  // Remember the consumed request so re-renders before the parent clears it
+  // never start another inspection (each inspection launches the server).
+  const handledCheck = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!checkRequest) return;
+    const request = checkRequest === handledCheck.current ? undefined : checkRequest;
+    handledCheck.current = checkRequest;
+    if (!request) return;
     onCheckHandled();
     if (!server.catalog && enabled && capability('tools', capabilities).supported) void runCheck(false);
   }, [checkRequest, server.catalog, enabled, capabilities, runCheck, onCheckHandled]);
 
   async function toggleEnabled() {
-    if (actionLock.current || !capability('toggle', capabilities).supported) return;
     const next = !enabled;
-    actionLock.current = true;
     setUpdating(true);
     setPendingEnabled(next);
     setProbeError(null);
@@ -1078,14 +1049,14 @@ function McpServerCard({
       setPendingEnabled(null);
       setProbeError(normalizeError(err));
     } finally {
-      actionLock.current = false;
       setUpdating(false);
     }
   }
 
   function authenticate() {
-    if (status?.authUrl) {
-      openExternal(status.authUrl);
+    // Only offered while the latest probe reports auth-required.
+    if (status!.authUrl) {
+      openExternal(status!.authUrl);
       onNotice(
         `Opened the sign-in page for ${server.name}. Finish signing in, then re-check.`,
       );
@@ -1128,7 +1099,7 @@ function McpServerCard({
   });
   const authTitle = `${authView.label}. ${authView.detail}`;
   const authGlyph: Record<McpAuthTone, string> = { connected: '✓', failed: '!', manual: '–', unchecked: '?', stale: '?', checking: '…' };
-  const canRecheck = !server.catalog && !loading && enabled && (studioBridge || capability('tools', capabilities).supported);
+  const canRecheck = !loading && enabled && (studioBridge || capability('tools', capabilities).supported);
   const healAttempts =
     status?.status === 'error' ? (status.healAttempts ?? []) : [];
   const hasHealDetails =
@@ -1206,10 +1177,10 @@ function McpServerCard({
     <div className="skill-card mcp-server-card">
       <div className="skill-card-head">
         <span className="skill-chip skill-chip-instruction">
-          {server.catalog ? 'server' : specType(server.spec)}
+          {specType(server.spec)}
         </span>
         <span className="mcp-provider-tag">{providerLabel}</span>
-        {!server.catalog && <div className="skill-card-actions mcp-card-actions">
+        <div className="skill-card-actions mcp-card-actions">
           <button
             type="button"
             className={`tree-action mcp-action-toggle${enabled ? ' is-on' : ''}`}
@@ -1268,7 +1239,7 @@ function McpServerCard({
             onClick={onRemove}>
             <TrashIcon />
           </button>
-        </div>}
+        </div>
       </div>
       <span className="skill-card-name" title={displayName}>
         {displayName}
@@ -1285,7 +1256,7 @@ function McpServerCard({
             onClick={() => setDetailsOpen(true)}
           >
             {loading ? <Spinner size={12} label="Checking connection" /> : <span className="mcp-status-dot" aria-hidden="true" />}
-            {server.catalog ? 'Available · not configured' : enabled ? view.label : 'Disabled in configuration'}
+            {enabled ? view.label : 'Disabled in configuration'}
             <InfoIcon size={12} />
           </button>
         ) : (
@@ -1295,7 +1266,7 @@ function McpServerCard({
             title={status?.message ?? undefined}
           >
             {loading ? <Spinner size={12} label="Checking connection" /> : <span className="mcp-status-dot" aria-hidden="true" />}
-            {server.catalog ? 'Available · not configured' : enabled ? view.label : 'Disabled in configuration'}
+            {enabled ? view.label : 'Disabled in configuration'}
           </span>
         )}
         {canRecheck && (
@@ -1311,17 +1282,9 @@ function McpServerCard({
       </div>
       <ModalErrorText error={probeError} />
       {status?.message && !hasHealDetails && <p className="field-hint">{status.message}</p>}
-      <p className="skill-card-body">{server.catalog && typeof server.spec.description === 'string'
-        ? server.spec.description : server.builtinName
-          ? 'Native Agency built-in; launch details are managed by Agency.' : describeSpec(server.spec)}</p>
+      <p className="skill-card-body">{describeSpec(server.spec)}</p>
       {studioBridge && <p className="field-hint">Authentication is managed by the IDE.</p>}
-      {server.catalog ? (
-        <Button onClick={onConfigure} ariaLabel={`Configure ${displayName}`}
-          disabled={!canMutateConfig || !capability('add', capabilities).supported}
-          title={capability('add', capabilities).reason ?? undefined}>
-          Configure
-        </Button>
-      ) : <CapabilityDetails capabilities={capabilities} />}
+      <CapabilityDetails capabilities={capabilities} />
       {observedInsights}
       {detailsOpen && status && (
         <Modal

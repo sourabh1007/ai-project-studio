@@ -16,3 +16,20 @@ it('renders the integration inventory without the heading when embedded', () => 
   expect(screen.getByText(/every outbound integration/i)).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Credentials & secrets' })).toBeInTheDocument();
 });
+
+it('adds one screen-reader heading to a collapsible host and removes it on unmount', () => {
+  const host = document.createElement('div');
+  host.className = 'settings-collapsible-body';
+  document.body.append(host);
+  try {
+    const first = render(<NetworkActivitySection embedded />, { container: host.appendChild(document.createElement('div')) });
+    const second = render(<NetworkActivitySection embedded />, { container: host.appendChild(document.createElement('div')) });
+    expect(host.querySelectorAll('[data-embedded-heading="network-activity"]')).toHaveLength(1);
+    expect(host.firstElementChild).toHaveTextContent('Network activity');
+    second.unmount();
+    first.unmount();
+    expect(host.querySelector('[data-embedded-heading="network-activity"]')).toBeNull();
+  } finally {
+    host.remove();
+  }
+});

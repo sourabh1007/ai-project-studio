@@ -5,6 +5,9 @@ import type { ApiClient } from '../../lib/api.js';
 import type { MetaSettings } from '../../lib/types.js';
 import { MetaModelStatus } from './meta-model-status.js';
 
+const health = vi.hoisted(() => ({ current: undefined as undefined | { state: string; message: string } }));
+vi.mock('../../hooks/use-metasession-health.js', () => ({ useMetasessionHealth: () => ({ health: health.current }) }));
+
 function client(overrides: Partial<ApiClient> = {}): ApiClient {
   const settings: MetaSettings = {
     providerId: 'agency',
@@ -96,5 +99,76 @@ describe('MetaModelStatus', () => {
     });
     const { container } = renderStatus(api);
     expect(container.querySelector('.statusbar-meta')).toBeNull();
+  });
+
+  it('flags unhealthy metasessions and closes when clicking outside, toggling or cancelling', async () => {
+    health.current = { state: 'degraded', message: 'Pool restarting' };
+    try {
+      renderStatus(client());
+      const trigger = await screen.findByRole('button', { name: /Agency · Auto/ });
+      expect(trigger).toHaveAttribute('title', 'Metasessions: Pool restarting');
+      expect(screen.getByRole('img', { name: 'Metasessions degraded' })).toBeInTheDocument();
+      fireEvent.click(trigger);
+      fireEvent.mouseDown(screen.getByRole('dialog'));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      fireEvent.mouseDown(document.body);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      fireEvent.click(trigger);
+      fireEvent.click(trigger);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      fireEvent.click(trigger);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      health.current = undefined;
+    }
+  });
+
+  it('labels catalog models with cost and availability and shows warm pool counts', async () => {
+    const api = client({
+      getMetaModels: vi.fn().mockResolvedValue([
+        { id: 'opus', name: 'Opus', description: '', usageMultiplier: 10, usageLabel: '10x', priceCategory: 'high', enabled: true },
+        { id: 'mini', name: 'Mini', description: '', usageMultiplier: null, usageLabel: null, priceCategory: null, enabled: false },
+      ]),
+      getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: { live: 2, size: 4 } }),
+    });
+    renderStatus(api);
+    fireEvent.click(await screen.findByRole('button', { name: /Agency · Auto/ }));
+    expect(await screen.findByRole('option', { name: 'Opus · 10x · high' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Mini · unavailable' })).toBeInTheDocument();
+    expect(await screen.findByText('2 live / 4 warm')).toBeInTheDocument();
+  });
+
+  it('keeps the current provider and model when lists cannot load', async () => {
+    const api = client({
+      getMetaSettings: vi.fn().mockResolvedValue({ providerId: 'claude', model: 'sonnet', warmPoolEnabled: false }),
+      listProviders: vi.fn().mockRejectedValue(new Error('x')),
+      listModels: vi.fn().mockRejectedValue(new Error('x')),
+      getMetaModels: vi.fn().mockRejectedValue(new Error('x')),
+      getMetaPools: vi.fn().mockResolvedValue({ enabled: true }),
+    });
+    renderStatus(api);
+    fireEvent.click(await screen.findByRole('button', { name: /sonnet/ }));
+    await waitFor(() => expect(api.getMetaModels).toHaveBeenCalled());
+    expect(screen.getByRole('option', { name: 'claude' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'sonnet' })).toBeInTheDocument();
+    expect(await screen.findByText('0 live / 0 warm')).toBeInTheDocument();
+    expect(screen.queryByText(/warm pool uses the/i)).toBeNull();
+  });
+
+  it('shows the warm pool as off when its status is unavailable and ignores late settings', async () => {
+    const late = client({ getMetaSettings: vi.fn().mockRejectedValue(new Error('offline')) });
+    const failed = renderStatus(late);
+    await waitFor(() => expect(late.getMetaSettings).toHaveBeenCalled());
+    expect(failed.container.querySelector('.statusbar-meta')).toBeNull();
+    failed.unmount();
+    let resolve!: (value: MetaSettings) => void;
+    const slow = client({ getMetaSettings: vi.fn(() => new Promise<MetaSettings>((done) => { resolve = done; })) });
+    renderStatus(slow).unmount();
+    resolve({ providerId: 'agency', model: 'auto', warmPoolEnabled: false });
+    const api = client({ getMetaPools: vi.fn().mockRejectedValue(new Error('x')) });
+    renderStatus(api);
+    fireEvent.click(await screen.findByRole('button', { name: /Agency · Auto/ }));
+    expect(await screen.findByText('Warm pool off')).toBeInTheDocument();
   });
 });

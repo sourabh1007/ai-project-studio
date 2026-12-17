@@ -241,3 +241,47 @@ describe('session graph diagrams', () => {
     expect(await screen.findByText('Showing the last result: flaky')).toBeInTheDocument();
   });
 });
+
+describe('session graph edge cases', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => vi.restoreAllMocks());
+
+  it('says when only tests changed and lists blocks without a project path or change kind', async () => {
+    localStorage.setItem('cw-include-tests', JSON.stringify(false));
+    const tests = changeGraph({ nodes: [node('test/Core.Tests/ThingTests.cs', { projectId: 'tests', category: 'test' })], edges: [] });
+    const api = client({ getSessionChangeGraph: vi.fn().mockResolvedValue(tests) });
+    const view = render(wrap(api, <ChangeGraphPane sessionId="s1" active onOpen={vi.fn()} />));
+    expect(await screen.findByText('Only test files changed. Turn on Tests to see them.')).toBeInTheDocument();
+    view.unmount();
+    localStorage.clear();
+    api.getSessionChangeGraph.mockResolvedValue(changeGraph({
+      projects: [{ id: 'core', name: 'Core', path: null }], nodes: [node('src/Core/Odd.cs', { changeKind: null })], edges: [],
+    }));
+    render(wrap(api, <ChangeGraphPane sessionId="s2" active onOpen={vi.fn()} />));
+    const core = await screen.findByRole('region', { name: 'Core' });
+    expect(within(core).getByRole('heading')).not.toHaveAttribute('title');
+    expect(within(core).getByRole('button')).toHaveTextContent('MModified: Odd.cs');
+  });
+
+  it('lists the Code graph without test projects when Tests is off', async () => {
+    localStorage.setItem('cw-include-tests', JSON.stringify(false));
+    render(wrap(client(), <CodeGraphPane sessionId="s1" active onOpen={vi.fn()} />));
+    expect(await screen.findByRole('switch', { name: 'Tests, 1 hidden' })).toBeInTheDocument();
+    expect(screen.queryByText('Api.Tests')).toBeNull();
+  });
+
+  it('says when no code changed and shortens long project names in the diagram', async () => {
+    const api = client({ getSessionChangeGraph: vi.fn().mockResolvedValue(changeGraph({ nodes: [node('test/Core.Tests/ThingTests.cs', { projectId: 'tests', category: 'test' })], edges: [] })) });
+    const view = render(wrap(api, <SessionChangeGraphView session={session} focusPath={null} onFocus={vi.fn()} />));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Code 0' }));
+    expect(screen.getByText('No code changes yet.')).toBeInTheDocument();
+    view.unmount();
+    const long = 'src/Contoso.Platform.Infrastructure.Messaging/Contoso.Platform.Infrastructure.Messaging.csproj';
+    api.getSessionCodeGraph.mockResolvedValue(codeGraph({
+      projects: [project(long, 0, { changedFiles: ['src/a.cs', 'src/b.cs'] })], edges: [], hiddenImpacted: 0,
+    }));
+    render(wrap(api, <SessionCodeGraphView session={session} focusId={long} onSelect={vi.fn()} />));
+    expect(await screen.findByText('Contoso.Platform.Infrastruc…')).toBeInTheDocument();
+    expect(screen.getByText(/2 changed files: a\.cs, b\.cs$/)).toBeInTheDocument();
+  });
+});

@@ -44,7 +44,6 @@ export function GithubStatusBadge() {
   const state = data ? (authenticated ? 'on' : 'off') : loading ? 'checking' : 'off';
 
   const signOut = async (login: string) => {
-    if (signingOut) return;
     setSigningOut(true);
     setSignOutError(null);
     try {
@@ -69,74 +68,76 @@ export function GithubStatusBadge() {
 
   return (
     <div className="gh-status-wrap">
-      <button
-        type="button"
-        className={`gh-status gh-status-${state}`}
-        onClick={reload}
-        disabled={loading}
-        title={
-          error
-            ? 'GitHub status could not be checked. Click to retry; existing account state was preserved.'
-            : authenticated
-            ? 'Default GitHub account for Studio. Sessions can choose another saved account. Click to re-check.'
-            : 'Not signed in. Click “Sign in” to authorize this device, or re-check if you signed in elsewhere.'
-        }
-      >
-        {authenticated && data?.login ? (
-          <Avatar
-            name={data.login}
-            avatarUrl={githubAvatarUrl(data.login)}
-            size={18}
-          />
-        ) : (
-          <span className="gh-status-dot" aria-hidden="true" />
-        )}
-        <span className="gh-status-label">{label}</span>
-      </button>
-      {authenticated && data?.login && (
+      <div className="gh-status-main">
         <button
           type="button"
-          className="az-signin-btn gh-signout-btn"
-          onClick={() => void signOut(data.login!)}
-          disabled={signingOut}
-          title={`Sign out only ${data.login}. Other accounts remain saved; running processes may retain this account's token until restarted.`}
+          className={`gh-status gh-status-${state}`}
+          onClick={reload}
+          disabled={loading}
+          title={
+            error
+              ? 'GitHub status could not be checked. Click to retry; existing account state was preserved.'
+              : authenticated
+              ? 'Default GitHub account for Studio and new unassigned sessions. Click to re-check.'
+              : 'Not signed in. Click “Sign in” to authorize this device, or re-check if you signed in elsewhere.'
+          }
         >
-          {signingOut ? (
-            <Spinner size={12} label="Signing out" />
+          {authenticated && data?.login ? (
+            <Avatar
+              name={data.login}
+              avatarUrl={githubAvatarUrl(data.login)}
+              size={18}
+            />
           ) : (
-            <><SignOutIcon size={12} /> Sign out</>
+            <span className="gh-status-dot" aria-hidden="true" />
           )}
+          <span className="gh-status-label">{label}</span>
         </button>
-      )}
-      {authenticated && <button type="button" className="az-signin-btn gh-signin-btn"
-        disabled={signingOut} onClick={() => setSignInOpen(true)}>
-        <SignInIcon size={12} /> Add account
-      </button>}
-      <button type="button" className="az-signin-btn" aria-expanded={accountsOpen}
-        onClick={() => setAccountsOpen((open) => !open)}>Manage GitHub accounts</button>
+        {authenticated && data?.login && (
+          <button
+            type="button"
+            className="az-signin-btn gh-signout-btn"
+            onClick={() => void signOut(data.login!)}
+            disabled={signingOut}
+            title={`Sign out only ${data.login}. Other accounts remain saved; running processes may retain this account's token until restarted.`}
+          >
+            {signingOut ? <Spinner size={12} label="Signing out" /> : <><SignOutIcon size={12} /> Sign out</>}
+          </button>
+        )}
+      </div>
+      <div className="gh-status-actions">
+        {authenticated && <button type="button" className="az-signin-btn gh-signin-btn"
+          disabled={signingOut} onClick={() => setSignInOpen(true)}>
+          <SignInIcon size={12} /> Add account
+        </button>}
+        <button type="button" className="az-signin-btn" aria-expanded={accountsOpen}
+          aria-label="Manage GitHub accounts"
+          onClick={() => setAccountsOpen((open) => !open)}>Manage accounts</button>
+        {!authenticated && !error && state !== 'checking' && (
+          <button
+            type="button"
+            className="az-signin-btn gh-signin-btn"
+            onClick={() => setSignInOpen(true)}
+            title="Sign in to GitHub on this device"
+          >
+            <SignInIcon size={12} /> Sign in
+          </button>
+        )}
+      </div>
       {accountsOpen && <section className="gh-accounts" aria-label="Saved GitHub accounts">
-        <p>Choose an account separately in New session. Adding an account may update gh's default, but explicitly selected sessions retain their account.</p>
+        <p>Adding an account may change the GitHub CLI default. Existing sessions with an explicitly assigned account keep that account.</p>
         {accounts.loading && <Spinner size={12} label="Checking GitHub accounts" />}
         {accounts.data?.map((account) => <div className="gh-account-row" key={account.login}>
-          <span>{account.login}{account.active ? ' (gh default)' : ''}</span>
+          <span title={`${account.login}${account.active ? ' (GitHub CLI default)' : ''}`}>{account.login}{account.active ? ' (default)' : ''}</span>
           <button type="button" className="az-signin-btn" disabled={signingOut}
+            aria-label={`Sign out ${account.login}`}
             title="Removes only this saved account. Its sessions require signing in again before restarting."
-            onClick={() => void signOut(account.login)}>Sign out {account.login}</button>
+            onClick={() => void signOut(account.login)}><SignOutIcon size={12} /> Sign out</button>
         </div>)}
         {!accounts.loading && !accounts.error && accounts.data?.length === 0 && <p>No saved GitHub accounts.</p>}
         {accounts.error && <p role="alert">{accounts.error}</p>}
         <button type="button" className="az-signin-btn" disabled={accounts.loading} onClick={accounts.reload}>Refresh accounts</button>
       </section>}
-      {!authenticated && !error && state !== 'checking' && (
-        <button
-          type="button"
-          className="az-signin-btn gh-signin-btn"
-          onClick={() => setSignInOpen(true)}
-          title="Sign in to GitHub on this device"
-        >
-          <SignInIcon size={12} /> Sign in
-        </button>
-      )}
       {signInOpen && (
         <GithubSignInModal
           onClose={() => setSignInOpen(false)}

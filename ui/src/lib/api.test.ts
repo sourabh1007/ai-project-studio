@@ -903,6 +903,7 @@ describe('createApiClient', () => {
       key: 'model',
       question: 'Which model?',
     });
+
     expect(calls[0][0]).toBe('/api/config/assistant');
     expect(calls[0][1]?.method).toBe('POST');
     expect(JSON.parse(String(calls[0][1]?.body))).toEqual({
@@ -910,6 +911,26 @@ describe('createApiClient', () => {
       key: 'model',
       question: 'Which model?',
     });
+  });
+
+  it('improves a console prompt with a bounded JSON POST', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({ prompt: 'Better' }));
+    const client = createApiClient({ fetchImpl });
+    expect(await client.improvePrompt('fix it')).toEqual({ prompt: 'Better' });
+    expect(calls[0][0]).toBe('/api/prompts/improve');
+    expect(calls[0][1]?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0][1]?.body))).toEqual({ draft: 'fix it' });
+  });
+
+  it('searches settings using only the supplied query, scope and UI metadata', async () => {
+    const response = { suggestions: [], limited: false };
+    const { fetchImpl, calls } = mockFetch(jsonResponse(response));
+    const client = createApiClient({ fetchImpl });
+    const input = { query: 'less memory', namespaces: ['meta'], ui: [] };
+    expect(await client.searchSettings(input)).toEqual(response);
+    expect(calls[0][0]).toBe('/api/config/search');
+    expect(calls[0][1]?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0][1]?.body))).toEqual(input);
   });
 
   it('updates the runtime meta AI settings with a JSON PUT body', async () => {
@@ -2738,6 +2759,38 @@ describe('new task client', () => {
     expect(init?.body).toBe(
       JSON.stringify({ problem: 'make it faster', context: 'the list' }),
     );
+  });
+
+  it('reads the planning console tail, with and without a cancel signal', async () => {
+    const calls: Array<[string, RequestInit | undefined]> = [];
+    const fetchImpl: FetchLike = async (input, init) => { calls.push([input, init]); return jsonResponse({ text: '> hi' }); };
+    const client = createApiClient({ fetchImpl });
+    const controller = new AbortController();
+    await expect(client.getNewTaskConsole('f1', 'att1', 's 1', controller.signal)).resolves.toEqual({ text: '> hi' });
+    expect(calls[0][0]).toBe('/api/features/f1/new-task/att1/console?sessionId=s%201');
+    expect(calls[0][1]?.signal).toBeDefined();
+    await client.getNewTaskConsole('f1', 'att1', 's1');
+    expect(calls[1][0]).toBe('/api/features/f1/new-task/att1/console?sessionId=s1');
+  });
+
+  it('runs a live-plan turn and adopts the agreed plan', async () => {
+    const live = { title: 'T', summary: null, problem: null, plan: '## Goal', suggestions: [] };
+    const calls: Array<[string, RequestInit | undefined]> = [];
+    const fetchImpl: FetchLike = async (input, init) => {
+      calls.push([input, init]);
+      return jsonResponse(input.endsWith('adopt-plan') ? { run: { id: 'att1' } } : live);
+    };
+    const client = createApiClient({ fetchImpl });
+    const controller = new AbortController();
+    await expect(client.livePlanNewTask('f1', 'att1', { sessionId: 's1', previousPlan: 'old' }, controller.signal)).resolves.toEqual(live);
+    expect(calls[0][0]).toBe('/api/features/f1/new-task/att1/live-plan');
+    expect(calls[0][1]?.method).toBe('POST');
+    expect(calls[0][1]?.body).toBe(JSON.stringify({ sessionId: 's1', previousPlan: 'old' }));
+    await client.livePlanNewTask('f1', 'att1', { notes: 'n' });
+    expect(calls[1][1]?.body).toBe(JSON.stringify({ notes: 'n' }));
+    await expect(client.adoptNewTaskPlan('f1', 'att1', { problem: 'P', plan: '## Goal' })).resolves.toEqual({ run: { id: 'att1' } });
+    expect(calls[2][0]).toBe('/api/features/f1/new-task/att1/adopt-plan');
+    expect(calls[2][1]?.body).toBe(JSON.stringify({ problem: 'P', plan: '## Goal' }));
   });
 });
 

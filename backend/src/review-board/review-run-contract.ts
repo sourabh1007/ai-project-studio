@@ -154,7 +154,14 @@ export interface ReviewDiscussionResult {
   warnings: string[];
 }
 
+/**
+ * The review a context is collected for. `pinTargetRef` names the live target
+ * branch when `baseBranch` carries its exact commit, so a target commit the
+ * server will not serve by SHA can still be fetched through its branch.
+ */
+export type ReviewContextInput = PrReview & { pinTargetRef?: string | null };
+
 export interface ReviewContextPort {
-  collect(review: PrReview, options: ReviewOptions, signal?: AbortSignal): Promise<ReviewContextSnapshot>;
+  collect(review: ReviewContextInput, options: ReviewOptions, signal?: AbortSignal): Promise<ReviewContextSnapshot>;
   inspectSkills?(review: PrReview, signal?: AbortSignal): Promise<Pick<ReviewContextSnapshot, 'skills' | 'warnings' | 'baseSha'>>;
 }

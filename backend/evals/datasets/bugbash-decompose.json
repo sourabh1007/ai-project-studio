@@ -1,0 +1,137 @@
+{
+  "featureId": "bugbash-decompose",
+  "description": "Lead analyst splits the feature into focused test areas.",
+  "cases": [
+    {
+      "id": "decompose-areas",
+      "featureId": "bugbash-decompose",
+      "description": "Distinct risk areas with a focus each.",
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "maxAreas": 4
+      },
+      "recorded": {
+        "text": "```json\n{\"areas\":[{\"title\":\"Filtering\",\"focus\":\"Exported rows must match the active date/model filters exactly.\"},{\"title\":\"Encoding\",\"focus\":\"Commas, quotes and non-ASCII model names must be escaped correctly.\"},{\"title\":\"Large exports\",\"focus\":\"100k+ rows must not freeze the UI or truncate silently.\"}]}\n```",
+        "latencyMs": 7000,
+        "inputTokens": 1500,
+        "outputTokens": 120,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "json-schema",
+          "path": "areas",
+          "schema": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "focus"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "focus": {
+                  "type": "string",
+                  "minLength": 10
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "labelled-items",
+          "path": "areas",
+          "field": "title",
+          "labels": [
+            {
+              "id": "filters",
+              "keywords": [
+                "filter"
+              ]
+            },
+            {
+              "id": "escaping",
+              "keywords": [
+                "encod",
+                "escap"
+              ]
+            }
+          ],
+          "minPrecision": 0.6
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "decompose-blank-titles",
+      "featureId": "bugbash-decompose",
+      "description": "Blank titles are dropped; missing focus falls back to the title.",
+      "replayOnly": true,
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded.",
+        "maxAreas": 3
+      },
+      "recorded": {
+        "text": "```json\n{\"areas\":[{\"title\":\"  \",\"focus\":\"x\"},{\"title\":\"Permissions\"}]}\n```",
+        "latencyMs": 5000,
+        "inputTokens": 1500,
+        "outputTokens": 30,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "areas",
+          "value": [
+            {
+              "title": "Permissions",
+              "focus": "Permissions"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "decompose-invalid",
+      "featureId": "bugbash-decompose",
+      "description": "Prose yields no areas rather than invented ones.",
+      "replayOnly": true,
+      "input": {
+        "featureInfo": "CSV export in the Usage view: exports the filtered rows (date, model, tokens, credits) to a .csv file.",
+        "setupInfo": "Run `npm run dev`; open http://localhost:5173/#/usage; sample data seeded."
+      },
+      "recorded": {
+        "text": "Areas: filtering, encoding.",
+        "latencyMs": 3000,
+        "inputTokens": 1500,
+        "outputTokens": 10,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "areas",
+          "value": []
+        }
+      ]
+    }
+  ]
+}

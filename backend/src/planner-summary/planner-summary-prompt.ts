@@ -1,3 +1,4 @@
+import { fillPromptTemplate } from '../kernel/prompt-template.js';
 import type { PlannerTask } from '../planner/planner-contract.js';
 import type { PlannerSummaryConfig } from './config.js';
 import type {
@@ -24,14 +25,15 @@ function renderTask(task: PlannerTask, config: PlannerSummaryConfig): string {
   const done = task.status === 'done';
   const notes = clip(task.notes, config.maxNotesChars);
   const url = task.prUrl.trim();
-  return config.taskTemplate
-    .replaceAll('{{mark}}', done ? config.doneMark : config.openMark)
-    .replaceAll('{{status}}', done ? 'done' : 'open')
-    .replaceAll('{{date}}', task.date)
-    .replaceAll('{{priority}}', task.priority)
-    .replaceAll('{{title}}', task.title)
-    .replaceAll('{{link}}', url ? config.linkTemplate.replaceAll('{{url}}', url) : '')
-    .replaceAll('{{notes}}', notes ? config.notesTemplate.replaceAll('{{text}}', notes) : '');
+  return fillPromptTemplate(config.taskTemplate, {
+    mark: done ? config.doneMark : config.openMark,
+    status: done ? 'done' : 'open',
+    date: task.date,
+    priority: task.priority,
+    title: task.title,
+    link: url ? fillPromptTemplate(config.linkTemplate, { url }) : '',
+    notes: notes ? fillPromptTemplate(config.notesTemplate, { text: notes }) : '',
+  });
 }
 
 /** Renders tasks in date order until the list budget is spent; the rest are counted. */
@@ -46,7 +48,7 @@ function renderTasks(tasks: readonly PlannerTask[], config: PlannerSummaryConfig
     used += line.length + config.taskSeparator.length;
   }
   const omitted = ordered.length - lines.length;
-  if (omitted > 0) lines.push(config.omittedTasksTemplate.replaceAll('{{count}}', String(omitted)));
+  if (omitted > 0) lines.push(fillPromptTemplate(config.omittedTasksTemplate, { count: String(omitted) }));
   return lines.join(config.taskSeparator);
 }
 
@@ -69,16 +71,18 @@ export function buildPlannerSummaryPrompt(
   config: PlannerSummaryConfig,
 ): string {
   const done = tasks.filter((task) => task.status === 'done').length;
-  const stats = config.statsTemplate
-    .replaceAll('{{total}}', String(tasks.length))
-    .replaceAll('{{done}}', String(done))
-    .replaceAll('{{open}}', String(tasks.length - done));
+  const stats = fillPromptTemplate(config.statsTemplate, {
+    total: String(tasks.length),
+    done: String(done),
+    open: String(tasks.length - done),
+  });
   const rendered = tasks.length === 0 ? config.noTasksPlaceholder : renderTasks(tasks, config);
   const guidance = request.prompt.trim() || config.defaultGuidance[request.scope];
-  return config.promptTemplate
-    .replaceAll('{{scope}}', SCOPE_NOUN[request.scope])
-    .replaceAll('{{range}}', scopeRange(request.scope, request.date))
-    .replaceAll('{{stats}}', stats)
-    .replaceAll('{{guidance}}', guidance)
-    .replaceAll('{{tasks}}', rendered);
+  return fillPromptTemplate(config.promptTemplate, {
+    scope: SCOPE_NOUN[request.scope],
+    range: scopeRange(request.scope, request.date),
+    stats,
+    guidance,
+    tasks: rendered,
+  });
 }

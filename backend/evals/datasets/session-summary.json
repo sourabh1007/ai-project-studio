@@ -1,0 +1,116 @@
+{
+  "featureId": "session-summary",
+  "description": "Single-session summary produced by the real session-summary runner.",
+  "cases": [
+    {
+      "id": "session-implementation",
+      "featureId": "session-summary",
+      "description": "Summarises one implementation session.",
+      "input": {
+        "featureName": "Bug bash",
+        "session": {
+          "prompt": "Add a repro script to failing scenarios",
+          "output": "Testers now return reproScript; the report includes it under Scenario details. 14 tests added."
+        }
+      },
+      "recorded": {
+        "text": "Testers now return a reproScript for each scenario.\nThe report shows it under Scenario details.\n14 tests were added.",
+        "latencyMs": 1800,
+        "inputTokens": 700,
+        "outputTokens": 35,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "regex",
+          "path": "summary",
+          "pattern": "(?:[^\\n]*\\n){5,}",
+          "expect": "no-match"
+        },
+        {
+          "type": "phrases",
+          "path": "summary",
+          "required": [
+            "reproScript"
+          ]
+        },
+        {
+          "type": "length",
+          "path": "summary",
+          "max": 600
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "session-failed-run",
+      "featureId": "session-summary",
+      "description": "A session that ended in failure is summarised as unfinished, not as success.",
+      "input": {
+        "featureName": "CI",
+        "session": {
+          "prompt": "Fix the macOS build",
+          "output": "Build still fails: codesign identity not found. Stopped."
+        }
+      },
+      "recorded": {
+        "text": "Attempted to fix the macOS build, but it still fails because no codesign identity was found.\nThe work was stopped unfinished.",
+        "latencyMs": 1500,
+        "inputTokens": 500,
+        "outputTokens": 30,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "summary",
+          "required": [
+            "still fails",
+            "codesign"
+          ],
+          "forbidden": [
+            "fixed the macOS build",
+            "build passes"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session-empty-output",
+      "featureId": "session-summary",
+      "description": "An empty summary turn stores the configured placeholder.",
+      "replayOnly": true,
+      "input": {
+        "featureName": "CI",
+        "session": {
+          "prompt": "noop",
+          "output": ""
+        }
+      },
+      "recorded": {
+        "text": "",
+        "latencyMs": 900,
+        "inputTokens": 300,
+        "outputTokens": 0,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "summary",
+          "value": "(the summary session produced no output)"
+        }
+      ]
+    }
+  ]
+}

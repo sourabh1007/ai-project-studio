@@ -1,0 +1,166 @@
+{
+  "featureId": "feature-task-plan",
+  "description": "Feature task plan: ordered, bounded JSON task drafts.",
+  "cases": [
+    {
+      "id": "plan-login-form",
+      "featureId": "feature-task-plan",
+      "description": "Strict JSON array of concrete tasks.",
+      "input": {
+        "name": "Login form",
+        "description": "Email + password login with validation and lockout after 5 failures."
+      },
+      "recorded": {
+        "text": "[{\"title\":\"Add the login form component\",\"detail\":\"Email and password fields with inline validation.\"},{\"title\":\"Validate credentials on submit\",\"detail\":\"Show field errors before calling the API.\"},{\"title\":\"Lock the account after 5 failures\",\"detail\":\"Track failed attempts server-side.\"},{\"title\":\"Add login form tests\",\"detail\":\"Cover validation and lockout.\"}]",
+        "latencyMs": 2200,
+        "inputTokens": 400,
+        "outputTokens": 110,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "json-schema",
+          "path": "tasks",
+          "schema": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "detail"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "detail": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "labelled-items",
+          "path": "tasks",
+          "field": "title",
+          "labels": [
+            {
+              "id": "form",
+              "keywords": [
+                "form component",
+                "login form"
+              ]
+            },
+            {
+              "id": "validation",
+              "keywords": [
+                "validat"
+              ]
+            },
+            {
+              "id": "lockout",
+              "keywords": [
+                "lock"
+              ]
+            }
+          ],
+          "minPrecision": 0.75
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 60000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "plan-embedded-array",
+      "featureId": "feature-task-plan",
+      "description": "Prose-wrapped array and alias keys are tolerated by the parser.",
+      "replayOnly": true,
+      "input": {
+        "name": "Export CSV",
+        "description": ""
+      },
+      "recorded": {
+        "text": "Here is the plan:\n[{\"name\":\"Add an Export button\",\"description\":\"In the usage view toolbar\"},{\"task\":\"Serialize rows to CSV\"},\"Write export tests\"]",
+        "latencyMs": 1900,
+        "inputTokens": 350,
+        "outputTokens": 60,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "tasks.*.title",
+          "value": [
+            "Add an Export button",
+            "Serialize rows to CSV",
+            "Write export tests"
+          ]
+        },
+        {
+          "type": "json-schema",
+          "path": "tasks",
+          "schema": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "detail"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "detail": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "plan-unparseable",
+      "featureId": "feature-task-plan",
+      "description": "An unparseable reply yields no drafts rather than garbage tasks.",
+      "replayOnly": true,
+      "input": {
+        "name": "Mystery",
+        "description": "Unclear"
+      },
+      "recorded": {
+        "text": "I need more information about this feature before planning.",
+        "latencyMs": 900,
+        "inputTokens": 300,
+        "outputTokens": 15,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "tasks",
+          "value": []
+        }
+      ]
+    }
+  ]
+}

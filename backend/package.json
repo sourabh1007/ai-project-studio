@@ -1,6 +1,6 @@
 {
   "name": "@ai-project-studio/backend",
-  "version": "0.20.20",
+  "version": "0.20.21",
   "private": true,
   "type": "module",
   "main": "dist/main.js",
@@ -16,6 +16,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage --poolOptions.forks.singleFork=true",
     "test:perf": "node --test scripts/performance.test.mjs && node --expose-gc scripts/performance.mjs",
+    "eval": "tsx src/evals/eval-replay-cli.ts",
+    "eval:live": "tsx src/evals/eval-live-cli.ts",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit"
   },

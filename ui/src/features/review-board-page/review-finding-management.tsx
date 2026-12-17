@@ -18,15 +18,16 @@ export function ReviewFindingManagement({ board, running, onManage, onInspect }:
   const history = board.findingHistory ?? board.run?.findingEvents ?? [];
   const validSelected = selected.filter((id) => groups.some((group) => group.id === id));
   const canEdit = Boolean(board.run && onManage && !running && !busy);
+  // Every caller is a button that is disabled unless `canEdit` (so a run and
+  // `onManage` exist) and, for non-undo actions, at least one group is selected.
   const apply = async (action: ReviewFindingMutation['action'], extras: Partial<ReviewFindingMutation> = {}) => {
-    if (!board.run || !onManage || !canEdit) return;
+    const run = board.run!;
     if (!reason.trim()) { setError('Give a reason for this review decision.'); return; }
-    if (action !== 'undo' && validSelected.length === 0) { setError('Select at least one finding group.'); return; }
     setBusy(true);
     setError(null);
     try {
-      await onManage({
-        expectedRunId: board.run.id, expectedAssessmentRevision: board.run.revision,
+      await onManage!({
+        expectedRunId: run.id, expectedAssessmentRevision: run.revision,
         action, groupIds: validSelected, reason: reason.trim(), ...extras,
       });
       setSelected([]);
@@ -59,7 +60,7 @@ export function ReviewFindingManagement({ board, running, onManage, onInspect }:
       <option value="dismissed">Dismiss comments</option><option value="fix-verified">Mark fixes verified</option>
       <option value="open">Reopen comments</option>
       <option value="merge" disabled={validSelected.length < 2}>Combine duplicate comments</option>
-      <option value="split" disabled={validSelected.length !== 1 || (groups.find((group) => group.id === validSelected[0])?.observations.length ?? 0) < 2}>Separate grouped observations</option>
+      <option value="split" disabled={validSelected.length !== 1 || groups.find((group) => group.id === validSelected[0])!.observations.length < 2}>Separate grouped observations</option>
       <option value="severity">Change severity</option>
     </select></label>
     {decision === 'severity' && <label>Severity<select aria-label="Severity override" value={severity} disabled={!canEdit}
@@ -76,7 +77,7 @@ export function ReviewFindingManagement({ board, running, onManage, onInspect }:
     <ErrorText error={error} />
     <div className="rb-finding-actions">
       <Button disabled={!canEdit || !validSelected.length || (decision === 'merge' && validSelected.length < 2) ||
-        (decision === 'split' && (validSelected.length !== 1 || (groups.find((group) => group.id === validSelected[0])?.observations.length ?? 0) < 2))}
+        (decision === 'split' && (validSelected.length !== 1 || groups.find((group) => group.id === validSelected[0])!.observations.length < 2))}
         onClick={() => void (decision === 'merge' || decision === 'split' ? apply(decision)
           : decision === 'severity' ? apply('severity', { severity })
             : apply('disposition', { disposition: decision as 'dismissed' | 'fix-verified' | 'open' }))}>Save decision</Button>

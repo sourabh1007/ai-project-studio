@@ -1,3 +1,4 @@
+import { fillPromptTemplate } from '../kernel/prompt-template.js';
 import type { SkillsConfig } from './config.js';
 import type { Skill } from './skills-contract.js';
 
@@ -12,9 +13,7 @@ export function removalPromptRefs(skill: Skill): string[] {
 }
 
 function renderSkill(skill: Skill, config: SkillsConfig): string {
-  return config.skillTemplate
-    .replaceAll('{{name}}', skill.name)
-    .replaceAll('{{instructions}}', skill.instructions);
+  return fillPromptTemplate(config.skillTemplate, { name: skill.name, instructions: skill.instructions });
 }
 
 /**
@@ -64,11 +63,9 @@ export function composeRemoval(skill: Skill, config: SkillsConfig): string {
   const body =
     custom.length > 0
       ? custom
-      : (skill.kind === 'task-plan'
-          ? config.taskPlanRemovalTemplate
-          : config.instructionRemovalTemplate
-        )
-          .replaceAll('{{name}}', skill.name)
-          .replaceAll('{{instructions}}', skill.instructions);
+      : fillPromptTemplate(
+          skill.kind === 'task-plan' ? config.taskPlanRemovalTemplate : config.instructionRemovalTemplate,
+          { name: skill.name, instructions: skill.instructions },
+        );
   return `${config.removalHeader}${config.skillSeparator}${body}`;
 }

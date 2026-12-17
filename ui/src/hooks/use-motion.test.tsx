@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useAnimatedPresence, useMotion } from './use-motion.js';
+import { playExitGhost, useAnimatedPresence, useMotion } from './use-motion.js';
 import { Disclosure } from '../components/disclosure.js';
 
 afterEach(() => {
@@ -78,4 +78,60 @@ it('keeps disclosure children inert during exit and preserves their content acro
   fireEvent.click(summary);
   act(() => vi.advanceTimersByTime(220));
   expect(details).not.toHaveAttribute('open');
+});
+
+it('plays a non-interactive exit ghost only for connected, media-free surfaces with full motion', () => {
+  vi.useFakeTimers();
+  document.documentElement.style.setProperty('--motion-modal-exit', '0.2s');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const node = document.createElement('div');
+  node.id = 'dialog';
+  node.className = 'modal is-exiting';
+  host.append(node);
+  playExitGhost(null, '--motion-modal-exit', 'full');
+  playExitGhost(document.createElement('div'), '--motion-modal-exit', 'full');
+  playExitGhost(node, '--motion-modal-exit', 'reduced');
+  expect(host.children).toHaveLength(1);
+  playExitGhost(node, '--motion-modal-exit', 'full');
+  const ghost = host.children[1] as HTMLElement;
+  expect(ghost).toHaveAttribute('aria-hidden', 'true');
+  expect(ghost.id).toBe('');
+  expect(ghost.className).toBe('modal is-exiting');
+  vi.advanceTimersByTime(250);
+  expect(host.children).toHaveLength(1);
+  node.append(document.createElement('iframe'));
+  playExitGhost(node, '--motion-modal-exit', 'full');
+  expect(host.children).toHaveLength(1);
+  node.replaceChildren();
+  document.documentElement.style.setProperty('--motion-modal-exit', '0ms');
+  playExitGhost(node, '--motion-modal-exit', 'full');
+  expect(host.children).toHaveLength(1);
+  document.documentElement.style.removeProperty('--motion-modal-exit');
+  host.remove();
+  vi.useRealTimers();
+});
+
+it('removes a closing surface immediately when motion is off', async () => {
+  const { renderHook } = await import('@testing-library/react');
+  document.documentElement.setAttribute('data-motion', 'off');
+  document.documentElement.style.setProperty('--motion-panel-duration', '300ms');
+  const exited = vi.fn();
+  const { result, rerender } = renderHook(({ open }) => useAnimatedPresence(open, '--motion-panel-duration', exited), {
+    initialProps: { open: true },
+  });
+  rerender({ open: false });
+  expect(result.current.present).toBe(false);
+  expect(exited).toHaveBeenCalledOnce();
+});
+
+it('removes a closing surface immediately when its duration token is missing', async () => {
+  const { renderHook } = await import('@testing-library/react');
+  const exited = vi.fn();
+  const { result, rerender } = renderHook(({ open }) => useAnimatedPresence(open, '--motion-tooltip', exited), {
+    initialProps: { open: true },
+  });
+  rerender({ open: false });
+  expect(result.current.present).toBe(false);
+  expect(exited).toHaveBeenCalledOnce();
 });

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   RemoteIssue,
@@ -489,5 +489,68 @@ describe('PlannerImportDialog', () => {
       expect(screen.getByText('PR title')).toBeInTheDocument();
     }
     expect(client.listRepoPulls).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PlannerImportDialog fallbacks', () => {
+  it('labels items without an assignee or author', async () => {
+    renderDialog({
+      listRepoWorkItems: vi.fn().mockResolvedValue([{ ...workItem, assignedTo: null }]),
+      listRepoIssues: vi.fn().mockResolvedValue([{ ...issue, author: null }]),
+      listRepoPulls: vi.fn().mockResolvedValue([{ ...pull, author: null }]),
+    });
+    expect(await screen.findByText('#12 · Bug · Active · Unassigned')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'GitHub Issues' }));
+    expect(await screen.findByText('#7 · unknown · bug')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'GitHub PRs' }));
+    expect(await screen.findByText('#9 · unknown · feat')).toBeInTheDocument();
+  });
+
+  it('expands and restores the dialog', async () => {
+    renderDialog();
+    await screen.findByText('Work item title');
+    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+    expect(screen.getByRole('dialog', { name: 'Import tasks' })).toHaveClass('is-expanded');
+    expect(screen.getByRole('button', { name: 'Restore size' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Restore size' }));
+    expect(screen.getByRole('dialog', { name: 'Import tasks' })).not.toHaveClass('is-expanded');
+  });
+
+  it('explains when no GitHub repository is available', async () => {
+    renderDialog({}, { repos: [repos[0]!] });
+    await screen.findByText('Work item title');
+    fireEvent.click(screen.getByRole('tab', { name: 'GitHub Issues' }));
+    expect(screen.getByText(/No GitHub repositories/)).toBeInTheDocument();
+    expect(screen.getByText('Pick a repository.')).toBeInTheDocument();
+  });
+
+  it('uses generic messages for non-Error load and add failures', async () => {
+    renderDialog({
+      listRepoWorkItems: vi.fn().mockRejectedValue('offline'),
+      createPlannerTask: vi.fn().mockRejectedValue('boom'),
+    });
+    expect(await screen.findByText('Failed to load items.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'GitHub Issues' }));
+    fireEvent.click(await screen.findByText('Issue title'));
+    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Planner/ }));
+    expect(await screen.findByText(/0 task\(s\) added\. Failed to add tasks\./)).toBeInTheDocument();
+  });
+
+  it('switches the assignment filter between everyone and me', async () => {
+    renderDialog();
+    await screen.findByText('Work item title');
+    const group = screen.getByRole('group', { name: 'Assigned to' });
+    fireEvent.click(within(group).getByRole('button', { name: 'Everyone' }));
+    expect(within(group).getByRole('button', { name: 'Everyone' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(group).getByRole('button', { name: 'Assigned to me' }));
+    expect(within(group).getByRole('button', { name: 'Assigned to me' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(group).getByRole('button', { name: 'Everyone' })).toHaveAttribute('aria-pressed', 'false');
+  });
+  it('deselects an item when it is toggled again', async () => {
+    renderDialog();
+    fireEvent.click(await screen.findByText('Work item title'));
+    expect(screen.getByRole('button', { name: 'Add 1 to Planner' })).toBeEnabled();
+    fireEvent.click(screen.getByText('Work item title'));
+    expect(screen.getByRole('button', { name: 'Add to Planner' })).toBeDisabled();
   });
 });

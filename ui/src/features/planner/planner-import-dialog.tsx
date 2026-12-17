@@ -261,10 +261,8 @@ export function PlannerImportDialog({
   };
 
   const addSelected = async (): Promise<void> => {
+    // The Add button is disabled until at least one displayed row is selected.
     const chosen = rows.filter((r) => selected.has(r.key));
-    if (chosen.length === 0) {
-      return;
-    }
     setAdding(true);
     setError(null);
     let created = 0;
@@ -391,7 +389,7 @@ export function PlannerImportDialog({
             <RepoIcon size={14} />
             <select
               aria-label="Repository"
-              value={repoId ?? ''}
+              value={repoId!}
               onChange={(e) => setRepoId(e.target.value)}
               disabled={adding}
             >

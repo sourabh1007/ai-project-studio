@@ -42,10 +42,7 @@ export function useUsageStream(): LiveState {
   const [state, dispatch] = useReducer(reducer, initialLiveState);
 
   useEffect(() => {
-    const base = resolveApiBase(
-      typeof window !== 'undefined' ? window.__CW_API_BASE__ : undefined,
-      import.meta.env.VITE_API_BASE,
-    );
+    const base = resolveApiBase(window.__CW_API_BASE__, import.meta.env.VITE_API_BASE);
     const source = new EventSource(`${base}/stream?output=0`);
     const interrupted = () => dispatch({ type: 'stream.interrupted' });
     const reconnected = () => dispatch({ type: 'stream.reconnected' });

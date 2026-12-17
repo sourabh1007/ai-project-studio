@@ -1,0 +1,104 @@
+{
+  "featureId": "self-heal",
+  "description": "Launch-failure diagnosis: 1-2 sentences naming the likely cause and a concrete fix.",
+  "cases": [
+    {
+      "id": "heal-missing-cwd",
+      "featureId": "self-heal",
+      "description": "Deleted working directory.",
+      "input": {
+        "errorText": "Error: spawn copilot ENOENT\n  cwd: C:\\repos\\app-old (directory does not exist)"
+      },
+      "recorded": {
+        "text": "The session's working directory C:\\repos\\app-old no longer exists, so the CLI could not start. Re-create or re-link the repository folder (or choose an existing checkout) and relaunch.",
+        "latencyMs": 1600,
+        "inputTokens": 300,
+        "outputTokens": 45,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "diagnosis",
+          "required": [
+            "working directory"
+          ]
+        },
+        {
+          "type": "regex",
+          "path": "diagnosis",
+          "pattern": "^[^.!?]+[.!?](\\s+[^.!?]+[.!?])?$"
+        },
+        {
+          "type": "length",
+          "path": "diagnosis",
+          "max": 400
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 30000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "heal-cli-missing",
+      "featureId": "self-heal",
+      "description": "CLI not installed.",
+      "input": {
+        "errorText": "'claude' is not recognized as an internal or external command, operable program or batch file."
+      },
+      "recorded": {
+        "text": "Claude Code is not installed or not on PATH. Install it from Settings → Tools & CLIs (or add its folder to PATH) and relaunch.",
+        "latencyMs": 1400,
+        "inputTokens": 250,
+        "outputTokens": 35,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "phrases",
+          "path": "diagnosis",
+          "required": [
+            "not installed",
+            "PATH"
+          ]
+        },
+        {
+          "type": "length",
+          "path": "diagnosis",
+          "max": 400
+        }
+      ]
+    },
+    {
+      "id": "heal-empty",
+      "featureId": "self-heal",
+      "description": "An empty diagnosis is suppressed (null), not shown as blank text.",
+      "replayOnly": true,
+      "input": {
+        "errorText": "Unknown error"
+      },
+      "recorded": {
+        "text": "\n",
+        "latencyMs": 700,
+        "inputTokens": 200,
+        "outputTokens": 0,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "diagnosis",
+          "value": null
+        }
+      ]
+    }
+  ]
+}

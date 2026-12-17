@@ -164,13 +164,11 @@ function ChartTooltip({
   payload,
   label,
   unit,
-  formatValue,
 }: {
   active?: boolean;
   payload?: { name: string; value: number; color: string }[];
   label?: string;
-  unit?: string;
-  formatValue?: (value: number) => string;
+  unit: string;
 }) {
   if (!active || !payload || payload.length === 0) {
     return null;
@@ -183,8 +181,7 @@ function ChartTooltip({
           <span className="dash-tooltip-dot" style={{ background: p.color }} />
           <span className="dash-tooltip-name">{p.name}</span>
           <span className="dash-tooltip-value">
-            {formatValue ? formatValue(p.value) : numberFmt.format(p.value)}
-            {unit ? ` ${unit}` : ''}
+            {numberFmt.format(p.value)} {unit}
           </span>
         </span>
       ))}
@@ -742,7 +739,7 @@ function Charts({
     return map;
   }, [bySession]);
   const labelFor = (sessionId: string): string => {
-    const ordinal = ordinalById.get(sessionId) ?? 1;
+    const ordinal = ordinalById.get(sessionId)!;
     const session = sessionById.get(sessionId);
     if (session) {
       return sessionWorkTitle(
@@ -789,15 +786,12 @@ function Charts({
     [bySession],
   );
   const colorIndex = (id: string): number => {
+    // Tree nodes are built from bySession and groups, so one lookup always hits.
     const index = bySession.findIndex((s) => s.sessionId === id);
     if (index >= 0) {
       return index;
     }
-    const groupIndex = groups.findIndex((g) => g.id === id);
-    if (groupIndex >= 0) {
-      return groupIndex + bySession.length;
-    }
-    return 0;
+    return groups.findIndex((g) => g.id === id) + bySession.length;
   };
 
   return (

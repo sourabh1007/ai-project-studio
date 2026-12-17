@@ -32,6 +32,8 @@ describe('AccountButton', () => {
     expect(await screen.findByRole('dialog', { name: 'Accounts' })).toBeInTheDocument();
     expect(screen.getByText('GitHub account used by every new CLI session')).toBeInTheDocument();
     expect(screen.getByText('Azure DevOps accounts')).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Accounts' })).not.toBeInTheDocument());
   });
 
   it('falls back to initials when the picture cannot load', async () => {

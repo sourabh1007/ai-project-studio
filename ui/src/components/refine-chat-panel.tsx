@@ -81,21 +81,16 @@ export function RefineChatPanel<TRun, TProposal = unknown>({
     Record<number, PendingProposal<TProposal>>
   >({});
 
+  // Apply is only offered for a pending proposal, which exists only when the
+  // host opted into consent mode (`onApply`), and is disabled while applying.
   const applyProposal = async (index: number) => {
     const entry = proposals[index];
-    if (
-      !entry ||
-      !onApply ||
-      entry.status === 'applying' ||
-      entry.status === 'applied'
-    )
-      return;
     setProposals((p) => ({
       ...p,
       [index]: { ...entry, status: 'applying', error: null },
     }));
     try {
-      const run = await onApply(entry.proposal);
+      const run = await onApply!(entry.proposal);
       setProposals((p) => ({
         ...p,
         [index]: { ...p[index], status: 'applied', error: null },
@@ -117,9 +112,7 @@ export function RefineChatPanel<TRun, TProposal = unknown>({
   };
 
   const discardProposal = (index: number) => {
-    setProposals((p) =>
-      p[index] ? { ...p, [index]: { ...p[index], status: 'discarded', error: null } } : p,
-    );
+    setProposals((p) => ({ ...p, [index]: { ...p[index], status: 'discarded', error: null } }));
   };
 
   const send = async () => {

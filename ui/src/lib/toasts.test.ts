@@ -7,13 +7,13 @@ import {
 afterEach(() => clearToasts());
 
 describe('toastDuration', () => {
-  it('uses per-kind defaults and keeps critical or actionable errors until dismissed', () => {
+  it('uses per-kind defaults and lets critical or actionable errors leave after 10 seconds', () => {
     expect(toastDuration({ kind: 'success' })).toBe(3000);
     expect(toastDuration({ kind: 'info' })).toBe(4000);
-    expect(toastDuration({ kind: 'warning' })).toBe(5000);
-    expect(toastDuration({ kind: 'error' })).toBe(6000);
-    expect(toastDuration({ kind: 'error', critical: true })).toBeNull();
-    expect(toastDuration({ kind: 'error', action: { label: 'Retry', onSelect: () => {} } })).toBeNull();
+    expect(toastDuration({ kind: 'warning' })).toBe(10_000);
+    expect(toastDuration({ kind: 'error' })).toBe(10_000);
+    expect(toastDuration({ kind: 'error', critical: true })).toBe(10_000);
+    expect(toastDuration({ kind: 'error', action: { label: 'Retry', onSelect: () => {} } })).toBe(10_000);
     expect(toastDuration({ kind: 'warning', critical: true })).toBe(TOAST_DURATIONS.warning);
   });
 
@@ -65,7 +65,7 @@ describe('toast queue', () => {
   });
 
   it('retires the oldest auto-dismissing toast to stay within the visible limit', () => {
-    const sticky = notify({ kind: 'error', title: 'Critical', critical: true });
+    const sticky = notify({ kind: 'info', title: 'Cloning', durationMs: null });
     const ids = Array.from({ length: MAX_VISIBLE_TOASTS }, (_, i) => notify({ kind: 'info', title: `t${i}` }));
     const states = Object.fromEntries(getToasts().map((toast) => [toast.id, toast.leaving]));
     expect(states[sticky]).toBe(false);
@@ -74,7 +74,7 @@ describe('toast queue', () => {
   });
 
   it('lets sticky toasts give way only when every visible toast is sticky', () => {
-    const ids = Array.from({ length: MAX_VISIBLE_TOASTS + 1 }, (_, i) => notify({ kind: 'error', title: `c${i}`, critical: true }));
+    const ids = Array.from({ length: MAX_VISIBLE_TOASTS + 1 }, (_, i) => notify({ kind: 'info', title: `c${i}`, durationMs: null }));
     expect(getToasts().find((toast) => toast.id === ids[0])?.leaving).toBe(true);
   });
 

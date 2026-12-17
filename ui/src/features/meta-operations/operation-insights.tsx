@@ -58,8 +58,7 @@ export function OperationInsights({ scope, signal = 0 }: { scope: Omit<MetaOpera
     const duration = Date.parse(row.finishedAt) - Date.parse(row.startedAt);
     return Number.isFinite(duration) && duration >= 0 ? duration : null;
   };
-  const percentile = (values: number[], quantile: number) => values.length
-    ? [...values].sort((a, b) => a - b)[Math.ceil(quantile * values.length) - 1] : null;
+  const percentile = (values: number[], quantile: number) => [...values].sort((a, b) => a - b)[Math.ceil(quantile * values.length) - 1];
   return <section aria-label="Operation insights">
     <p className="field-hint">A bounded page of at most 100 durable operations, not a population-wide success rate. Outcomes describe execution, not correctness.
       Result/prompt text is not loaded. Native internal retries without separate operation records are not reconstructed.</p>

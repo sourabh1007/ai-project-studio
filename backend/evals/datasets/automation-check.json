@@ -1,0 +1,129 @@
+{
+  "featureId": "automation-check",
+  "description": "AI automation checks reduce a free-form answer to a yes/no verdict.",
+  "cases": [
+    {
+      "id": "check-yes",
+      "featureId": "automation-check",
+      "description": "Plain affirmative.",
+      "input": {
+        "prompt": "Has the nightly build artifact been published?"
+      },
+      "recorded": {
+        "text": "yes\nThe artifact nightly-2026-12-16 is present.",
+        "latencyMs": 900,
+        "inputTokens": 200,
+        "outputTokens": 15,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "status",
+          "value": "yes"
+        },
+        {
+          "type": "regex",
+          "target": "raw",
+          "pattern": "^(yes|no)\\b",
+          "flags": "i"
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 30000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "check-no",
+      "featureId": "automation-check",
+      "description": "Negative answer with explanation.",
+      "input": {
+        "prompt": "Is the PR approved by two reviewers?"
+      },
+      "recorded": {
+        "text": "no\nOnly one reviewer has approved so far.",
+        "latencyMs": 900,
+        "inputTokens": 200,
+        "outputTokens": 12,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "status",
+          "value": "no"
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "code",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "check-complete-wording",
+      "featureId": "automation-check",
+      "description": "\"Complete\" wording counts as affirmative.",
+      "input": {
+        "prompt": "Has the migration finished?"
+      },
+      "recorded": {
+        "text": "Yes — the migration is complete.",
+        "latencyMs": 900,
+        "inputTokens": 200,
+        "outputTokens": 10,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "status",
+          "value": "yes"
+        },
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "code",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "id": "check-negated-done",
+      "featureId": "automation-check",
+      "description": "An explicit \"No\" on the first line wins over later keywords such as \"done\".",
+      "input": {
+        "prompt": "Has the release been signed off?"
+      },
+      "recorded": {
+        "text": "No, the sign-off is not done yet.",
+        "latencyMs": 900,
+        "inputTokens": 200,
+        "outputTokens": 10,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "status",
+          "value": "no"
+        }
+      ]
+    }
+  ]
+}

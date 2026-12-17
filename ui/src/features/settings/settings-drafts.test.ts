@@ -4,6 +4,7 @@ import { buildFields } from '../../lib/settings-model.js';
 import {
   createNamespaceDraftState,
   discardNamespaceDraftConflicts,
+  isSettingsDraftStore,
   reconcileNamespaceDraftState,
   reconcileSettingsDraftStore,
   updateNamespaceDraftValue,
@@ -96,5 +97,20 @@ describe('settings-drafts', () => {
     expect(reloaded.meta.values.mode).toBe('cool');
     expect(reloaded.providers.values.model).toBe('claude-opus');
     expect(reloaded.providers.conflicts).toEqual([]);
+  });
+});
+
+describe('settings-drafts persistence guards', () => {
+  it('accepts stored string and boolean drafts and rejects malformed namespaces', () => {
+    expect(isSettingsDraftStore({ meta: { values: { on: true, mode: 'warm' }, baseValues: {}, conflicts: ['mode'] } })).toBe(true);
+    expect(isSettingsDraftStore({ meta: null })).toBe(false);
+    expect(isSettingsDraftStore({ meta: { values: { size: 3 }, baseValues: {}, conflicts: [] } })).toBe(false);
+  });
+
+  it('seeds fields that appeared after the draft was saved and leaves conflict-free drafts unchanged', () => {
+    const state = { values: {}, baseValues: {}, conflicts: [] };
+    const reconciled = reconcileNamespaceDraftState(state, fields({ mode: 'server' }, { mode: { kind: 'string' } }));
+    expect(reconciled.values).toEqual({ mode: 'server' });
+    expect(discardNamespaceDraftConflicts(reconciled, fields({ mode: 'server' }))).toBe(reconciled);
   });
 });

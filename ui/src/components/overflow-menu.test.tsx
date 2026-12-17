@@ -56,3 +56,22 @@ describe('OverflowMenu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 });
+
+describe('OverflowMenu placement', () => {
+  it('opens upward near the bottom edge, keeps presses inside open and shows action icons', () => {
+    render(<OverflowMenu actions={[{ label: 'Rename', icon: <svg data-testid="rename-icon" />, onSelect: vi.fn() }]} />);
+    const trigger = screen.getByRole('button', { name: 'More actions' });
+    trigger.getBoundingClientRect = () => ({
+      top: window.innerHeight - 10, bottom: window.innerHeight - 2, left: 0, right: 20, width: 20, height: 8, x: 0, y: 0, toJSON: () => ({}),
+    });
+    fireEvent.click(trigger);
+    const menu = screen.getByRole('menu');
+    expect(menu.className).toContain('bottom');
+    expect(screen.getByTestId('rename-icon')).toBeInTheDocument();
+    fireEvent.mouseDown(menu);
+    fireEvent.mouseDown(trigger);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+});

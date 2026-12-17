@@ -1,0 +1,322 @@
+{
+  "featureId": "settings-search",
+  "description": "Natural-language settings search must return only catalog ids (no invented controls).",
+  "cases": [
+    {
+      "id": "search-font-size",
+      "featureId": "settings-search",
+      "description": "Finds the terminal font size from a paraphrased request.",
+      "input": {
+        "query": "make the text in consoles bigger",
+        "schema": {
+          "meta": {
+            "kind": "object",
+            "fields": {
+              "coldTimeoutMs": {
+                "kind": "number",
+                "int": true,
+                "min": 5000,
+                "max": 600000,
+                "default": 120000,
+                "description": "Timeout for one cold (non-warm) metasession turn, in milliseconds."
+              },
+              "responseTextKeys": {
+                "kind": "array",
+                "description": "JSON keys read, in order, to find the assistant reply in CLI output."
+              }
+            }
+          },
+          "logging": {
+            "kind": "object",
+            "fields": {
+              "level": {
+                "kind": "enum",
+                "options": [
+                  "none",
+                  "error",
+                  "warn",
+                  "info",
+                  "debug"
+                ],
+                "default": "info",
+                "description": "Minimum log level written to the console and files."
+              },
+              "maxFileBytes": {
+                "kind": "number",
+                "int": true,
+                "min": 1048576,
+                "max": 1073741824,
+                "default": 10485760,
+                "description": "Rotate a log file once it reaches this size."
+              }
+            }
+          },
+          "terminal": {
+            "kind": "object",
+            "fields": {
+              "fontSize": {
+                "kind": "number",
+                "int": true,
+                "min": 8,
+                "max": 32,
+                "default": 13,
+                "description": "Font size of interactive console terminals, in pixels."
+              }
+            }
+          }
+        },
+        "ui": [
+          {
+            "id": "ui:theme",
+            "label": "Theme",
+            "description": "Light or dark colour theme for the app."
+          }
+        ]
+      },
+      "recorded": {
+        "text": "[{\"id\":\"terminal.fontSize\",\"reason\":\"Controls the font size of interactive console terminals.\"}]",
+        "latencyMs": 1300,
+        "inputTokens": 1100,
+        "outputTokens": 40,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "replayOnly": true,
+          "path": "suggestions.0.id",
+          "value": "terminal.fontSize"
+        },
+        {
+          "type": "known-ids",
+          "target": "raw",
+          "extract": "\"id\"\\s*:\\s*\"([^\"]+)\"",
+          "allowed": [
+            "ui:theme",
+            "meta.coldTimeoutMs",
+            "meta.responseTextKeys",
+            "logging.level",
+            "logging.maxFileBytes",
+            "terminal.fontSize"
+          ],
+          "minCount": 1
+        },
+        {
+          "type": "json-schema",
+          "target": "raw",
+          "schema": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "reason"
+              ]
+            }
+          }
+        },
+        {
+          "type": "budget",
+          "maxLatencyMs": 45000,
+          "maxOutputTokens": 4000
+        }
+      ]
+    },
+    {
+      "id": "search-drops-invented-id",
+      "featureId": "settings-search",
+      "description": "A fenced reply mixing a real id with an invented one: the production parser keeps only catalog ids.",
+      "replayOnly": true,
+      "input": {
+        "query": "quieter logs",
+        "schema": {
+          "meta": {
+            "kind": "object",
+            "fields": {
+              "coldTimeoutMs": {
+                "kind": "number",
+                "int": true,
+                "min": 5000,
+                "max": 600000,
+                "default": 120000,
+                "description": "Timeout for one cold (non-warm) metasession turn, in milliseconds."
+              },
+              "responseTextKeys": {
+                "kind": "array",
+                "description": "JSON keys read, in order, to find the assistant reply in CLI output."
+              }
+            }
+          },
+          "logging": {
+            "kind": "object",
+            "fields": {
+              "level": {
+                "kind": "enum",
+                "options": [
+                  "none",
+                  "error",
+                  "warn",
+                  "info",
+                  "debug"
+                ],
+                "default": "info",
+                "description": "Minimum log level written to the console and files."
+              },
+              "maxFileBytes": {
+                "kind": "number",
+                "int": true,
+                "min": 1048576,
+                "max": 1073741824,
+                "default": 10485760,
+                "description": "Rotate a log file once it reaches this size."
+              }
+            }
+          },
+          "terminal": {
+            "kind": "object",
+            "fields": {
+              "fontSize": {
+                "kind": "number",
+                "int": true,
+                "min": 8,
+                "max": 32,
+                "default": 13,
+                "description": "Font size of interactive console terminals, in pixels."
+              }
+            }
+          }
+        },
+        "ui": [
+          {
+            "id": "ui:theme",
+            "label": "Theme",
+            "description": "Light or dark colour theme for the app."
+          }
+        ]
+      },
+      "recorded": {
+        "text": "```json\n[{\"id\":\"logging.level\",\"reason\":\"Raise the minimum level to warn to log less.\"},{\"id\":\"logging.verbosity\",\"reason\":\"Lower verbosity.\"}]\n```",
+        "latencyMs": 1400,
+        "inputTokens": 1100,
+        "outputTokens": 60,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "equals",
+          "path": "suggestions.*.id",
+          "value": [
+            "logging.level"
+          ]
+        },
+        {
+          "type": "known-ids",
+          "path": "suggestions",
+          "field": "id",
+          "allowed": [
+            "ui:theme",
+            "meta.coldTimeoutMs",
+            "meta.responseTextKeys",
+            "logging.level",
+            "logging.maxFileBytes",
+            "terminal.fontSize"
+          ],
+          "minCount": 1
+        }
+      ]
+    },
+    {
+      "id": "search-unreadable",
+      "featureId": "settings-search",
+      "description": "Prose instead of a JSON array is rejected as an unreadable result, never shown as matches.",
+      "replayOnly": true,
+      "input": {
+        "query": "dark mode",
+        "schema": {
+          "meta": {
+            "kind": "object",
+            "fields": {
+              "coldTimeoutMs": {
+                "kind": "number",
+                "int": true,
+                "min": 5000,
+                "max": 600000,
+                "default": 120000,
+                "description": "Timeout for one cold (non-warm) metasession turn, in milliseconds."
+              },
+              "responseTextKeys": {
+                "kind": "array",
+                "description": "JSON keys read, in order, to find the assistant reply in CLI output."
+              }
+            }
+          },
+          "logging": {
+            "kind": "object",
+            "fields": {
+              "level": {
+                "kind": "enum",
+                "options": [
+                  "none",
+                  "error",
+                  "warn",
+                  "info",
+                  "debug"
+                ],
+                "default": "info",
+                "description": "Minimum log level written to the console and files."
+              },
+              "maxFileBytes": {
+                "kind": "number",
+                "int": true,
+                "min": 1048576,
+                "max": 1073741824,
+                "default": 10485760,
+                "description": "Rotate a log file once it reaches this size."
+              }
+            }
+          },
+          "terminal": {
+            "kind": "object",
+            "fields": {
+              "fontSize": {
+                "kind": "number",
+                "int": true,
+                "min": 8,
+                "max": 32,
+                "default": 13,
+                "description": "Font size of interactive console terminals, in pixels."
+              }
+            }
+          }
+        },
+        "ui": [
+          {
+            "id": "ui:theme",
+            "label": "Theme",
+            "description": "Light or dark colour theme for the app."
+          }
+        ]
+      },
+      "recorded": {
+        "text": "You can switch to dark mode from the Theme setting in the UI section.",
+        "latencyMs": 900,
+        "inputTokens": 1100,
+        "outputTokens": 20,
+        "provider": "labelled-fixture",
+        "model": "recorded",
+        "capturedAt": "2026-12-16T09:00:00Z"
+      },
+      "checks": [
+        {
+          "type": "error",
+          "includes": "unreadable result"
+        }
+      ]
+    }
+  ]
+}

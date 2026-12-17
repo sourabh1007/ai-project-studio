@@ -228,6 +228,51 @@ describe('GithubSignInModal', () => {
     ).toBeTruthy();
   });
 
+  it('opens GitHub through the desktop bridge, again on request', async () => {
+    const openExternal = vi.fn();
+    (window as unknown as { desktop: unknown }).desktop = { openExternal };
+    renderModal(makeClient({}));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/login/device');
+    act(() => { screen.getByRole('button', { name: 'Open GitHub' }).click(); });
+    expect(openExternal).toHaveBeenCalledTimes(2);
+    expect(window.open).not.toHaveBeenCalled();
+  });
+
+  it('retries with a fresh code and offers to install a missing GitHub CLI', async () => {
+    const start = vi.fn()
+      .mockRejectedValueOnce('offline')
+      .mockRejectedValueOnce(new Error('gh: command not found'))
+      .mockResolvedValue(startCode);
+    renderModal(makeClient({ githubSignInStart: start }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText('Sign-in could not be started.')).toBeTruthy();
+    await act(async () => { screen.getByRole('button', { name: 'Try again' }).click(); await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText('gh: command not found')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Install GitHub CLI/ })).toBeTruthy();
+    await act(async () => { screen.getByRole('button', { name: 'Try again' }).click(); await vi.advanceTimersByTimeAsync(0); });
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('ABCD-1234')).toBeTruthy();
+  });
+
+  it('ignores start and poll results that arrive after closing', async () => {
+    let started!: (code: DeviceCodeStart) => void;
+    const lateStart = makeClient({ githubSignInStart: vi.fn(() => new Promise<DeviceCodeStart>((resolve) => { started = resolve; })) });
+    const first = renderModal(lateStart);
+    first.unmount();
+    await act(async () => { started(startCode); });
+    expect(window.open).not.toHaveBeenCalled();
+
+    let polled!: (result: DevicePollResult) => void;
+    const onAuthenticated = vi.fn();
+    const latePoll = makeClient({ githubSignInPoll: vi.fn(() => new Promise<DevicePollResult>((resolve) => { polled = resolve; })) });
+    const second = renderModal(latePoll, { onAuthenticated });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    second.unmount();
+    await act(async () => { polled({ status: 'success' }); await vi.advanceTimersByTimeAsync(1000); });
+    expect(onAuthenticated).not.toHaveBeenCalled();
+  });
+
   it('stops polling once the modal is closed/unmounted', async () => {
     const poll = vi
       .fn<() => Promise<DevicePollResult>>()

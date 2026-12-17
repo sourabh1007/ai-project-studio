@@ -294,8 +294,8 @@ describe('immutable review runs', () => {
     const live = { headSha: review.headSha!, baseSha: 'live-base', targetBranch: 'main' };
     const { service, deps } = harness({ currentRevisions: async () => live });
     deps.context = { collect: async (input) => ({ fingerprint: 'f', skills: [], warnings: [], businessRequirements: '',
-      evidence: '', baseSha: input.baseBranch! }) };
-    expect((await service.configure!('f9', {})).run!.context).toMatchObject({ baseSha: 'live-base', targetBranch: 'main' });
+      evidence: '', baseSha: input.baseBranch!, ...(input.pinTargetRef === 'main' ? {} : { warnings: ['target ref not passed'] }) }) };
+    expect((await service.configure!('f9', {})).run!.context).toMatchObject({ baseSha: 'live-base', targetBranch: 'main', warnings: [] });
     deps.currentRevisions = async () => ({ ...live, headSha: 'other' });
     await expect(service.configure!('f9', {})).rejects.toThrow('remote head');
     let reads = 0;
