@@ -180,6 +180,13 @@ function renderManager(api: ApiClient) {
   );
 }
 
+/** Clicks a button once it is enabled: actions stay disabled while a previous check or restart settles. */
+async function clickWhenEnabled(name: string): Promise<void> {
+  const button = await screen.findByRole('button', { name });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+}
+
 describe('McpManager', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -717,7 +724,7 @@ describe('McpManager', () => {
     });
     renderManager(api);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
+    await clickWhenEnabled('Re-check Azure');
     expect(api.getMcpServerStatus).toHaveBeenCalledWith('agency', 'Azure');
     await act(async () => {
       result.resolve(makeStatus('Azure', {
@@ -772,7 +779,7 @@ describe('McpManager', () => {
     });
     renderManager(api);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
+    await clickWhenEnabled('Re-check Azure');
     const failure = await screen.findByRole('button', {
       name: 'Show why Azure failed',
     }, { timeout: 5000 });
@@ -1183,7 +1190,7 @@ describe('McpManager', () => {
     const api = client();
     renderManager(api);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Restart Azure' }));
+    await clickWhenEnabled('Restart Azure');
 
     await waitFor(() =>
       expect(api.restartMcpServer).toHaveBeenCalledWith('agency', 'Azure'),
@@ -1743,7 +1750,7 @@ describe('McpManager edge cases', () => {
         healAttempts: [] })),
     });
     renderManager(api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
+    await clickWhenEnabled('Re-check Azure');
     fireEvent.click(await screen.findByRole('button', { name: 'Show why Azure failed' }));
     expect(screen.getByText('No self-heal steps were recorded for this failure.')).toBeInTheDocument();
     expect(screen.getByText('Raw server error')).toBeInTheDocument();
@@ -1760,7 +1767,10 @@ describe('McpManager edge cases', () => {
         healAttempts: [{ action: 'Retried', outcome: 'recovered', detail: null }, { action: 'Odd', outcome: 'mystery' as never, detail: 'x' }] })),
     });
     renderManager(api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
+    const recheck = await screen.findByRole('button', { name: 'Re-check Azure' });
+    // An automatic status check may still be settling; a click before it ends is ignored.
+    await waitFor(() => expect(recheck).toBeEnabled());
+    fireEvent.click(recheck);
     fireEvent.click(await screen.findByRole('button', { name: 'Show why Azure failed' }));
     expect(screen.getByText('Retried').closest('li')).toHaveClass('mcp-heal-step-ok');
     expect(screen.getByText('Odd').closest('li')).toHaveClass('mcp-heal-step-error');
@@ -1845,7 +1855,7 @@ describe('McpManager card and dialog details', () => {
     const retry = deferred<McpServerStatus>();
     const api = client({ getMcpServerStatus: vi.fn().mockResolvedValueOnce(makeStatus('Azure', { status: 'error', message: 'first failure' })).mockReturnValueOnce(retry.promise) });
     renderManager(api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
+    await clickWhenEnabled('Re-check Azure');
     expect(await screen.findByRole('button', { name: 'Show why Azure failed' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Re-check Azure' }));
     expect(await screen.findByText('Self-healing…')).toBeInTheDocument();
@@ -2021,7 +2031,7 @@ describe('McpManager dialogs', () => {
       getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', [entry])),
       inspectMcpServer: vi.fn().mockRejectedValue(new Error('probe failed')),
     }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Check all configured servers' }));
+    await clickWhenEnabled('Check all configured servers');
     expect(await screen.findByText('global:ado: probe failed')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close workflow' }));
     expect(screen.queryByRole('dialog', { name: 'Check configured Agency servers' })).toBeNull();
@@ -2029,7 +2039,7 @@ describe('McpManager dialogs', () => {
 
   it('keeps self-healing details reachable after disabling a failed server', async () => {
     renderManager(client({ getMcpServerStatus: vi.fn().mockResolvedValue(makeStatus('Azure', { status: 'error', message: 'refused' })) }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Re-check Azure' }));
+    await clickWhenEnabled('Re-check Azure');
     await screen.findByRole('button', { name: 'Show why Azure failed' });
     fireEvent.click(screen.getByRole('button', { name: 'Disable Azure' }));
     expect(screen.getByRole('button', { name: 'Show why Azure failed' })).toHaveTextContent('Disabled in configuration');
