@@ -682,7 +682,7 @@ describe('McpManager', () => {
       setMcpServerEnabled: vi.fn().mockRejectedValue(new Error('Configuration changed externally')),
     });
     renderManager(api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Disable Azure' }));
+    await clickWhenEnabled('Disable Azure');
     await screen.findByText('Configuration changed externally');
     fireEvent.click(screen.getByRole('button', { name: 'Re-check Azure' }));
     await screen.findByText('Probe timed out');
@@ -829,7 +829,7 @@ describe('McpManager', () => {
       applyMcpToRunningSessions: vi.fn().mockResolvedValue({ restartedSessions: 1, failedSessions: 0 }),
     });
     renderManager(api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Enable ado' }));
+    await clickWhenEnabled('Enable ado');
     await waitFor(() => expect(api.inspectMcpServer).toHaveBeenCalledWith('agency', 'global-builtins:ado'));
     expect(api.getMcpServers).toHaveBeenCalledOnce();
     const card = screen.getByText('ado').closest<HTMLElement>('.mcp-server-card')!;
@@ -1657,12 +1657,14 @@ describe('McpManager edge cases', () => {
     const servers = [makeServer('Azure', '@azure/mcp')];
     const api = client({
       getMcpServers: vi.fn().mockResolvedValue(makeConfig('agency', servers)),
-      setMcpServerEnabled: vi.fn().mockResolvedValue(makeConfig('agency', servers)),
+      // Reflect the requested state so the toggle label is deterministic.
+      setMcpServerEnabled: vi.fn((_provider: string, _name: string, enabled: boolean) =>
+        Promise.resolve(makeConfig('agency', [{ ...servers[0], enabled }]))),
       inspectMcpServer: vi.fn().mockResolvedValueOnce(makeInspection('Azure', [])).mockImplementation(() => new Promise(() => undefined)),
     });
     renderManager(api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Disable Azure' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Enable Azure' }));
+    await clickWhenEnabled('Disable Azure');
+    await clickWhenEnabled('Enable Azure');
     await waitFor(() => expect(api.inspectMcpServer).toHaveBeenCalledOnce());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
     expect(api.inspectMcpServer).toHaveBeenCalledOnce();
@@ -1681,7 +1683,7 @@ describe('McpManager edge cases', () => {
         .mockRejectedValueOnce(new Error('Session busy')),
     });
     renderManager(api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Disable Azure' }));
+    await clickWhenEnabled('Disable Azure');
     expect(await screen.findByText(/2 running sessions still use the previous setting/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Restart running sessions/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Keep them running' }));
@@ -1949,7 +1951,7 @@ describe('McpManager card and dialog details', () => {
         .mockResolvedValueOnce({ ...makeApplyResult('agency', 'Azure'), message: 'Reconnected by the CLI.' }),
     });
     renderManager(api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Disable Azure' }));
+    await clickWhenEnabled('Disable Azure');
     fireEvent.click(await screen.findByRole('button', { name: /Restart running sessions/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Restart 2 sessions' }));
     expect(await screen.findByText('Restarted 0 sessions; 2 could not be restarted. Restart them from the session tab.')).toBeInTheDocument();
@@ -1974,7 +1976,7 @@ describe('McpManager card and dialog details', () => {
       setMcpServerEnabled: vi.fn().mockReturnValue(toggle.promise),
     });
     const view = renderManager(api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Disable agency-server' }));
+    await clickWhenEnabled('Disable agency-server');
     fireEvent.change(screen.getByRole('combobox', { name: 'Provider' }), { target: { value: 'claude' } });
     await screen.findByText('claude-server');
     await act(async () => { toggle.resolve(makeConfig('agency', [])); });
