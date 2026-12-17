@@ -107,6 +107,34 @@ describe('safe automatic resource optimization', () => {
     optimizer.demand();
     expect(size).toBe(4);
   });
+  it('never retires the IDE reserve for idling and sheds agent sessions before it', () => {
+    const make = (lane: 'ide' | 'agent', start: number) => {
+      const pool = {
+        lane, size: start,
+        stats: () => ({ size: pool.size, sessions: Array.from({ length: pool.size }, () => ({ state: 'idle', startedAt: 0, lastActiveAt: 0 })) }),
+        resize: vi.fn((next: number) => { pool.size = next; }),
+      };
+      return pool;
+    };
+    const ide = make('ide', 2);
+    const agent = make('agent', 3);
+    let now = 0;
+    const optimizer = createResourceOptimizer({
+      now: () => now, idleWorkerMs: 100, resources: () => ({ status: 'normal', reasons: [] }) as unknown as ResourceSnapshot,
+      pools: () => [ide, agent], clearUnusedCaches: vi.fn(),
+      memory: () => ({ freeMemoryMb: 10, minFreeMemoryMb: 768, low: true }),
+    });
+    now = 1_000;
+    optimizer.run();
+    expect(ide.resize).not.toHaveBeenCalled();
+    expect(agent.size).toBe(0);
+    agent.size = 3;
+    optimizer.shed();
+    expect([ide.size, agent.size]).toEqual([2, 2]);
+    optimizer.shed();
+    optimizer.shed();
+    expect([ide.size, agent.size]).toEqual([1, 1]);
+  });
   it('restores a user resize made during a crunch and does nothing when memory is not measured', () => {
     let size = 3;
     const pool = {

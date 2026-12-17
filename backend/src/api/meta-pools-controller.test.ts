@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createMetaPoolsRoutes } from './meta-pools-controller.js';
+import { createMetaPoolsRoutes, summarize } from './meta-pools-controller.js';
 import type { MetaPoolsStatus } from '../meta/pooled-meta-runner.js';
 import { ValidationError } from '../kernel/error-types.js';
 
@@ -42,6 +42,24 @@ describe('createMetaPoolsRoutes', () => {
     expect(route.handler({} as never)).toEqual({ status: 200, body: status });
   });
 
+  it('serves a slim summary without per-session history or capacity samples', () => {
+    const turn = { at: 1, purpose: 'general', inputTokens: 1, outputTokens: 1 };
+    const full: MetaPoolsStatus = {
+      ...status,
+      history: { samples: [], error: null },
+      pool: { ...status.pool!, sessions: [{ id: 's1', state: 'idle', served: 1, startedAt: 0, lastActiveAt: 1,
+        inputTokens: 1, outputTokens: 1, history: [turn] } as never] },
+    };
+    const route = routesWith({ status: () => full }).find((r) => r.method === 'get')!;
+    const body = (route.handler({ query: { view: 'summary' } } as never) as { body: MetaPoolsStatus }).body;
+    expect(body.history).toBeUndefined();
+    expect(body.pool!.sessions[0]).toMatchObject({ id: 's1', history: [] });
+    const reserved = summarize({ ...full, reserved: full.pool });
+    expect(reserved.reserved!.sessions[0]).toMatchObject({ id: 's1', history: [] });
+    expect((route.handler({ query: {} } as never) as { body: MetaPoolsStatus }).body).toBe(full);
+    expect(summarize({ enabled: false })).toEqual({ enabled: false });
+  });
+
   it('preserves provider availability alongside the live admission readout', () => {
     const available: MetaPoolsStatus = { enabled: false, availability: {
       state: 'unavailable', providerId: 'agency', message: 'On-demand execution only',
@@ -51,10 +69,10 @@ describe('createMetaPoolsRoutes', () => {
   });
 
   it('resizes the pool from the request body and returns the refreshed status', () => {
-    const calls: number[] = [];
+    const calls: unknown[] = [];
     const routes = routesWith({
-      resize: (size) => {
-        calls.push(size);
+      resize: (size, limits) => {
+        calls.push([size, limits]);
         return status;
       },
     });
@@ -62,7 +80,15 @@ describe('createMetaPoolsRoutes', () => {
     expect(route.method).toBe('post');
     const result = route.handler({ body: { size: 3 } } as never);
     expect(result).toEqual({ status: 200, body: status });
-    expect(calls).toEqual([3]);
+    route.handler({ body: { size: 4, reservedSize: 0, sessionMemoryMb: 512 } } as never);
+    expect(calls).toEqual([[3, {}], [4, { reservedSize: 0, sessionMemoryMb: 512 }]]);
+  });
+
+  it('rejects out-of-range IDE reserve and memory limits', () => {
+    const route = routesWith().find((r) => r.path === '/meta/pools/resize')!;
+    expect(() => route.handler({ body: { size: 1, reservedSize: 5 } } as never)).toThrow('reservedSize must be a whole number from 0 to 4');
+    expect(() => route.handler({ body: { size: 1, sessionMemoryMb: 1.5 } } as never)).toThrow('sessionMemoryMb must be a whole number from 64 to 8192');
+    expect(() => route.handler({ body: { size: 1, sessionMemoryMb: '400' } } as never)).toThrow(ValidationError);
   });
 
   it('exposes status, resize and the recovery controls', () => {

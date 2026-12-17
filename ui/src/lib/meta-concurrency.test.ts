@@ -52,8 +52,8 @@ describe('metaConcurrency', () => {
   });
 
   it('caps the fan-out to reserve browser connection headroom for the UI', () => {
-    expect(metaConcurrency(status())).toBe(4);
-    expect(metaConcurrency(status({ pool: pool({ size: 12, live: 12, idle: 12 }) }))).toBe(4);
+    expect(metaConcurrency(status())).toBe(3);
+    expect(metaConcurrency(status({ pool: pool({ size: 12, live: 12, idle: 12 }) }))).toBe(3);
   });
 
   it('never returns less than 1 even for a zero-sized pool', () => {
@@ -73,5 +73,7 @@ describe('metaConcurrency', () => {
     });
     // 4 booted → review fans out across 3, reserving one for other IDE work.
     expect(metaConcurrency(s)).toBe(3);
+    // 3 booted → 2, under the browser-connection cap.
+    expect(metaConcurrency(status({ pool: pool({ size: 3, live: 3, idle: 3 }) }))).toBe(2);
   });
 });

@@ -321,8 +321,10 @@ describe('immutable review runs', () => {
   it('fits an oversized captured context into the prompt budget and says what was left out', async () => {
     const prompts: string[] = [];
     const activity: string[] = [];
+    const evidence = JSON.stringify({ path: 'svc/cache.cs', diff: 'x'.repeat(200_000) });
     const { service } = harness({
-      config: { ...reviewBoardDefaults, maxPromptContextChars: 20 },
+      config: { ...reviewBoardDefaults, maxPromptContextChars: 60_000 },
+      context: { collect: async () => ({ fingerprint: 'context', skills: [], businessRequirements: '', evidence, warnings: [] }) },
       bus: { emit: (_name: string, event: { line: string }) => { activity.push(event.line); } } as never,
       ai: { runDetailed: async (request) => {
         prompts.push(request.prompt);
@@ -335,6 +337,19 @@ describe('immutable review runs', () => {
     expect(prompts[0]).toContain('Context limits:');
     expect(prompts[0]).toContain('Do not report findings about material you were not given.');
     expect(activity.some((line) => line.startsWith('ℹ️ '))).toBe(true);
+    // The whole prompt, not just the captured context, stays near the configured budget.
+    expect(prompts[0].length).toBeLessThan(60_000 + 5_000);
+  });
+  it('keeps a minimum context when the base prompt alone exceeds the budget', async () => {
+    const prompts: string[] = [];
+    const { service } = harness({
+      config: { ...reviewBoardDefaults, maxPromptContextChars: 20 },
+      ai: { runDetailed: async (request) => { prompts.push(request.prompt); return { text: cleanReview, sessionId: 'w' }; } },
+    });
+    await service.configure!('f9', {});
+    await service.analyzePerspective('f9', 'security');
+    expect(prompts[0]).toContain('svc/cache.cs');
+    expect(prompts[0]).not.toContain('Context limits:');
   });
   function harness(overrides: Partial<ReviewBoardServiceDeps> = {}) {
     let current = structuredClone(review);

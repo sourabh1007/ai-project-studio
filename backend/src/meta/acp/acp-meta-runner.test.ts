@@ -24,6 +24,7 @@ function fakePool(
     timeoutMs?: number;
     purpose?: string;
     label?: string;
+    agentId?: string;
     signal?: AbortSignal;
   }[];
 } {
@@ -34,6 +35,7 @@ function fakePool(
     timeoutMs?: number;
     purpose?: string;
     label?: string;
+    agentId?: string;
     signal?: AbortSignal;
   }[] = [];
   const pool: AcpTurnPool = {
@@ -47,6 +49,7 @@ function fakePool(
         timeoutMs: request.timeoutMs,
         purpose: context?.purpose,
         label: context?.label,
+        agentId: context?.agentId,
         signal: request.signal,
       });
       return Promise.resolve(behaviour(request));
@@ -275,6 +278,9 @@ describe('createAcpMetaRunner', () => {
     });
     expect(calls[0].purpose).toBe('pr-review');
     expect(calls[0].label).toBe('PR review · problem statement');
+    expect(calls[0].agentId).toBeUndefined();
+    await runner.runDetailed({ featureId: 'f', prompt: 'p', correlation: { runId: 'r', agentId: 'review-board' } });
+    expect(calls[1].agentId).toBe('review-board');
   });
 
   it("falls back to the pool's purpose when the request has none", async () => {

@@ -4,6 +4,8 @@ import type { ActiveSessionsSnapshot, ActiveSessionDebug } from '../features/act
 import type { PromptUsageSnapshot } from '../features/usage/prompt-usage.js';
 import { TEXT_PASTE_TIMEOUT_MS, type TextAttachmentsSnapshot } from './terminal-paste.js';
 import type { IdeCapabilityList, IdeCommandOutcome, StartupAnswer } from './ide-commands.js';
+import { createRequestLane, type RequestLane } from './request-lane.js';
+import { MAX_PARALLEL_META_TURNS } from './meta-concurrency.js';
 import type {
   PlannerWorkProvenance,
   PlannerTrackingStatus,
@@ -205,6 +207,9 @@ export class ApiError extends Error {
   }
 }
 
+/** `ApiError.code` of a client-side timeout. */
+export const REQUEST_TIMEOUT_CODE = 'request_timeout';
+
 /** Header carrying a client operation key that makes a create safe to retry. */
 export const OPERATION_KEY_HEADER = 'Idempotency-Key';
 
@@ -340,6 +345,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
   // Only GETs are bounded — mutations and AI turns (POST/PUT) can legitimately
   // run long, so they are never aborted here.
   const GET_TIMEOUT_MS = options.getTimeoutMs ?? 20_000;
+  const longLane = createRequestLane(MAX_PARALLEL_META_TURNS);
   const inspectionBudgets = new Map<string, number>();
   async function getMcpServers(providerId: string): Promise<ProviderMcpConfig> {
     const config = await request<ProviderMcpConfig>(
@@ -355,6 +361,24 @@ export function createApiClient(options: ApiClientOptions = {}) {
   }
 
   async function request<T>(
+    path: string,
+    init?: RequestInit,
+    validate?: (body: unknown) => string | null,
+    timeoutMs?: number,
+  ): Promise<T> {
+    try {
+      return await requestOnce<T>(path, init, validate, timeoutMs);
+    } catch (error) {
+      // A read that timed out most often waited for a browser connection held by
+      // other work. Ordinary reads are idempotent, so retry once before reporting
+      // it; reads with their own budget (e.g. MCP inspection launching a server) do not.
+      const read = (init?.method ?? 'GET').toUpperCase() === 'GET' && timeoutMs === undefined;
+      if (!read || !(error instanceof ApiError) || error.code !== REQUEST_TIMEOUT_CODE || init?.signal?.aborted) throw error;
+      return requestOnce<T>(path, init, validate, timeoutMs);
+    }
+  }
+
+  async function requestOnce<T>(
     path: string,
     init?: RequestInit,
     validate?: (body: unknown) => string | null,
@@ -374,6 +398,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       new ApiError(
         0,
         `Request timed out: ${path}. The backend may be busy — please retry.`,
+        REQUEST_TIMEOUT_CODE,
       );
     try {
       let response: Response;
@@ -469,7 +494,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     return { method: 'DELETE' };
   }
 
-  return {
+  const client = {
     listMetaOperations: (query: MetaOperationsQuery = {}) => {
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(query)) {
@@ -1473,10 +1498,13 @@ export function createApiClient(options: ApiClientOptions = {}) {
       ),
     getMetaPools: () =>
       request<MetaPoolsStatus>('/meta/pools', undefined, validateMetaPoolsStatus),
-    resizeMetaPool: (size: number) =>
+    /** Pool status without per-session history, for frequent pollers. */
+    getMetaPoolsSummary: () =>
+      request<MetaPoolsStatus>('/meta/pools?view=summary', undefined, validateMetaPoolsStatus),
+    resizeMetaPool: (size: number, limits: { reservedSize?: number; sessionMemoryMb?: number } = {}) =>
       request<MetaPoolsStatus>(
         '/meta/pools/resize',
-        jsonBody({ size }),
+        jsonBody({ size, ...limits }),
         validateMetaPoolsStatus,
       ),
     recoverMetaPool: () =>
@@ -1587,6 +1615,38 @@ export function createApiClient(options: ApiClientOptions = {}) {
     deleteAutomation: (id: string) =>
       request<{ id: string }>(`/automations/${id}`, del()),
   };
+  return inLongRequestLane(client, LONG_REQUEST_METHODS, longLane);
+}
+
+/**
+ * Requests that hold a browser connection for a whole AI turn or stream. They
+ * share one bounded lane (see request-lane.ts) so quick reads such as
+ * Settings, `/config` and `/meta/pools` always find a free connection.
+ */
+export const LONG_REQUEST_METHODS = [
+  'analyzeRepoInsights', 'createPrFeatureStreamed',
+  'analyzeReviewBoard', 'analyzeReviewBoardPerspective', 'analyzeReviewBoardPerspectives', 'chatReviewBoard',
+  'planNewTask', 'implementNewTask', 'streamNewTask', 'refineNewTask', 'clarifyNewTask', 'livePlanNewTask',
+  'generateBugBash', 'runBugBash', 'streamBugBash', 'refineBugBash',
+  'explainPrReviewFile', 'chatPrReviewGraph', 'explainSessionChange', 'explainSessionImpact',
+  'searchSettings', 'improvePrompt',
+] as const;
+
+/** Runs the named client methods through `lane`; a trailing AbortSignal argument cancels a queued wait. */
+export function inLongRequestLane<T extends Record<string, unknown>>(
+  client: T,
+  methods: readonly string[],
+  lane: RequestLane,
+): T {
+  const wrapped: Record<string, unknown> = { ...client };
+  for (const name of methods) {
+    const method = client[name] as (...args: unknown[]) => Promise<unknown>;
+    wrapped[name] = (...args: unknown[]) => {
+      const signal = args.find((arg): arg is AbortSignal => arg instanceof AbortSignal);
+      return lane.run(() => method(...args), signal);
+    };
+  }
+  return wrapped as T;
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;

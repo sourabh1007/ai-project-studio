@@ -18,9 +18,10 @@ function fixture() {
   const tracker = createMetaDebugTracker(activeSessionsDefaults);
   let instances: MetaSessionInfo[] = [];
   const sessions = vi.fn<() => ActiveSessionRecord[]>(() => []);
+  let reserved: MetaSessionInfo[] | null = null;
   const pools = (): MetaPoolsStatus => ({ enabled: true, model: 'auto', pool: {
     size: instances.length, suggestedSize: 1, live: instances.length, idle: 0, busy: 0, ready: true, served: 0, sessions: instances,
-  } });
+  }, ...(reserved ? { reserved: { size: reserved.length, live: reserved.length, idle: 0, busy: 0, ready: true, served: 0, sessions: reserved } } : {}) });
   const config = { ...activeSessionsDefaults, maxOperations: 1, maxTextCharacters: 256 };
   const service = createActiveSessionsService({
     config, now: () => 100, sessions, pools, tracker,
@@ -34,7 +35,8 @@ function fixture() {
     errorMessage: null, usageState: 'unknown', usage: null, createdAt: 't', updatedAt: 't', startedAt: 't', finishedAt: null,
     ...overrides,
   });
-  return { service, sessions, tracker, observe, setWarm: (next: MetaSessionInfo[]) => { instances = next; } };
+  return { service, sessions, tracker, observe, setWarm: (next: MetaSessionInfo[]) => { instances = next; },
+    setReserved: (next: MetaSessionInfo[]) => { reserved = next; } };
 }
 
 describe('active instance inventory and live debug', () => {
@@ -52,6 +54,14 @@ describe('active instance inventory and live debug', () => {
     expect(JSON.stringify(result)).not.toContain('PROMPT SECRET');
     expect(JSON.stringify(result)).not.toContain('response');
     expect(f.service.debug('warm:s1')).toMatchObject({ state: 'running', output: 'response' });
+  });
+
+  it('lists IDE reserve sessions alongside agent sessions', () => {
+    const f = fixture();
+    f.setReserved([warm({ id: 'ide1', state: 'busy', live: { purpose: 'session-summary', prompt: 'p', response: 'summary text', startedAt: 1 } })]);
+    f.setWarm([warm()]);
+    expect(f.service.snapshot().entries.map((entry) => entry.id)).toEqual(['warm:ide1', 'warm:s1']);
+    expect(f.service.debug('warm:ide1')).toMatchObject({ output: 'summary text' });
   });
 
   it('returns bounded redacted live output, preserved completion and clear empty/removed states', () => {

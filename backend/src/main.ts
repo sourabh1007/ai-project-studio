@@ -208,6 +208,7 @@ import { PROVIDER_FEATURES_NAMESPACE, providerFeaturesConfigSchema, providerFeat
 import { resolveProviderFeatures, type AutomationReadiness } from './provider-features/provider-features.js';
 import { resolveCopilotNativeCommand, resolveCopilotNpmNativeExecutable } from './provider/copilot-adapter/copilot-native-command.js';
 import { createProviderRegistry } from './provider/provider-registry.js';
+import { nativeMcpServerName, withToolFreeMcpSuppression } from './provider/tool-free-mcp.js';
 import { createProviderResolver } from './provider/provider-resolver.js';
 
 import { createSessionFactory } from './session/session-factory.js';
@@ -414,6 +415,7 @@ import {
   resolveWarmProviderIdentity,
   warmPoolAvailability,
   metaFanOutCapacity,
+  yieldingFanOutWidth,
 } from './meta/warm-route-policy.js';
 import { createMetaUsageRepo } from './persistence/meta-usage-repo.js';
 import { createMcpUsageRepo } from './persistence/mcp-usage-repo.js';
@@ -431,12 +433,15 @@ import {
   META_OPERATIONS_NAMESPACE, metaOperationsConfigSchema, metaOperationsDefaults,
   type MetaOperationsConfig,
 } from './meta/meta-operations-config.js';
-import { MetaSessionPool } from './meta/acp/acp-pool.js';
+import { MetaSessionPool, type MetaPoolLane, type MetaSessionPoolConfig } from './meta/acp/acp-pool.js';
+import type { MetaPoolLimits } from './api/meta-pools-controller.js';
+import { evaluateAgentGrowth } from './meta/agent-capacity.js';
 import { PoolDemandTracker } from './meta/pool-demand.js';
 import { AcpClient } from './meta/acp/acp-client.js';
 import { AcpProcessAdapter } from './meta/acp/acp-process-adapter.js';
 import { cliFailureMessage, createAcpMetaRunner } from './meta/acp/acp-meta-runner.js';
 import {
+  createLaneRoutedMetaRunner,
   createPooledMetaRunner,
   GENERAL_PURPOSE,
   metaPoolsStatus,
@@ -461,6 +466,7 @@ import { createAgencyMcpOptions } from './mcp/agency-mcp-options.js';
 import { createStudioMcpHealth, reconcileStudioMcpRegistrations } from './mcp/studio-mcp-health.js';
 import { createMcpConfigWrites } from './mcp/mcp-config-writes.js';
 import { resolveExecutable } from './terminal/executable-resolver.js';
+import { createCachedExists, createTtlMemo } from './kernel/cached-exists.js';
 import { registerIdeControlTools, registerStudioMcpTools } from './automation/mcp/studio-mcp-tools.js';
 import type { McpToolEntry } from './mcp/mcp-contract.js';
 import { providerLaunchSpec, wrapServerSpec } from './mcp/mcp-proxy-config.js';
@@ -1266,14 +1272,24 @@ async function main(): Promise<void> {
   // disabled adapters intact and instantly re-enable-able via config.
   const spawner = createProcessSpawner(clock);
 
+  // CLI discovery probes the filesystem synchronously (PATH × PATHEXT). Status
+  // routes call it on every request, so results are reused briefly instead of
+  // re-scanning; a slow/network PATH entry otherwise froze the whole backend.
+  const CLI_DISCOVERY_TTL_MS = 15_000;
+  const cliExists = createCachedExists({ exists: existsSync, now: () => Date.now(), ttlMs: CLI_DISCOVERY_TTL_MS });
+  const cliListDir = createTtlMemo((dir: string) => (cliExists(dir) ? readdirSync(dir) : []),
+    { now: () => Date.now(), ttlMs: CLI_DISCOVERY_TTL_MS });
+  const resolveCliExecutable = (command: string): string => resolveExecutable(command, { fileExists: cliExists });
+  /** Forget discovery results, e.g. after installing or updating a CLI. */
+  const forgetCliDiscovery = (): void => { cliExists.clear(); cliListDir.clear(); };
+
   // Ensures the bundled Microsoft `agency` CLI is installed. Detection probes the
   // per-user install location(s); the install is streamed to the UI on first run.
   // Lists immediate child folders of a directory, degrading to [] when absent so
   // the versioned-folder probe stays robust on a machine with no agency yet.
-  const listDir = (dir: string): string[] =>
-    existsSync(dir) ? readdirSync(dir) : [];
+  const listDir = (dir: string): string[] => cliListDir(dir);
   const currentAgencyPaths = (): string[] => {
-    const configured = resolveExecutable(agencyConfig.executable);
+    const configured = resolveCliExecutable(agencyConfig.executable);
     return agencyConfig.executable === 'agency'
       ? [...new Set([configured, ...agencyInstallPaths(process.platform, process.env, homedir(), listDir)])]
       : [configured];
@@ -1304,7 +1320,7 @@ async function main(): Promise<void> {
   // isn't resolvable or prints nothing parseable, so a failed probe simply
   // suppresses the "was updated" popup rather than blocking the upgrade.
   const readAgencyVersion = async (): Promise<string | null> => {
-    const exe = resolveAgencyExecutable(currentAgencyPaths(), existsSync);
+    const exe = resolveAgencyExecutable(currentAgencyPaths(), cliExists);
     if (!exe) {
       return null;
     }
@@ -1317,8 +1333,8 @@ async function main(): Promise<void> {
     platform: process.platform,
     detect: createAgencyDetector({
       paths: currentAgencyPaths,
-      configuredExecutable: () => resolveAgencyExecutable(currentAgencyPaths(), existsSync) ?? agencyConfig.executable,
-      pathExists: existsSync,
+      configuredExecutable: () => resolveAgencyExecutable(currentAgencyPaths(), cliExists) ?? agencyConfig.executable,
+      pathExists: cliExists,
     }),
     spawner,
     env: process.env as Record<string, string>,
@@ -1331,7 +1347,7 @@ async function main(): Promise<void> {
   // right after a first-run install and when agency lives in a versioned folder
   // that the registry PATH entry does not yet point at.
   const refreshAgencyPath = (): void => {
-    const exe = resolveAgencyExecutable(currentAgencyPaths(), existsSync);
+    const exe = resolveAgencyExecutable(currentAgencyPaths(), cliExists);
     if (!exe) {
       return;
     }
@@ -1351,8 +1367,8 @@ async function main(): Promise<void> {
   // configured executable against the live PATH (the npm-global `copilot` lands
   // next to the provisioned Node, which the desktop shell already adds to PATH).
   const resolveCopilotPath = (command: string): string | null => {
-    const resolved = resolveExecutable(command);
-    return existsSync(resolved) ? resolved : null;
+    const resolved = resolveCliExecutable(command);
+    return cliExists(resolved) ? resolved : null;
   };
   const copilotDetector = createCopilotDetector({
     executable: copilotConfig.executable,
@@ -1396,7 +1412,7 @@ async function main(): Promise<void> {
     const configured = resolveCopilotPath(claudeConfig.executable);
     if (configured || claudeConfig.executable !== 'claude') return configured;
     const local = pathJoin(homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude');
-    return existsSync(local) ? local : null;
+    return cliExists(local) ? local : null;
   };
   const refreshClaudePath = (): void => {
     const executable = resolveClaudePath();
@@ -2588,13 +2604,20 @@ async function main(): Promise<void> {
     },
   ];
 
+  // Native MCP server names per provider, kept current from the MCP service so
+  // tool-free metasessions can disable each one (see provider/tool-free-mcp.ts).
+  const toolFreeMcpNames = new Map<string, readonly string[]>();
+  // Bound once the MCP service exists; before that only the Studio name applies.
+  let refreshToolFreeMcpNames: (providerId: string) => Promise<void> = async () => {};
   const enabledProviders: IAIProvider[] = [];
   const defaultModelByProvider: Record<string, string> = {};
   for (const descriptor of providerDescriptors) {
     if (!descriptor.enabled) {
       continue;
     }
-    const provider = withHeadlessMcpInventory(descriptor.create());
+    // Outermost so the headless inventory wrapper keys its lookup by the final spec.
+    const provider = withToolFreeMcpSuppression(withHeadlessMcpInventory(descriptor.create()),
+      () => [STUDIO_MCP_SERVER_NAME, ...(toolFreeMcpNames.get(descriptor.namespace) ?? [])]);
     providers.register(provider);
     enabledProviders.push(provider);
     defaultModelByProvider[descriptor.namespace] = descriptor.defaultModel;
@@ -3380,6 +3403,8 @@ async function main(): Promise<void> {
   setInterval(() => {
     resourceOptimizer.shed();
     processAdmission.recheckMemory();
+    // Pools held below their target retry growth once resources allow it.
+    for (const pool of allWarmPools) pool.reevaluate();
   }, MEMORY_RECHECK_MS).unref();
   // Keeps the warm pool working on its own; null until the pool starts.
   let metaRecovery: MetaRecovery | null = null;
@@ -3401,7 +3426,9 @@ async function main(): Promise<void> {
       failed: warmPoolStartupFailed,
     }),
   });
-  let resizeMetaPoolFn: (size: number) => ReturnType<
+  // Settings can change the per-session memory estimate live; read on every growth check.
+  let liveSessionMemoryMb = warmPoolCfg.sessionMemoryMb ?? metaDefaults.warmPool.sessionMemoryMb ?? 400;
+  let resizeMetaPoolFn: (size: number, limits?: MetaPoolLimits) => ReturnType<
     typeof metaPoolsStatus
   > = () => {
     throw new NotFoundError('Warm metasession pools are disabled');
@@ -3420,6 +3447,8 @@ async function main(): Promise<void> {
     const provider = providers.get(providerId);
     if (!provider.buildWarmCommand) return;
     const policy = headlessMcpPolicy(providerId);
+    // Best effort: a stale list still leaves the provider's native "no MCP" switches in force.
+    await refreshToolFreeMcpNames(providerId).catch(() => undefined);
     const disabledNames = await prepareHeadlessMcpInventory({ cwd: warmCwd, kind: 'meta' }, providerId,
       AbortSignal.timeout(mcpConfig.discoveryTimeoutMs), policy);
     if (!applicationWork.accepting || executionPolicy.get().selectionRequired ||
@@ -3437,10 +3466,17 @@ async function main(): Promise<void> {
       routeSupportsWarm(request);
     const autoEffort = createAutoEffortFallback();
     let recovery: MetaRecovery | undefined;
-    const pool = new MetaSessionPool({
+    // IDE background jobs get their own small reserve, so agents and the IDE never wait on each other.
+    const lanePools: MetaSessionPool[] = [];
+    const recycleAll = (reason: string) => { for (const lanePool of lanePools) lanePool.recycle(reason); };
+    const makePool = (lane: MetaPoolLane, size: number, canGrow?: MetaSessionPoolConfig['canGrow']) => new MetaSessionPool({
       physicalOwnership: metaPhysicalOwnership,
       processAdmission,
-      size: warmPoolCfg.size,
+      lane,
+      idPrefix: lane === 'ide' ? 'ide' : 's',
+      canGrow,
+      size,
+      maxTurnsPerSession: warmPoolCfg.maxTurnsPerSession ?? metaDefaults.warmPool.maxTurnsPerSession,
       createClient: () => {
         const sessionId = randomUUID();
         const command = provider.buildWarmCommand!({
@@ -3474,31 +3510,60 @@ async function main(): Promise<void> {
           sessionId: info.sessionId, generation: info.generation, aborted: info.aborted, purpose: info.purpose });
         if (autoEffort.observe(message)) {
           logger.warn('The CLI rejected a reasoning effort applied to the auto model; restarting warm sessions', { step: autoEffort.step });
-          pool.recycle(autoEffort.step === 1
+          recycleAll(autoEffort.step === 1
             ? 'Restarting with --reasoning-effort none: the CLI rejected a reasoning effort applied to the auto model.'
             : 'Restarting without the auto model: a managed model policy still rejects it, so the CLI chooses the model.');
         }
         recovery?.observeFailure(message, info);
       },
     });
-    allWarmPools.add(pool);
+    const reservedSize = warmPoolCfg.reservedSize ?? metaDefaults.warmPool.reservedSize ?? 0;
+    const idePool = reservedSize > 0 ? makePool('ide', reservedSize) : undefined;
+    // The configured agent size is a ceiling: each new session first checks
+    // that memory, CPU and process slots (after the IDE reserve) can take it.
+    const pool: MetaSessionPool = makePool('agent', warmPoolCfg.size, () => {
+      const reading = processAdmission.memory();
+      const pressure = resourceMonitor.snapshot();
+      const ideStats = idePool?.stats();
+      const active = (stats: ReturnType<MetaSessionPool['stats']>) => stats.sessions.filter((session) => !session.retiring);
+      return evaluateAgentGrowth({
+        freeMemoryMb: reading?.freeMemoryMb ?? null,
+        minFreeMemoryMb: reading?.minFreeMemoryMb ?? sharedMemoryReserveMb(),
+        sessionMemoryMb: liveSessionMemoryMb,
+        startingSessions: lanePools.reduce((count, lanePool) =>
+          count + active(lanePool.stats()).filter((session) => session.state === 'warming').length, 0),
+        cpuBusy: pressure.status === 'pressure' && pressure.reasons.includes('high-cpu'),
+        warmProcesses: processAdmission.stats().warmProcesses,
+        maxWarmProcesses: processAdmission.limits().maxWarmProcesses,
+        reservedDeficit: ideStats ? Math.max(0, ideStats.size - active(ideStats).length) : 0,
+        agentSessions: active(pool.stats()).length,
+      });
+    });
+    // The reserve starts first so it always gets its process slots.
+    if (idePool) lanePools.push(idePool);
+    lanePools.push(pool);
+    for (const lanePool of lanePools) allWarmPools.add(lanePool);
     recovery = createMetaRecovery({
       pool: {
-        hold: () => pool.hold(),
-        releaseHold: () => pool.releaseHold(),
-        restart: (reason) => { resourceOptimizer.demand(); pool.restart(reason); },
-        recycle: (reason) => pool.recycle(reason),
+        hold: () => { for (const lanePool of lanePools) lanePool.hold(); },
+        releaseHold: () => { for (const lanePool of lanePools) lanePool.releaseHold(); },
+        restart: (reason) => { resourceOptimizer.demand(); for (const lanePool of lanePools) lanePool.restart(reason); },
+        recycle: recycleAll,
+        // Every generation bump goes through all lanes, so they share one generation.
         generation: () => pool.stats().generation ?? 0,
         probe: async (timeoutMs) => {
-          const result = await pool.run({ prompt: 'Reply with the single word OK.', timeoutMs, cwd: warmCwd },
+          const result = await (idePool ?? pool).run({ prompt: 'Reply with the single word OK.', timeoutMs, cwd: warmCwd },
             { purpose: HEALTH_PROBE_PURPOSE, label: 'Metasession health check' }, { bypassHold: true });
           // A turn that completed with the CLI's own error is not a working session.
           const failure = cliFailureMessage(result.text);
           if (failure !== null) throw new ProviderError(failure);
         },
         bootFailure: (generation) => {
-          const failure = pool.stats().bootFailure;
-          return failure && failure.generation === generation ? failure.message : undefined;
+          for (const lanePool of lanePools) {
+            const failure = lanePool.stats().bootFailure;
+            if (failure && failure.generation === generation) return failure.message;
+          }
+          return undefined;
         },
       },
       credentials: { refresh: refreshGithubCredentialEnv },
@@ -3533,47 +3598,49 @@ async function main(): Promise<void> {
     });
     metaRecovery = recovery;
     onGithubCredentialChanged = () => recovery?.credentialsChanged();
-    const warming = pool.start().catch((error: unknown) => {
+    const warming = Promise.all(lanePools.map((lanePool) => lanePool.start().catch((error: unknown) => {
       logger.error('Warm ACP pool failed to start; using cold path', {
-        error: error instanceof Error ? error.message : String(error),
+        lane: lanePool.lane, error: error instanceof Error ? error.message : String(error),
       });
-    });
-    const warmRunner = createAcpMetaRunner({
-      pool,
-      newSessionId: () => `acp-${randomUUID()}`,
-      purpose: GENERAL_PURPOSE,
-      providerId,
-      defaultModel: () => metaSettings.get().model,
-      onCliFailure: (message, generation) => recovery?.observeFailure(message, {
-        generation: generation ?? pool.stats().generation ?? 0, aborted: false, purpose: 'cli-reply' }),
-    });
-    const warmPool: WarmPool = {
-      stats: () => pool.stats(),
-      runDetailed: async (request) => {
-        let current: readonly string[];
-        try {
-          current = await prepareHeadlessMcpInventory({ cwd: request.cwd ?? warmCwd, kind: 'meta' },
-            providerId, AbortSignal.any([
-              AbortSignal.timeout(mcpConfig.discoveryTimeoutMs),
-              ...(request.signal ? [request.signal] : []),
-            ]), policy);
-        } catch (error) {
-          if (request.requireWarm) throw error;
-          return coldMetaRunner.runDetailed(request);
-        }
-        if ([...current].sort().join('\0') !== inventoryKey) {
-          if (request.requireWarm) throw new ValidationError('Warm worker MCP policy changed. Restart the pool before reviewing.');
-          return coldMetaRunner.runDetailed(request);
-        }
-        return warmRunner.runDetailed({ ...request, cwd: request.cwd ?? warmCwd });
-      },
+    })));
+    const laneWarmPool = (lanePool: MetaSessionPool): WarmPool => {
+      const warmRunner = createAcpMetaRunner({
+        pool: lanePool,
+        newSessionId: () => `acp-${randomUUID()}`,
+        purpose: GENERAL_PURPOSE,
+        providerId,
+        defaultModel: () => metaSettings.get().model,
+        onCliFailure: (message, generation) => recovery?.observeFailure(message, {
+          generation: generation ?? lanePool.stats().generation ?? 0, aborted: false, purpose: 'cli-reply' }),
+      });
+      return {
+        stats: () => lanePool.stats(),
+        runDetailed: async (request) => {
+          let current: readonly string[];
+          try {
+            current = await prepareHeadlessMcpInventory({ cwd: request.cwd ?? warmCwd, kind: 'meta' },
+              providerId, AbortSignal.any([
+                AbortSignal.timeout(mcpConfig.discoveryTimeoutMs),
+                ...(request.signal ? [request.signal] : []),
+              ]), policy);
+          } catch (error) {
+            if (request.requireWarm) throw error;
+            return coldMetaRunner.runDetailed(request);
+          }
+          if ([...current].sort().join('\0') !== inventoryKey) {
+            if (request.requireWarm) throw new ValidationError('Warm worker MCP policy changed. Restart the pool before reviewing.');
+            return coldMetaRunner.runDetailed(request);
+          }
+          return warmRunner.runDetailed({ ...request, cwd: request.cwd ?? warmCwd });
+        },
+      };
     };
-    rawMetaAi = createPooledMetaRunner({
+    const lanePooledRunner = (warm: WarmPool, demand?: PoolDemandTracker) => createPooledMetaRunner({
       physicalOwnership: metaPhysicalOwnership,
-      pool: warmPool,
+      pool: warm,
       fallback: coldMetaRunner,
       defaultTimeoutMs: metaConfig.timeoutMs,
-      demand: warmDemand,
+      ...(demand ? { demand } : {}),
       supportsWarm,
       // While recovery runs (or waits for the user) ordinary work goes cold;
       // reviews wait for recovery instead (see metaAi below).
@@ -3584,10 +3651,21 @@ async function main(): Promise<void> {
           error: error instanceof Error ? error.message : String(error),
         }),
     });
+    const warmPool = laneWarmPool(pool);
+    const ideWarmPool = idePool ? laneWarmPool(idePool) : undefined;
+    // Demand telemetry suggests the agent size, so only agent work feeds it.
+    const agentRunner = lanePooledRunner(warmPool, warmDemand);
+    rawMetaAi = createLaneRoutedMetaRunner({
+      agent: agentRunner,
+      ide: ideWarmPool ? lanePooledRunner(ideWarmPool) : agentRunner,
+    }, () => (idePool?.stats().size ?? 0) > 0);
     warmInlinePrompts = true;
     metaPoolsStatusFn = () =>
-      metaPoolsStatus(true, warmPool, warmDemand, metaSettings.get().model);
-    resizeMetaPoolFn = (size) => {
+      metaPoolsStatus(true, warmPool, warmDemand, metaSettings.get().model, ideWarmPool);
+    resizeMetaPoolFn = (size, limits = {}) => {
+      if (limits.sessionMemoryMb !== undefined) liveSessionMemoryMb = limits.sessionMemoryMb;
+      // A reserve that did not exist at startup is created on the next restart.
+      if (limits.reservedSize !== undefined && idePool) idePool.resize(limits.reservedSize);
       resourceOptimizer.forget(pool);
       pool.resize(size);
       return metaPoolsStatusFn();
@@ -3800,7 +3878,7 @@ async function main(): Promise<void> {
   });
   const agencyNativeSource = 'agency config get mcps';
   const agencyConfigRunner = (timeoutMs: number): AgencyMcpConfigRunner => createAgencyMcpCommandRunner({
-    executable: () => resolveExecutable(agencyConfig.executable), cwd: terminalCwd, timeoutMs,
+    executable: () => resolveCliExecutable(agencyConfig.executable), cwd: terminalCwd, timeoutMs,
   });
   const agencyMcpStore = createAgencyMcpConfigStore({
     sourcePath: agencyNativeSource,
@@ -3851,7 +3929,7 @@ async function main(): Promise<void> {
         : undefined,
       agencyNative: agencyNativeSource,
     }, agencyCatalog, { store: agencyGlobalStore, source: agencyGlobalSource, manager: agencyBuiltinSetup },
-    createAgencyMcpBuiltinRuntime({ command: () => resolveExecutable(agencyConfig.executable), cwd: terminalCwd }),
+    createAgencyMcpBuiltinRuntime({ command: () => resolveCliExecutable(agencyConfig.executable), cwd: terminalCwd }),
     createAgencyMcpOptions({
       runner: agencyConfigRunner(mcpConfig.catalogTimeoutMs ?? mcpDefaults.catalogTimeoutMs!),
       now: () => clock.now().getTime(),
@@ -3909,6 +3987,12 @@ async function main(): Promise<void> {
       probe: studioBridgeHealth,
     },
   });
+  refreshToolFreeMcpNames = async (providerId) => {
+    if (!providers.has(providerId)) return;
+    const inventory = await mcpService.getServers(providerId);
+    toolFreeMcpNames.set(providerId, [...new Set(inventory.servers.map((server) => nativeMcpServerName(server.name)))]);
+  };
+  for (const provider of enabledProviders) void refreshToolFreeMcpNames(provider.id).catch(() => undefined);
   const gitRepository = createGitRepositoryAdapter(undefined, gitConfig.executable);
   const repositoryEvidence = createRepositoryEvidenceService({
     revisionLookup: gitRepository,
@@ -3944,11 +4028,14 @@ async function main(): Promise<void> {
     // work) and is re-read mid-run so capacity added while scanning is used.
     ai: metaAi,
     liveMetaSessions: () => {
+      // Insights are IDE work, so they fan out over the IDE reserve (or the only pool when there is none).
+      const lane: MetaPoolLane = [...allWarmPools].some((warm) => warm.lane === 'ide') ? 'ide' : 'agent';
       let live = 0;
       for (const warm of allWarmPools) {
-        live += warm.stats().live;
+        if (warm.lane === lane) live += warm.stats().live;
       }
-      return metaFanOutCapacity(providers.get(resolverConfig.defaultProvider).capabilities?.warmTransport, live, warmPoolCfg.size, warmPoolStarting);
+      const size = lane === 'ide' ? warmPoolCfg.reservedSize ?? metaDefaults.warmPool.reservedSize ?? 1 : warmPoolCfg.size;
+      return metaFanOutCapacity(providers.get(resolverConfig.defaultProvider).capabilities?.warmTransport, live, size, warmPoolStarting);
     },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
@@ -4167,7 +4254,7 @@ async function main(): Promise<void> {
           const inventory = await mcpService.getServers(providerId);
           waitSignal.throwIfAborted();
           const launch = bluebirdReviewLaunch(inventory.servers, createAgencyMcpBuiltinRuntime({
-            command: () => resolveExecutable(agencyConfig.executable), cwd: terminalCwd,
+            command: () => resolveCliExecutable(agencyConfig.executable), cwd: terminalCwd,
           }));
           if (!launch) return [];
           const admission = await processAdmission.acquireCold(waitSignal);
@@ -4204,10 +4291,18 @@ async function main(): Promise<void> {
     // capacity added mid-run, using every available warm review worker.
     liveMetaSessions: () => {
       let live = 0;
+      let waiting = 0;
       for (const warm of allWarmPools) {
-        live += warm.stats().sessions.filter((session) => !session.retiring && session.state !== 'warming').length;
+        if (warm.lane !== 'agent') continue;
+        const stats = warm.stats();
+        live += stats.sessions.filter((session) => !session.retiring && session.state !== 'warming').length;
+        waiting += stats.waiting ?? 0;
       }
-      return metaFanOutCapacity(providers.get(resolverConfig.defaultProvider).capabilities?.warmTransport, live, warmPoolCfg.size);
+      // Leave sessions for other IDE work and yield more while it queues.
+      return yieldingFanOutWidth(
+        metaFanOutCapacity(providers.get(resolverConfig.defaultProvider).capabilities?.warmTransport, live, warmPoolCfg.size),
+        waiting,
+      );
     },
   });
   // The Agent platform: the Review Board expressed as the first attachable
@@ -5263,6 +5358,10 @@ async function main(): Promise<void> {
   // capacity history and the self-healing state.
   const metaPoolsView = (status = metaPoolsStatusFn()) => ({
     ...describeMetaPools(status), history: capacityHistory.snapshot(),
+    otherCli: {
+      interactive: terminalManager?.liveCount?.() ?? 0,
+      headless: Math.max(0, processAdmission.stats().processes - processAdmission.stats().warmProcesses),
+    },
     ...(metaRecovery ? { health: metaRecovery.health() } : {}),
   });
   const findMetaSession = (sessionId: string, act: (pool: MetaSessionPool) => boolean, action: string) => {
@@ -5443,7 +5542,7 @@ async function main(): Promise<void> {
         ...processAdmission.stats(),
         ...processAdmission.limits(),
       }),
-      resizeMetaPool: (size) => metaPoolsView(resizeMetaPoolFn(size)),
+      resizeMetaPool: (size, limits) => metaPoolsView(resizeMetaPoolFn(size, limits)),
       metaPoolControl: {
         recover: () => {
           logger.info('Metasession recovery requested by the user', {});
@@ -6255,9 +6354,12 @@ async function main(): Promise<void> {
           ? { kind: 'done' } : { kind: 'line', line: 'Installation already in progress...' });
         return;
       }
+      forgetCliDiscovery();
       inFlight = applicationWork.own(() => bootstrapper.install(send))
         .then((status) => {
-          if (status.installed) { refreshPath(); refreshProviderWorkers(); }
+          // Re-detect without cached pre-install "missing" results.
+          forgetCliDiscovery();
+          if (status.installed || bootstrapper.status().installed) { refreshPath(); refreshProviderWorkers(); }
         })
         .catch((error: unknown) => {
           logger.error('CLI installation failed', { providerId, error });

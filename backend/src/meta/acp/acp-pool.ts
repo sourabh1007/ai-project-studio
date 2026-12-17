@@ -2,6 +2,10 @@ import type { AcpTurnRequest, AcpTurnResult } from './acp-client.js';
 import { MetaAbortError } from '../meta-runner.js';
 import type { MetaOperationPhysicalProof, MetaOperationPhysicalRegistration } from '../meta-operation-contract.js';
 import { ProcessAdmissionError, type ProcessAdmission, type ProcessPermit, type QueuePermit } from '../../kernel/process-admission.js';
+import type { GrowthDecision, GrowthRefusal } from '../agent-capacity.js';
+
+/** IDE background jobs and agents lease from separate pools so neither starves the other. */
+export type MetaPoolLane = 'ide' | 'agent';
 
 export class MetaPoolCloseError extends AggregateError {
   constructor(errors: unknown[]) {
@@ -78,6 +82,23 @@ export interface MetaSessionPoolConfig {
   turnFailureHoldMs?: number;
   /** Cap for {@link turnFailureHoldMs} backoff. */
   maxTurnFailureHoldMs?: number;
+  /**
+   * Turns a session serves before it is replaced with a fresh process once
+   * its current turn ends. Bounds anything a CLI accumulates per ACP session
+   * (MCP children, memory) so a long-running pool cannot grow without limit.
+   * Unset or 0 keeps sessions until they fail.
+   */
+  maxTurnsPerSession?: number;
+  /** Which work this pool serves; defaults to `agent`. */
+  lane?: MetaPoolLane;
+  /** Session id prefix, so ids stay unique across pools (defaults to `s`). */
+  idPrefix?: string;
+  /**
+   * Resource check consulted before every new session. When it refuses, the
+   * pool stays below its target (the target is a ceiling, not a guarantee)
+   * and reports why in {@link MetaSessionPoolStats.capacityLimit}.
+   */
+  canGrow?: () => GrowthDecision;
 }
 
 /** Which session a failed turn ran on, so stale failures can be told apart. */
@@ -127,6 +148,8 @@ export interface MetaSessionTurn {
    * `general`, `pr-review`, `self-recovery`). Defaults to `general`.
    */
   purpose: string;
+  /** Agent the turn worked for (e.g. `review-board`); absent for IDE work. */
+  agentId?: string;
   /**
    * Short, human-readable description of the concrete work the turn performed
    * (e.g. "PR review · change graph", "Repository analysis"). Lets the UI show
@@ -161,6 +184,8 @@ export interface MetaSessionLiveTurn {
   operationId?: string;
   /** Routing purpose the in-flight turn serves. */
   purpose: string;
+  /** Agent the in-flight turn works for; absent for IDE work. */
+  agentId?: string;
   /** Human-readable description of the in-flight work, when the caller set one. */
   label?: string;
   /** The full inline prompt the IDE sent for this turn (the IDE → AI side). */
@@ -236,6 +261,12 @@ export interface MetaSessionPoolStats {
   held?: boolean;
   /** Epoch ms before which failed sessions are not replaced (turn-failure backoff). */
   replaceHoldUntil?: number;
+  /** Requests queued for a free session right now. */
+  waiting?: number;
+  /** Which work this pool serves. */
+  lane?: MetaPoolLane;
+  /** Present while resources keep the pool below its target, with what to do about it. */
+  capacityLimit?: GrowthRefusal & { since: number };
 }
 
 interface Waiter {
@@ -311,6 +342,8 @@ export interface MetaTurnContext {
   purpose?: string;
   /** Human-readable description of the concrete work the turn performs. */
   label?: string;
+  /** Agent the turn works for; absent for IDE work. */
+  agentId?: string;
 }
 
 /**
@@ -354,8 +387,12 @@ export class MetaSessionPool {
   private readonly maxConcurrentBoots: number;
   private readonly maxReplenishDelayMs: number;
   private detachAdmission?: () => void;
+  /** Why the last attempt to add a session was refused; null once growth is allowed again. */
+  private capacityLimit: (GrowthRefusal & { since: number }) | null = null;
+  readonly lane: MetaPoolLane;
 
   constructor(private readonly config: MetaSessionPoolConfig) {
+    this.lane = config.lane ?? 'agent';
     this.now = config.now ?? (() => Date.now());
     this.targetSize = Math.max(0, Math.floor(config.size));
     this.replenishDelayMs = Math.max(
@@ -576,6 +613,7 @@ export class MetaSessionPool {
     const live: MetaSessionLiveTurn = {
       ...(context?.operationId ? { operationId: context.operationId } : {}),
       purpose: context?.purpose ?? 'general',
+      ...(context?.agentId ? { agentId: context.agentId } : {}),
       ...(context?.label ? { label: context.label } : {}),
       prompt: request.prompt,
       response: '',
@@ -641,6 +679,7 @@ export class MetaSessionPool {
       record.history.push({
         at,
         purpose: context?.purpose ?? 'general',
+        ...(context?.agentId ? { agentId: context.agentId } : {}),
         ...(context?.label ? { label: context.label } : {}),
         ...(promptPreview ? { prompt: promptPreview } : {}),
         ...(responsePreview ? { response: responsePreview } : {}),
@@ -682,6 +721,12 @@ export class MetaSessionPool {
       }
       // Stopped before the turn reached the CLI: still replace the session as asked.
       if (stop.signal.aborted && record.active) this.deactivate(client, true);
+      const turnLimit = this.config.maxTurnsPerSession ?? 0;
+      if (responded && turnLimit > 0 && record.served >= turnLimit && record.active) {
+        this.lastRetirement = { sessionId: record.id, reason: `Served ${record.served} turns; replaced with a fresh session.`, at: this.now() };
+        this.deactivate(client, true);
+        this.ensureTargetSize();
+      }
       this.release(lease);
       physical?.released(responded || refusedBeforePrompt);
     }
@@ -899,6 +944,11 @@ export class MetaSessionPool {
     return this.idle.length;
   }
 
+  /** Re-checks resources and starts sessions the target still allows (periodic). */
+  reevaluate(): void {
+    this.ensureTargetSize();
+  }
+
   /** True once at least one warm session is live and ready to serve a turn. */
   get ready(): boolean {
     return !this.closed && this.idle.length > 0;
@@ -933,6 +983,10 @@ export class MetaSessionPool {
       ...(this.lastRetirement ? { lastRetirement: { ...this.lastRetirement } } : {}),
       generation: this.generation,
       held: this.held,
+      waiting: this.waiters.length,
+      lane: this.lane,
+      ...(this.capacityLimit && this.capacityCount() < this.targetSize
+        ? { capacityLimit: { ...this.capacityLimit, actions: [...this.capacityLimit.actions] } } : {}),
       ...(this.replaceHoldUntil > this.now() ? { replaceHoldUntil: this.replaceHoldUntil } : {}),
       ...(this.config.processAdmission ? {
         waitingForCapacity: this.capacityCount() < this.targetSize && !this.config.processAdmission.canAcquireWarm(),
@@ -947,6 +1001,13 @@ export class MetaSessionPool {
     if (this.closed || this.bootsInFlight >= this.maxConcurrentBoots || this.capacityCount() >= this.targetSize) {
       return false;
     }
+    const growth = this.config.canGrow?.();
+    if (growth && !growth.ok) {
+      const { ok: _ok, ...refusal } = growth;
+      this.capacityLimit = { ...refusal, since: this.capacityLimit?.since ?? this.now() };
+      return false;
+    }
+    this.capacityLimit = null;
     const processPermit = this.config.processAdmission?.tryAcquireWarm();
     if (this.config.processAdmission && !processPermit) return false;
     this.clearReplenishTimer();
@@ -956,7 +1017,7 @@ export class MetaSessionPool {
     let error: unknown;
     let cancelled = false;
     this.seq += 1;
-    const id = `s${this.seq}`;
+    const id = `${this.config.idPrefix ?? 's'}${this.seq}`;
     const generation = this.generation;
     try {
       client = this.config.createClient();

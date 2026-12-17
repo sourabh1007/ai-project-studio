@@ -10,6 +10,7 @@ import {
 import { resolveApiBase } from '../lib/api-base.js';
 import { failActivity } from '../lib/activity.js';
 import { IDE_COMMAND_EVENT, parseIdeCommand } from '../lib/ide-commands.js';
+import { acquireUsageStream } from '../lib/usage-stream-source.js';
 
 const STREAM_EVENT_NAMES = [
   'session.started',
@@ -43,7 +44,8 @@ export function useUsageStream(): LiveState {
 
   useEffect(() => {
     const base = resolveApiBase(window.__CW_API_BASE__, import.meta.env.VITE_API_BASE);
-    const source = new EventSource(`${base}/stream?output=0`);
+    const lease = acquireUsageStream(`${base}/stream?output=0`);
+    const { source } = lease;
     const interrupted = () => dispatch({ type: 'stream.interrupted' });
     const reconnected = () => dispatch({ type: 'stream.reconnected' });
     source.addEventListener('error', interrupted);
@@ -85,7 +87,7 @@ export function useUsageStream(): LiveState {
       for (const { name, handler } of handlers) {
         source.removeEventListener(name, handler as EventListener);
       }
-      source.close();
+      lease.release();
     };
   }, []);
 

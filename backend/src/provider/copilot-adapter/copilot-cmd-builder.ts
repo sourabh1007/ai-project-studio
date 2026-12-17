@@ -60,6 +60,7 @@ export function buildCopilotArgs(
       args.push('--disable-mcp-server', name);
     }
   }
+  if (spec.kind === 'meta') args.push(...mcpFreeArgs(spec, mcpPolicy === 'isolated', disabledMcpServers));
   if (config.silent) {
     args.push('-s');
   }
@@ -86,7 +87,23 @@ export function buildCopilotWarmArgs(
   if (mcpPolicy === 'isolated') {
     args.push('--disable-builtin-mcps', ...disabledMcpServers.flatMap((name) => ['--disable-mcp-server', name]));
   }
+  args.push(...mcpFreeArgs(spec, mcpPolicy === 'isolated', disabledMcpServers));
   return [...args, ...optionalCommandArgsSchema.parse(extraArgs)];
+}
+
+/**
+ * Flags for a tool-free (`mcpFree`) session: disable built-ins and every named
+ * server not already disabled by isolation. Empty otherwise.
+ */
+function mcpFreeArgs(spec: SessionSpec, isolated: boolean, alreadyDisabled: readonly string[]): string[] {
+  if (!spec.mcpFree) return [];
+  const disabled = isolated ? alreadyDisabled : [];
+  return [
+    ...(isolated ? [] : ['--disable-builtin-mcps']),
+    ...[...new Set(spec.suppressMcpServers ?? [])]
+      .filter((name) => !disabled.includes(name))
+      .flatMap((name) => ['--disable-mcp-server', name]),
+  ];
 }
 
 /**

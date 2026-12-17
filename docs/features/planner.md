@@ -52,6 +52,13 @@ independently of the Planner view, rather than waiting for an end-of-day digest.
 Every 15 seconds it advances a bounded queue of eligible workspaces. New sessions
 and recorded session activity prioritize their workspace. AI latency and queued
 work can delay a refresh; this is not a guaranteed 15-second completion deadline.
+Each workspace is analyzed **at most once every 5 minutes**
+(`planner-tracking.minRefreshMs`), even while its console is active. An analysis
+may take up to 3 minutes (`timeoutMs`). After a failure, a workspace waits 1, 2,
+4… minutes before retrying, up to 30 minutes (`retryMs`, `maxRetryMs`). Before
+this throttle, an active workspace was re-analyzed every ~80 seconds and a third
+of those runs were cancelled at the old 60-second budget, each one replacing a
+warm metasession.
 
 The tracker analyzes bounded recent prompts and completed responses, correlated
 agent operations, associated or explicitly mentioned PR URLs, and recorded skill

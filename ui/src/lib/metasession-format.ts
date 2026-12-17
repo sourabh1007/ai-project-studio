@@ -33,6 +33,32 @@ export interface WarmPoolConfig {
   [key: string]: ConfigValue;
 }
 
+/** Defaults the backend applies when a saved config predates these limits. */
+export const DEFAULT_RESERVED_SIZE = 2;
+export const DEFAULT_SESSION_MEMORY_MB = 400;
+export const MAX_RESERVED_SIZE = 4;
+export const MIN_SESSION_MEMORY_MB = 64;
+export const MAX_SESSION_MEMORY_MB = 8192;
+
+/** The IDE reserve and per-session memory estimate, with backend defaults filled in. */
+export function poolLimits(config: WarmPoolConfig): { reservedSize: number; sessionMemoryMb: number } {
+  return {
+    reservedSize: typeof config.reservedSize === 'number' ? config.reservedSize : DEFAULT_RESERVED_SIZE,
+    sessionMemoryMb: typeof config.sessionMemoryMb === 'number' ? config.sessionMemoryMb : DEFAULT_SESSION_MEMORY_MB,
+  };
+}
+
+/** Why the edited limits cannot be saved, or null when they are valid. */
+export function poolLimitsError(reservedSize: number, sessionMemoryMb: number): string | null {
+  if (!Number.isInteger(reservedSize) || reservedSize < 0 || reservedSize > MAX_RESERVED_SIZE) {
+    return `IDE pool sessions must be a whole number from 0 to ${MAX_RESERVED_SIZE}.`;
+  }
+  if (!Number.isInteger(sessionMemoryMb) || sessionMemoryMb < MIN_SESSION_MEMORY_MB || sessionMemoryMb > MAX_SESSION_MEMORY_MB) {
+    return `Memory per session must be a whole number of MB from ${MIN_SESSION_MEMORY_MB} to ${MAX_SESSION_MEMORY_MB}.`;
+  }
+  return null;
+}
+
 /**
  * Narrow an untyped config value to a {@link WarmPoolConfig}, or null when it is
  * missing/malformed, so callers can trust `enabled`/`size` without re-checking.

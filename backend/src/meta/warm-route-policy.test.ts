@@ -8,9 +8,23 @@ import {
   resolveWarmProviderIdentity,
   warmPoolAvailability,
   metaFanOutCapacity,
+  yieldingFanOutWidth,
   configuredWarmExecutable,
 } from './warm-route-policy.js';
 import type { MetaRequest } from './meta-runner.js';
+
+describe('yielding review fan-out', () => {
+  it('leaves about a fifth of the pool free and yields a slot per waiting request, never below 1', () => {
+    expect(yieldingFanOutWidth(10, 0)).toBe(8);
+    expect(yieldingFanOutWidth(10, 3)).toBe(5);
+    expect(yieldingFanOutWidth(10, 50)).toBe(1);
+    expect(yieldingFanOutWidth(10, -2)).toBe(8);
+    expect(yieldingFanOutWidth(4, 0)).toBe(3);
+    expect(yieldingFanOutWidth(2, 0)).toBe(1);
+    expect(yieldingFanOutWidth(1, 5)).toBe(1);
+    expect(yieldingFanOutWidth(0, 0)).toBe(1);
+  });
+});
 
 const baseRequest: MetaRequest = {
   featureId: 'f1',

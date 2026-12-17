@@ -95,7 +95,7 @@ import type { SettingsAssistant } from '../config/settings-assistant.js';
 import { createPromptImproverRoutes } from './prompt-improver-controller.js';
 import type { PromptImprover } from '../prompt-improver/prompt-improver.js';
 import type { FieldMeta } from '../config/config-schema-describe.js';
-import { createMetaPoolsRoutes, type MetaPoolsControllerDeps } from './meta-pools-controller.js';
+import { createMetaPoolsRoutes, type MetaPoolLimits, type MetaPoolsControllerDeps } from './meta-pools-controller.js';
 import { createMetaOperationsRoutes, type MetaOperationsControllerDeps } from './meta-operations-controller.js';
 import {
   createMetaSettingsRoutes,
@@ -266,7 +266,7 @@ export interface ApiRoutesDeps {
   metaOperations: MetaOperationsControllerDeps;
   promptUsage?: PromptUsageRepo;
   /** Live-resizes the shared warm pool (no restart), returning status. */
-  resizeMetaPool: (size: number) => MetaPoolsStatus;
+  resizeMetaPool: (size: number, limits?: MetaPoolLimits) => MetaPoolsStatus;
   /**
    * Live shared headless process budget, stamped onto every pool response by
    * the controller so no route can answer with a partial status.

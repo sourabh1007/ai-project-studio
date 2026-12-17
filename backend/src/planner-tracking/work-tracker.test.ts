@@ -37,7 +37,9 @@ function setup() {
     source, store, planner, meta,
     workspace: vi.fn((featureId: string) => ({ name: `Workspace ${featureId}`, repositoryName: 'org/repo' }) as { name: string; repositoryName: string | null } | null),
     clock: { now: () => new Date(timestamp), isoNow: () => new Date(timestamp).toISOString() },
-    ids: { next: () => `t${++sequence}` }, config: plannerTrackingDefaults,
+    ids: { next: () => `t${++sequence}` },
+    // Existing scenarios re-analyse on every change: no throttle; the original budget.
+    config: { ...plannerTrackingDefaults, minRefreshMs: 0, timeoutMs: 60000, maxRetryMs: 60000 } as typeof plannerTrackingDefaults,
   };
   const tracker = createWorkTracker(deps);
   const tick = async () => { tracker.notify('f'); await tracker.tick(new AbortController().signal); };
@@ -420,5 +422,63 @@ describe('incremental Planner work tracking', () => {
     await f.tick();
     expect(f.planner.list()).toEqual([]);
     expect(f.store.cursor('f')?.fingerprint).toBe('');
+  });
+
+  it('waits the minimum refresh gap after an analysis, even when new evidence arrives', async () => {
+    const f = setup();
+    f.deps.config = { ...f.deps.config, minRefreshMs: 300000 };
+    const tracker = createWorkTracker(f.deps);
+    const tick = async () => { tracker.notify('f'); await tracker.tick(new AbortController().signal); };
+    await tick();
+    expect(f.meta.run).toHaveBeenCalledTimes(1);
+    expect(f.store.cursor('f')?.retryAfter).toBe(f.deps.clock.now().getTime() + 300000);
+    f.change();
+    f.advance();
+    await tick();
+    expect(f.meta.run).toHaveBeenCalledTimes(1);
+    expect(tracker.status().lastRun?.outcome).toBe('retry-wait');
+    f.advance();
+    f.advance();
+    await tick();
+    expect(f.meta.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('doubles the retry delay after consecutive failures, capped, and resets after a success', async () => {
+    const f = setup();
+    f.deps.config = { ...f.deps.config, retryMs: 60000, maxRetryMs: 150000 };
+    const tracker = createWorkTracker(f.deps);
+    const tick = async () => { tracker.notify('f'); await tracker.tick(new AbortController().signal); };
+    f.meta.run.mockRejectedValue(new Error('provider down'));
+    const delays: number[] = [];
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await tick();
+      delays.push(f.store.cursor('f')!.retryAfter - f.deps.clock.now().getTime());
+      f.advance(); f.advance();
+    }
+    expect(delays).toEqual([60000, 120000, 150000]);
+    f.meta.run.mockResolvedValue(JSON.stringify({ tasks: [proposal()] }));
+    await tick();
+    expect(tracker.status().lastRun?.outcome).toBe('updated');
+    f.meta.run.mockRejectedValue(new Error('provider down again'));
+    f.change();
+    await tick();
+    expect(f.store.cursor('f')!.retryAfter - f.deps.clock.now().getTime()).toBe(60000);
+  });
+
+  it('defaults to a bounded refresh gap, a budget longer than real analyses, and the base retry when no cap is set', async () => {
+    expect(plannerTrackingDefaults).toMatchObject({ minRefreshMs: 300000, maxRetryMs: 1800000, timeoutMs: 180000 });
+    const f = setup();
+    const { minRefreshMs: _gap, maxRetryMs: _cap, ...legacy } = f.deps.config;
+    f.deps.config = legacy as typeof f.deps.config;
+    const tracker = createWorkTracker(f.deps);
+    f.meta.run.mockRejectedValue(new Error('down'));
+    tracker.notify('f');
+    await tracker.tick(new AbortController().signal);
+    expect(f.store.cursor('f')!.retryAfter - f.deps.clock.now().getTime()).toBe(legacy.retryMs);
+    f.meta.run.mockResolvedValue(JSON.stringify({ tasks: [proposal()] }));
+    f.advance();
+    tracker.notify('f');
+    await tracker.tick(new AbortController().signal);
+    expect(f.store.cursor('f')!.retryAfter).toBe(f.deps.clock.now().getTime());
   });
 });

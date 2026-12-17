@@ -139,7 +139,7 @@ export function BulkReviewTracker({
       retryPrReviewStep: api.retryPrReviewStep,
       settleReviewBoardQueue: api.settleReviewBoardQueue,
       pullLatestPrReview: api.pullLatestPrReview,
-      getMetaPools: api.getMetaPools,
+      getMetaPools: api.getMetaPoolsSummary,
     }),
     [api],
   );

@@ -92,16 +92,17 @@ it('reports a failed live resize without losing the requested target and permits
     resizeMetaPool: resize,
   };
   render(<ApiProvider value={api as ApiClient}><MetasessionPoolsSection /></ApiProvider>);
-  fireEvent.change(await screen.findByDisplayValue('2'), { target: { value: '1' } });
+  await screen.findByDisplayValue('400');
+  fireEvent.change(await screen.findByRole('spinbutton', { name: 'Agent pool maximum' }), { target: { value: '1' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(await screen.findByText(/resizing the running pool failed/)).toBeInTheDocument();
   expect(screen.queryByText('Saved — applied live.')).toBeNull();
-  expect(resize).toHaveBeenCalledWith(1);
+  expect(resize).toHaveBeenCalledWith(1, { reservedSize: 2, sessionMemoryMb: 400 });
   expect(config).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(await screen.findByText('Saved — applied live.')).toBeInTheDocument();
   await waitFor(() => expect(resize).toHaveBeenCalledTimes(2));
-  expect(resize).toHaveBeenLastCalledWith(1);
+  expect(resize).toHaveBeenLastCalledWith(1, { reservedSize: 2, sessionMemoryMb: 400 });
   expect(screen.queryByText(/resizing the running pool failed/)).toBeNull();
 });
 
@@ -156,7 +157,8 @@ it('rejects a size below one without calling the backend', async () => {
     resizeMetaPool: resize,
   };
   render(<ApiProvider value={api as ApiClient}><MetasessionPoolsSection /></ApiProvider>);
-  fireEvent.change(await screen.findByDisplayValue('2'), { target: { value: '0' } });
+  await screen.findByDisplayValue('400');
+  fireEvent.change(await screen.findByRole('spinbutton', { name: 'Agent pool maximum' }), { target: { value: '0' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(await screen.findByText(/whole size of at least 1/)).toBeInTheDocument();
   expect(updateConfig).not.toHaveBeenCalled();
@@ -189,11 +191,12 @@ it('keeps a saved pool size after the config reloads', async () => {
     resizeMetaPool: vi.fn().mockResolvedValue({}),
   };
   render(<ApiProvider value={api as ApiClient}><MetasessionPoolsSection /></ApiProvider>);
-  fireEvent.change(await screen.findByDisplayValue('2'), { target: { value: '7' } });
+  await screen.findByDisplayValue('400');
+  fireEvent.change(await screen.findByRole('spinbutton', { name: 'Agent pool maximum' }), { target: { value: '7' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(getConfig).toHaveBeenCalledTimes(2));
   expect(await screen.findByDisplayValue('7')).toBeInTheDocument();
-  expect(screen.queryByDisplayValue('2')).toBeNull();
+  expect(await screen.findByRole('spinbutton', { name: 'Agent pool maximum' })).toHaveValue(7);
   expect(screen.getByText('Saved — applied live.')).toBeVisible();
 });
 
@@ -217,7 +220,7 @@ it.each([false, true])('shows capacity-blocked targets and actual headless budge
     getMetaModels: vi.fn().mockResolvedValue([{ id: 'fixture', name: 'Fixture' }]),
   };
   render(<ApiProvider value={api as ApiClient}><MetasessionPoolsSection /></ApiProvider>);
-  expect(await screen.findByText(/Waiting for shared process capacity/))
+  expect(await screen.findByText(/Waiting for shared process capacity —/))
     .toHaveTextContent('1 of 6 ready, 0 warming');
   expect(screen.getByDisplayValue('6')).toBeInTheDocument();
   // The live session chip is animated in, so wait for it before counting the
@@ -239,7 +242,7 @@ it('shows why a metasession could not start and when it retries', async () => {
         size: 2, suggestedSize: 2, live: 1, idle: 1, busy: 0, ready: true, served: 0,
         sessions: [{ id: 's1', state: 'idle', served: 0, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [] }],
         bootFailure: { sessionId: 's7', message: 'ACP initialize timed out', at: 0, consecutive: 3, retryInMs: 4000 },
-        lastRetirement: { sessionId: 's4', reason: '2 turns failed in a row: refused', at: 0 },
+        lastRetirement: { sessionId: 's4', reason: '2 turns failed in a row: refused', at: Date.now() },
       },
     }),
     getMetaSettings: vi.fn().mockResolvedValue({ model: 'fixture' }),
@@ -259,7 +262,7 @@ it('says when every metasession is being replaced', async () => {
       pool: {
         size: 1, suggestedSize: 1, live: 1, idle: 1, busy: 0, ready: true, served: 0,
         sessions: [{ id: 's1', state: 'idle', served: 0, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [] }],
-        lastRetirement: { sessionId: '*', reason: 'Restarting with --reasoning-effort none', at: 0 },
+        lastRetirement: { sessionId: '*', reason: 'Restarting with --reasoning-effort none', at: Date.now() },
       },
     }),
     getMetaSettings: vi.fn().mockResolvedValue({ model: 'fixture' }),
@@ -335,4 +338,66 @@ it('renders metasession controls without the page heading when embedded', async 
   expect(screen.queryByRole('heading', { name: 'Metasessions' })).toBeNull();
   expect(await screen.findByText('Keep metasessions warm')).toBeInTheDocument();
   expect(screen.getByText(/Warm AI sessions kept ready/)).toBeInTheDocument();
+});
+
+it('groups sessions into colour-coded IDE, agent and other CLI lanes and explains resource limits', async () => {
+  const idle = (id: string) => ({ id, state: 'idle' as const, served: 0, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [] });
+  const api: Partial<ApiClient> = {
+    getConfig: vi.fn().mockResolvedValue({ current: { meta: { warmPool: { enabled: true, size: 3 } } } }),
+    getMetaPools: vi.fn().mockResolvedValue({
+      enabled: true,
+      otherCli: { interactive: 2, headless: 1 },
+      reserved: { size: 1, live: 1, idle: 0, busy: 1, ready: true, served: 4, lane: 'ide',
+        sessions: [{ ...idle('ide1'), state: 'busy', live: { purpose: 'session-summary', prompt: 'p', response: 'r', startedAt: 0 } }] },
+      pool: {
+        size: 3, suggestedSize: 3, live: 1, idle: 1, busy: 0, ready: true, served: 0, lane: 'agent', held: true,
+        sessions: [idle('s1')],
+        capacityLimit: { kind: 'memory', reason: 'Only 900 MB free.', actions: ['Close other apps.'], since: 0 },
+        lastRetirement: { sessionId: 's9', reason: 'old news', at: 0 },
+      },
+    }),
+    getMetaSettings: vi.fn().mockResolvedValue({ model: 'fixture' }),
+    getMetaModels: vi.fn().mockResolvedValue([{ id: 'fixture', name: 'Fixture' }]),
+  };
+  render(<ApiProvider value={api as ApiClient}><MetasessionPoolsSection /></ApiProvider>);
+  const ide = await screen.findByRole('region', { name: 'IDE pool' });
+  expect(within(ide).getByRole('listitem')).toHaveTextContent('IDEide1Session summary0');
+  const agent = screen.getByRole('region', { name: 'Agent pool' });
+  expect(within(agent).getByRole('alert')).toHaveTextContent('Running 1 of 3: not enough resources to add more.');
+  await within(agent).findByTitle(/^s1 · Idle/);
+  expect(within(agent).getAllByLabelText(/Held back: not enough resources/)).toHaveLength(2);
+  expect(screen.getByRole('region', { name: 'Other CLI' })).toHaveTextContent('2 interactive terminals1 one-shot run');
+  expect(screen.getByText('Paused while recovery verifies sessions')).toBeInTheDocument();
+  expect(screen.queryByText(/old news/)).toBeNull();
+  fireEvent.click(within(ide).getByLabelText('Metasession ide1: Busy, 0 turns. View details'));
+  expect(await screen.findByRole('dialog', { name: 'Metasession ide1' })).toBeInTheDocument();
+});
+
+it('saves the IDE pool and memory limits, applies them live and validates them', async () => {
+  const resize = vi.fn().mockResolvedValue({});
+  const updateConfig = vi.fn().mockResolvedValue({});
+  const api: Partial<ApiClient> = {
+    getConfig: vi.fn().mockResolvedValue({ current: { meta: { warmPool: { enabled: true, size: 3, reservedSize: 1, sessionMemoryMb: 300 } } } }),
+    getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: { size: 3, suggestedSize: 3, live: 0, idle: 0, busy: 0, ready: false, served: 0, sessions: [] } }),
+    getMetaSettings: vi.fn().mockResolvedValue({ model: 'fixture' }),
+    getMetaModels: vi.fn().mockResolvedValue([{ id: 'fixture', name: 'Fixture' }]),
+    updateConfig,
+    resizeMetaPool: resize,
+  };
+  render(<ApiProvider value={api as ApiClient}><MetasessionPoolsSection /></ApiProvider>);
+  const reserve = await screen.findByRole('spinbutton', { name: 'IDE pool sessions' });
+  await waitFor(() => expect(reserve).toHaveValue(1));
+  const memory = screen.getByRole('spinbutton', { name: 'Memory per session (MB)' });
+  expect(memory).toHaveValue(300);
+  fireEvent.change(reserve, { target: { value: '9' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByText(/IDE pool sessions must be a whole number from 0 to 4/)).toBeInTheDocument();
+  expect(updateConfig).not.toHaveBeenCalled();
+  fireEvent.change(reserve, { target: { value: '3' } });
+  fireEvent.change(memory, { target: { value: '500' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  // The running app has no IDE pool yet, so a reserve only appears after a restart.
+  expect(await screen.findByText(/Saved — restart to apply/)).toBeInTheDocument();
+  expect(updateConfig).toHaveBeenCalledWith('meta', { warmPool: { enabled: true, size: 3, reservedSize: 3, sessionMemoryMb: 500 } });
+  expect(resize).toHaveBeenCalledWith(3, { reservedSize: 3, sessionMemoryMb: 500 });
 });

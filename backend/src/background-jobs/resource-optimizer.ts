@@ -1,6 +1,8 @@
 import type { ResourceSnapshot } from '../resource-pressure/resource-pressure.js';
 
 interface IdlePool {
+  /** `ide` pools are a guaranteed reserve: never retired for idling, shed last. */
+  readonly lane?: 'ide' | 'agent';
   stats(): { size: number; sessions: Array<{ state: string; startedAt: number; lastActiveAt: number | null; retiring?: boolean }> };
   resize(size: number): void;
 }
@@ -39,6 +41,7 @@ export function createResourceOptimizer(deps: {
       const constrained = pressure.status === 'pressure'
         && (pressure.reasons.includes('low-memory') || pressure.reasons.includes('high-cpu'));
       for (const pool of deps.pools()) {
+        if (pool.lane === 'ide') continue;
         const status = pool.stats();
         if (targets.has(pool) && targets.get(pool)!.applied !== status.size) targets.delete(pool);
         const idle = status.sessions.filter((session) => session.state === 'idle' && !session.retiring
@@ -54,13 +57,15 @@ export function createResourceOptimizer(deps: {
     /**
      * Memory crunch: retire one warm metasession per call (idle first, busy
      * ones after their current turn) instead of letting the OS or V8 kill the
-     * backend. Called on a short interval, so shedding is gradual and stops as
-     * soon as measured memory is back above the reserve. Returns true while low.
+     * backend. Agent pools shrink before the IDE reserve. Called on a short
+     * interval, so shedding is gradual and stops as soon as measured memory is
+     * back above the reserve. Returns true while low.
      */
     shed(): boolean {
       const reading = deps.memory?.();
       if (!reading?.low) return false;
-      for (const pool of deps.pools()) {
+      const pools = [...deps.pools()].sort((left, right) => Number(left.lane === 'ide') - Number(right.lane === 'ide'));
+      for (const pool of pools) {
         const status = pool.stats();
         const live = status.sessions.filter((session) => !session.retiring).length;
         if (live <= MIN_WARM_UNDER_MEMORY_PRESSURE) continue;
@@ -71,6 +76,7 @@ export function createResourceOptimizer(deps: {
         targets.set(pool, { target, applied: next });
         pool.resize(next);
         deps.onShed?.({ freeMemoryMb: reading.freeMemoryMb, minFreeMemoryMb: reading.minFreeMemoryMb, from: live, to: next });
+        break;
       }
       return true;
     },

@@ -387,8 +387,10 @@ describe('createTerminalManager', () => {
     const h = makeManager();
     const session = sampleSession();
     expect(h.manager.cwdOf!(session.id)).toBeUndefined();
+    expect(h.manager.liveCount!()).toBe(0);
     await h.manager.getOrLaunch(session, { cwd: 'Q:/src/repo' });
     expect(h.manager.cwdOf!(session.id)).toBe('Q:/src/repo');
+    expect(h.manager.liveCount!()).toBe(1);
     h.env.emitExit(0);
     expect(h.manager.cwdOf!(session.id)).toBeUndefined();
     expect(await h.manager.waitForIdle(100)).toBe(true);

@@ -1,5 +1,5 @@
 import type {
-  MetaCredentialSource, MetaHealth, MetaHealthState, MetaPoolsStatus, MetaRecoveryAction, MetaServiceUsage,
+  MetaCredentialSource, MetaHealth, MetaHealthState, MetaPoolsStatus, MetaRecoveryAction, MetaServiceUsage, MetaSessionInfo,
 } from './types.js';
 
 /** Window event that opens Settings › Metasession (handled by the app shell). */
@@ -63,12 +63,54 @@ export function serviceHue(name: string): number {
   return Math.round((hash / 10 + 200) % 360);
 }
 
-/** Evenly spaced points on a circle, starting at the top and going clockwise. */
-export function ringLayout(count: number, radius: number, cx: number, cy: number): Array<{ x: number; y: number }> {
-  return Array.from({ length: count }, (_, index) => {
-    const angle = -Math.PI / 2 + (2 * Math.PI * index) / Math.max(1, count);
-    return { x: round(cx + radius * Math.cos(angle)), y: round(cy + radius * Math.sin(angle)) };
-  });
+export type MetaLaneId = 'ide' | 'agent' | 'other';
+
+/** How each kind of CLI capacity is named, tagged and explained everywhere it is shown. */
+export const LANE_INFO: Record<MetaLaneId, { title: string; tag: string; description: string }> = {
+  ide: {
+    title: 'IDE pool',
+    tag: 'IDE',
+    description: 'Reserved for IDE background jobs (summaries, tracking, context merges and health checks). Agents never use these sessions.',
+  },
+  agent: {
+    title: 'Agent pool',
+    tag: 'AGENT',
+    description: 'Used by agents such as Review Board, Bug Bash and New Task. The configured size is a maximum: sessions are added only while memory, CPU and process slots allow.',
+  },
+  other: {
+    title: 'Other CLI',
+    tag: 'CLI',
+    description: 'Interactive terminals and one-shot CLI runs outside the warm pools. They share the same machine resources.',
+  },
+};
+
+const AGENT_NAMES: Record<string, string> = {
+  'review-board': 'Review Board', 'bug-bash': 'Bug Bash', 'new-task': 'New Task',
+};
+
+/** "review-board" → "Review Board"; unknown ids are title-cased. */
+export function agentName(agentId: string): string {
+  return AGENT_NAMES[agentId] ?? agentId.split(/[-_]+/).filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+}
+
+/** What a session is doing right now, as one short line. */
+export function sessionWork(session: MetaSessionInfo, lane: 'ide' | 'agent'): string {
+  if (session.retiring) return 'Being replaced';
+  if (session.state === 'warming') return 'Starting up';
+  if (session.state === 'idle') return lane === 'ide' ? 'Ready for IDE jobs' : 'Ready for agents';
+  const live = session.live;
+  if (!live) return 'Leased';
+  if (!live.agentId) return serviceName(live.purpose, live.label);
+  const detail = live.label?.split(' · ').slice(1).join(' · ').trim();
+  return detail ? `${agentName(live.agentId)} · ${detail}` : agentName(live.agentId);
+}
+
+/** Lifecycle notices (a replaced session) stay visible this long, then stop cluttering the view. */
+export const NOTICE_WINDOW_MS = 2 * 60_000;
+
+export function isRecent(at: number, now: number, windowMs = NOTICE_WINDOW_MS): boolean {
+  return now - at < windowMs;
 }
 
 function round(value: number): number {

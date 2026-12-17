@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { Button, ErrorText, Modal } from '../../components/ui.js';
 import { CheckIcon, CopyIcon, RefreshIcon, WarningIcon } from '../../components/icons.js';
@@ -8,8 +8,8 @@ import { copyText } from '../../hooks/clipboard-write.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { refreshMetasessionHealth, useMetasessionHealth } from '../../hooks/use-metasession-health.js';
 import {
-  ACTION_LABEL, HEALTH_TITLE, HEALTH_TONE, SOURCE_LABEL, attemptLine, capacityPaths, cliLoginCommand, compactNumber,
-  ringLayout, serviceHue, serviceName, usageBars, type UsageMetric,
+  ACTION_LABEL, HEALTH_TITLE, HEALTH_TONE, LANE_INFO, SOURCE_LABEL, attemptLine, capacityPaths, cliLoginCommand, compactNumber,
+  serviceHue, usageBars, type UsageMetric,
 } from '../../lib/metasession-view.js';
 import { formatDuration } from '../../lib/metasession-format.js';
 import type { MetaCredentialSource, MetaHealth, MetaPoolStat, MetaPoolsStatus, MetaRecoveryAction } from '../../lib/types.js';
@@ -177,78 +177,81 @@ export function MetasessionHealthPanel({ health, providerId, compact = false, on
   );
 }
 
+type LaneStats = Pick<MetaPoolStat, 'size' | 'live' | 'idle' | 'busy' | 'sessions' | 'capacityLimit' | 'waiting'>;
+
 /**
- * The pool at a glance: the IDE at the centre, each warm session on a ring.
- * Busy sessions glow in the colour of the IDE service using them, with work
- * flowing along their link; warming sessions spin up; retiring ones fade.
+ * One kind of CLI capacity (IDE pool or agent pool): a coloured frame with its
+ * tag, plain-language purpose, live counts and, when resources hold it back,
+ * why and what to do. The session chips are passed in as children.
  */
-export function MetasessionPoolMap({ pool, health, onSelect }: {
-  pool: MetaPoolStat;
-  health?: MetaHealth;
-  onSelect: (sessionId: string) => void;
+export function MetasessionLane({ lane, stats, children }: {
+  lane: 'ide' | 'agent';
+  stats: LaneStats;
+  children: ReactNode;
 }) {
-  const size = 300;
-  const center = size / 2;
-  const radius = pool.sessions.length > 8 ? 112 : 98;
-  const points = ringLayout(pool.sessions.length, radius, center, center);
-  const services = useMemo(() => {
-    const names = new Map<string, number>();
-    for (const session of pool.sessions) {
-      if (session.live) {
-        const name = serviceName(session.live.purpose, session.live.label);
-        names.set(name, (names.get(name) ?? 0) + 1);
-      }
-    }
-    return [...names.entries()];
-  }, [pool.sessions]);
+  const info = LANE_INFO[lane];
+  const active = stats.sessions.filter((session) => !session.retiring);
+  const warming = active.filter((session) => session.state === 'warming').length;
+  const limit = stats.capacityLimit;
   return (
-    <div className={`mh-map${health ? ` mh-map-${health.state}` : ''}`}>
-      <svg viewBox={`0 0 ${size} ${size}`} role="group"
-        aria-label={`${pool.live} metasessions: ${pool.busy} busy, ${pool.idle} idle${pool.held ? ', paused for recovery' : ''}`}>
-        <circle className="mh-ring" cx={center} cy={center} r={radius} />
-        {pool.sessions.map((session, index) => {
-          const point = points[index]!;
-          const busy = session.state === 'busy' && session.live;
-          const hue = busy ? serviceHue(serviceName(session.live!.purpose, session.live!.label)) : 0;
-          return busy ? (
-            <line key={`link-${session.id}`} className="mh-link" x1={center} y1={center} x2={point.x} y2={point.y}
-              style={{ stroke: `hsl(${hue} 70% 55%)` }} />
-          ) : null;
-        })}
-        <g className={`mh-core${pool.held ? ' is-held' : ''}`}>
-          <circle cx={center} cy={center} r={30} />
-          <text x={center} y={center - 2} textAnchor="middle">IDE</text>
-          <text className="mh-core-sub" x={center} y={center + 12} textAnchor="middle">{pool.served} served</text>
-        </g>
-        {pool.sessions.map((session, index) => {
-          const point = points[index]!;
-          const live = session.live;
-          const hue = live ? serviceHue(serviceName(live.purpose, live.label)) : undefined;
-          return (
-            <g key={session.id} className={`mh-node mh-node-${session.state}${session.retiring ? ' is-retiring' : ''}`}
-              transform={`translate(${point.x} ${point.y})`} role="button" tabIndex={0}
-              aria-label={`Metasession ${session.id}, ${session.state}${live ? `, serving ${serviceName(live.purpose, live.label)}` : ''}`}
-              onClick={() => onSelect(session.id)}
-              onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(session.id); } }}
-              style={hue === undefined ? undefined : { ['--node-hue' as string]: String(hue) }}>
-              <circle className="mh-node-halo" r={17} />
-              <circle className="mh-node-body" r={12} />
-              <text y={4} textAnchor="middle">{session.id}</text>
-            </g>
-          );
-        })}
-      </svg>
-      {services.length > 0 && (
-        <ul className="mh-map-legend" aria-label="Services using metasessions now">
-          {services.map(([name, count]) => (
-            <li key={name}><i style={{ background: `hsl(${serviceHue(name)} 70% 55%)` }} />{name}{count > 1 ? ` ×${count}` : ''}</li>
-          ))}
-        </ul>
+    <section className={`mh-lane mh-lane-${lane}`} aria-label={info.title}>
+      <header className="mh-lane-head">
+        <span className="mh-lane-tag">{info.tag}</span>
+        <strong className="mh-lane-title">{info.title}</strong>
+        <span className="mh-lane-counts">
+          <span><b>{stats.busy}</b> busy</span>
+          <span><b>{stats.idle}</b> idle</span>
+          {warming > 0 && <span><b>{warming}</b> starting</span>}
+          <span><b>{active.length}</b>/{stats.size} {lane === 'agent' ? 'max' : 'reserved'}</span>
+          {(stats.waiting ?? 0) > 0 && <span><b>{stats.waiting}</b> queued</span>}
+        </span>
+      </header>
+      <p className="mh-lane-desc">{info.description}</p>
+      {limit && (
+        <div className="mh-lane-limit" role="alert">
+          <strong>Running {active.length} of {stats.size}: not enough resources to add more.</strong>
+          <span>{limit.reason}</span>
+          <ul>{limit.actions.map((action) => <li key={action}>{action}</li>)}</ul>
+        </div>
       )}
-    </div>
+      {children}
+    </section>
   );
 }
 
+/** CLI processes outside the warm pools, so every consumer of the machine is visible. */
+export function MetasessionOtherCli({ otherCli }: { otherCli: NonNullable<MetaPoolsStatus['otherCli']> }) {
+  const info = LANE_INFO.other;
+  return (
+    <section className="mh-lane mh-lane-other" aria-label={info.title}>
+      <header className="mh-lane-head">
+        <span className="mh-lane-tag">{info.tag}</span>
+        <strong className="mh-lane-title">{info.title}</strong>
+        <span className="mh-lane-counts">
+          <span><b>{otherCli.interactive}</b> interactive terminal{otherCli.interactive === 1 ? '' : 's'}</span>
+          <span><b>{otherCli.headless}</b> one-shot run{otherCli.headless === 1 ? '' : 's'}</span>
+        </span>
+      </header>
+      <p className="mh-lane-desc">{info.description}</p>
+    </section>
+  );
+}
+
+/** Colour key: what each lane colour and each status dot means. */
+export function MetasessionLaneLegend({ reserved, other }: { reserved: boolean; other: boolean }) {
+  return (
+    <div className="mh-lane-legend" role="note" aria-label="Metasession colour key">
+      {reserved && <span className="mh-key mh-key-ide"><i />{LANE_INFO.ide.title}</span>}
+      <span className="mh-key mh-key-agent"><i />{LANE_INFO.agent.title}</span>
+      {other && <span className="mh-key mh-key-other"><i />{LANE_INFO.other.title}</span>}
+      <span className="mh-key-sep" aria-hidden="true" />
+      <span className="mh-key"><i className="metasession-chip-dot metasession-dot-idle" />idle</span>
+      <span className="mh-key"><i className="metasession-chip-dot metasession-dot-busy" />busy</span>
+      <span className="mh-key"><i className="metasession-chip-dot metasession-dot-warming" />starting</span>
+      <span className="metapool-legend-hint">Click a session for live details</span>
+    </div>
+  );
+}
 const WINDOWS: Array<{ hours: number; label: string }> = [
   { hours: 24, label: '24 h' }, { hours: 168, label: '7 days' }, { hours: 720, label: '30 days' },
 ];

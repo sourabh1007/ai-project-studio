@@ -7,8 +7,8 @@ import { clearToasts, getToasts } from '../../lib/toasts.js';
 import { OPEN_METASESSIONS_EVENT } from '../../lib/metasession-view.js';
 import { resetMetasessionHealth, useMetasessionHealthAlerts } from '../../hooks/use-metasession-health.js';
 import {
-  CliLoginModal, MetasessionCapacityChart, MetasessionHealthBanner, MetasessionHealthPanel, MetasessionPoolMap,
-  MetasessionUsagePanel,
+  CliLoginModal, MetasessionCapacityChart, MetasessionHealthBanner, MetasessionHealthPanel, MetasessionLane,
+  MetasessionLaneLegend, MetasessionOtherCli, MetasessionUsagePanel,
 } from './metasession-health.js';
 
 afterEach(() => {
@@ -33,7 +33,7 @@ function api(overrides: Partial<ApiClient> = {}) {
     recoverMetaPool: vi.fn().mockResolvedValue(pools(health({ state: 'recovering' }))),
     restartMetaPool: vi.fn().mockResolvedValue(pools()),
     setMetaCredentialSource: vi.fn().mockResolvedValue(pools()),
-    getMetaPools: vi.fn().mockResolvedValue(pools(health())),
+    getMetaPoolsSummary: vi.fn().mockResolvedValue(pools(health())),
     getMetaUsage: vi.fn().mockResolvedValue({
       hours: 24, totals: { turns: 3, failed: 1, running: 0, warm: 2, cold: 1, inputTokens: 1500, outputTokens: 100, credits: 2.5 },
       services: [
@@ -112,28 +112,46 @@ describe('CliLoginModal', () => {
   });
 });
 
-describe('MetasessionPoolMap', () => {
-  it('shows sessions around the IDE, colours busy ones by service and opens details', () => {
-    const pool: MetaPoolStat = {
-      size: 3, suggestedSize: 3, live: 3, idle: 1, busy: 1, ready: true, served: 7, held: true,
-      sessions: [
-        { id: 's1', state: 'idle', served: 3, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [] },
-        { id: 's2', state: 'busy', served: 4, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [],
-          live: { purpose: 'general', label: 'Review board · security', prompt: 'p', response: '', startedAt: 0 } },
-        { id: 's3', state: 'warming', served: 0, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [], retiring: true },
-      ],
-    };
-    const onSelect = vi.fn();
-    render(<MetasessionPoolMap pool={pool} health={health({ state: 'recovering' })} onSelect={onSelect} />);
-    expect(screen.getByRole('group', { name: '3 metasessions: 1 busy, 1 idle, paused for recovery' })).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Services using metasessions now' })).toHaveTextContent('Review board');
-    fireEvent.click(screen.getByRole('button', { name: 'Metasession s2, busy, serving Review board' }));
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Metasession s1, idle' }), { key: 'Enter' });
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Metasession s1, idle' }), { key: 'Tab' });
-    expect(onSelect.mock.calls).toEqual([['s2'], ['s1']]);
+describe('metasession lanes', () => {
+  const session = (id: string, extra: Partial<MetaPoolStat['sessions'][number]> = {}) => ({
+    id, state: 'idle' as const, served: 0, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [], ...extra,
+  });
+
+  it('labels each lane with its tag, purpose and live counts', () => {
+    const stats = { size: 3, live: 3, idle: 1, busy: 1, waiting: 2,
+      sessions: [session('ide1'), session('ide2', { state: 'busy' }), session('ide3', { state: 'warming' }), session('ide4', { retiring: true })] };
+    render(<MetasessionLane lane="ide" stats={stats}><span>chips</span></MetasessionLane>);
+    const lane = screen.getByRole('region', { name: 'IDE pool' });
+    expect(lane).toHaveTextContent('IDE');
+    expect(lane).toHaveTextContent('1 busy1 idle1 starting3/3 reserved2 queued');
+    expect(lane).toHaveTextContent('Reserved for IDE background jobs');
+    expect(lane).toHaveTextContent('chips');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('explains when resources hold the agent pool below its maximum and what to do', () => {
+    render(<MetasessionLane lane="agent" stats={{ size: 10, live: 4, idle: 4, busy: 0, sessions: [session('s1')],
+      capacityLimit: { kind: 'memory', reason: 'Only 900 MB free.', actions: ['Close other apps.', 'Lower the limit.'], since: 0 } }}>
+      {null}
+    </MetasessionLane>);
+    expect(screen.getByRole('region', { name: 'Agent pool' })).toHaveTextContent('1/10 max');
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Running 1 of 10: not enough resources to add more.');
+    expect(alert).toHaveTextContent('Only 900 MB free.');
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Close other apps.', 'Lower the limit.']);
+  });
+
+  it('counts other CLI processes and keys every colour', () => {
+    const { rerender } = render(<MetasessionOtherCli otherCli={{ interactive: 1, headless: 2 }} />);
+    expect(screen.getByRole('region', { name: 'Other CLI' })).toHaveTextContent('1 interactive terminal2 one-shot runs');
+    rerender(<MetasessionOtherCli otherCli={{ interactive: 3, headless: 1 }} />);
+    expect(screen.getByRole('region', { name: 'Other CLI' })).toHaveTextContent('3 interactive terminals1 one-shot run');
+    rerender(<MetasessionLaneLegend reserved other />);
+    expect(screen.getByRole('note', { name: 'Metasession colour key' })).toHaveTextContent('IDE poolAgent poolOther CLIidlebusystarting');
+    rerender(<MetasessionLaneLegend reserved={false} other={false} />);
+    expect(screen.getByRole('note', { name: 'Metasession colour key' })).not.toHaveTextContent('IDE pool');
   });
 });
-
 describe('usage and capacity', () => {
   it('draws usage per service, switching measure and window', async () => {
     const client = api();
@@ -173,7 +191,7 @@ describe('shared metasession health', () => {
 
   it('alerts once when metasessions need the user, opens Settings from the alert, and announces recovery', async () => {
     let current = pools(health());
-    const client = api({ getMetaPools: vi.fn(async () => current) as never });
+    const client = api({ getMetaPoolsSummary: vi.fn(async () => current) as never });
     const opened = vi.fn();
     window.addEventListener(OPEN_METASESSIONS_EVENT, opened);
     render(<ApiProvider value={client}><Alerts /></ApiProvider>);
@@ -192,25 +210,25 @@ describe('shared metasession health', () => {
   });
 
   it('keeps the last health when a poll fails and skips polls while hidden', async () => {
-    const getMetaPools = vi.fn().mockResolvedValueOnce(pools(health())).mockRejectedValue(new Error('offline'));
-    render(<ApiProvider value={api({ getMetaPools: getMetaPools as never })}><MetasessionHealthBanner /></ApiProvider>);
+    const getMetaPoolsSummary = vi.fn().mockResolvedValueOnce(pools(health())).mockRejectedValue(new Error('offline'));
+    render(<ApiProvider value={api({ getMetaPoolsSummary: getMetaPoolsSummary as never })}><MetasessionHealthBanner /></ApiProvider>);
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     const { refreshMetasessionHealth } = await import('../../hooks/use-metasession-health.js');
     await act(async () => { await refreshMetasessionHealth(); });
     expect(screen.getByRole('alert')).toBeInTheDocument();
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-    const calls = getMetaPools.mock.calls.length;
+    const calls = getMetaPoolsSummary.mock.calls.length;
     await act(async () => { await refreshMetasessionHealth(); });
-    expect(getMetaPools).toHaveBeenCalledTimes(calls);
+    expect(getMetaPoolsSummary).toHaveBeenCalledTimes(calls);
     hidden.mockRestore();
   });
 
   it('ignores a slow older poll that answers after a newer one', async () => {
     let answerFirst!: (status: MetaPoolsStatus) => void;
-    const getMetaPools = vi.fn()
+    const getMetaPoolsSummary = vi.fn()
       .mockReturnValueOnce(new Promise<MetaPoolsStatus>((resolve) => { answerFirst = resolve; }))
       .mockResolvedValue(pools(health({ state: 'healthy', actions: [], message: 'Metasessions are working.' })));
-    render(<ApiProvider value={api({ getMetaPools: getMetaPools as never })}><MetasessionHealthBanner /></ApiProvider>);
+    render(<ApiProvider value={api({ getMetaPoolsSummary: getMetaPoolsSummary as never })}><MetasessionHealthBanner /></ApiProvider>);
     const { refreshMetasessionHealth } = await import('../../hooks/use-metasession-health.js');
     await act(async () => { await refreshMetasessionHealth(); });
     await act(async () => { answerFirst(pools(health())); });

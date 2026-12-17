@@ -36,7 +36,7 @@ export interface AcpTurnPool {
       onExecutionPhase?: (phase: 'admission' | 'preparing' | 'dispatched') => void;
       signal?: AbortSignal;
     },
-    context?: { purpose?: string; label?: string; operationId?: string },
+    context?: { purpose?: string; label?: string; operationId?: string; agentId?: string },
   ): Promise<AcpTurnResult>;
 }
 
@@ -119,7 +119,8 @@ export function createAcpMetaRunner(
           }),
           signal: request.signal,
         },
-        { purpose: request.purpose ?? deps.purpose, label: request.label, operationId: request.operationId },
+        { purpose: request.purpose ?? deps.purpose, label: request.label, operationId: request.operationId,
+          ...(request.correlation?.agentId ? { agentId: request.correlation.agentId } : {}) },
         );
       } catch (error) {
         phase?.('failed');

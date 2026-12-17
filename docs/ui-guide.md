@@ -1155,9 +1155,13 @@ not CPU, memory or inferred failure health; opening the popup starts no AI work.
   - **IDE GitHub sign-in (gh token)**.
   - **The CLI's own sign-in**.
 - **Recent incidents** lists what failed, what recovery tried for each source, and how it ended.
-- **Pool map:** an animated view that places the IDE at the centre and each session on a ring.
-  - Busy sessions pulse in the colour of the service using them, with work flowing along their link. Warming sessions spin; retiring ones fade.
-  - A dashed, turning core means new work is held while recovery verifies sessions.
+- **Lanes:** every CLI process is grouped by who owns it, with a coloured frame, a tag and a one-line purpose:
+  - **IDE pool** (teal, `IDE`): reserved sessions for IDE background jobs such as summaries, tracking and health checks. Agents never use them.
+  - **Agent pool** (violet, `AGENT`): sessions used by Review Board, Bug Bash and New Task. The configured size is a maximum. When memory, CPU or process slots are short, the lane says how many sessions are running, why no more can start, and what to do (free memory, raise `maxWarmProcesses` or lower the limit). Held-back slots read **Held back: not enough resources**.
+  - **Other CLI** (slate, `CLI`): counts of interactive terminals and one-shot CLI runs.
+  - Each session chip shows its lane tag, a state dot (green idle, blue busy, amber starting) and what it is doing now (for example **Review Board · security** or **Session summary**). **Paused while recovery verifies sessions** appears while new work is held.
+  - Replaced-session notices disappear two minutes after the event.
+- **Limits:** **Agent pool maximum**, **IDE pool sessions** (0 to 4; 0 makes IDE jobs share the agent pool) and **Memory per session (MB)** apply live on save. Creating an IDE pool where none was running needs a restart, and the confirmation says so. The status-bar model popover shows the IDE pool (live / reserved) next to the agent pool (live / max).
   - Click a session for details. The detail popup also offers **Recycle session** (after its turn when busy) and **Stop turn** (cancels the running turn and replaces the session).
 - **Capacity over time:** stacks busy, idle and warming sessions, with the queue as a dashed line.
 - **Usage by service:** animated bars for turns, tokens or credits per IDE service (Review board, PR review, Repo insights, …) over 24 h, 7 days or 30 days, with warm/cold/failed counts and average duration.

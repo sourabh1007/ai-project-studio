@@ -71,7 +71,85 @@ class FakeClient implements PooledClient {
 const flush = () => new Promise((r) => setImmediate(r));
 const refused = () => new AcpRequestError('refused', { method: 'session/new', allowFallbackToCold: true });
 
+describe('lanes and resource-gated growth', () => {
+  it('stays below its ceiling while resources refuse growth, explains why, and grows once they allow it', async () => {
+    let allow = false;
+    let now = 1_000;
+    const created: FakeClient[] = [];
+    const pool = new MetaSessionPool({
+      size: 3, lane: 'ide', idPrefix: 'ide', now: () => now,
+      createClient: () => { const client = new FakeClient(); created.push(client); return client; },
+      canGrow: () => (allow || created.length === 0 ? { ok: true }
+        : { ok: false, kind: 'memory', reason: 'Low memory.', actions: ['Close apps.'] }),
+    });
+    try {
+      await pool.start();
+      await flush();
+      expect(pool.lane).toBe('ide');
+      expect(created).toHaveLength(1);
+      expect(pool.stats()).toMatchObject({ lane: 'ide', live: 1, size: 3,
+        capacityLimit: { kind: 'memory', reason: 'Low memory.', actions: ['Close apps.'], since: 1_000 } });
+      expect(pool.stats().sessions[0].id).toBe('ide1');
+      now = 2_000;
+      pool.reevaluate();
+      await flush();
+      expect(pool.stats().capacityLimit?.since).toBe(1_000);
+      allow = true;
+      pool.reevaluate();
+      await flush();
+      await flush();
+      expect(created).toHaveLength(3);
+      expect(pool.stats().capacityLimit).toBeUndefined();
+    } finally { pool.close(); }
+  });
+
+  it('records which agent a turn served', async () => {
+    const pool = new MetaSessionPool({ size: 1, createClient: () => new FakeClient({
+      run: () => new Promise((resolve) => setTimeout(() => resolve({ text: 'ok', sessionId: 's', stopReason: 'end_turn', usage: null }), 5)),
+    }) });
+    try {
+      await pool.start();
+      const turn = pool.run({ prompt: 'p' }, { purpose: 'general', agentId: 'review-board' });
+      await flush();
+      expect(pool.stats().sessions[0].live).toMatchObject({ agentId: 'review-board' });
+      await turn;
+      expect(pool.stats().sessions[0].history[0]).toMatchObject({ agentId: 'review-board' });
+      await pool.run({ prompt: 'q' });
+      expect(pool.stats().sessions[0].history[1].agentId).toBeUndefined();
+    } finally { pool.close(); }
+  });
+});
+
 describe('warm session retirement', () => {
+  it('replaces a session with a fresh process after its turn limit, and keeps it when unlimited', async () => {
+    const created: FakeClient[] = [];
+    const pool = new MetaSessionPool({ size: 1, maxTurnsPerSession: 2, createClient: () => {
+      const client = new FakeClient();
+      created.push(client);
+      return client;
+    } });
+    try {
+      await pool.start();
+      await pool.run({ prompt: 'a' });
+      expect(created).toHaveLength(1);
+      expect(pool.stats().waiting).toBe(0);
+      await pool.run({ prompt: 'b' });
+      await flush();
+      expect(created).toHaveLength(2);
+      expect(created[0].killed).toBe(1);
+      expect(pool.stats().lastRetirement).toMatchObject({ sessionId: 's1', reason: 'Served 2 turns; replaced with a fresh session.' });
+      await pool.run({ prompt: 'c' });
+      expect(created[1].turns).toHaveLength(1);
+    } finally { pool.close(); }
+    const unlimited: FakeClient[] = [];
+    const keep = new MetaSessionPool({ size: 1, createClient: () => { const c = new FakeClient(); unlimited.push(c); return c; } });
+    try {
+      await keep.start();
+      for (const prompt of ['a', 'b', 'c']) await keep.run({ prompt });
+      expect(unlimited).toHaveLength(1);
+    } finally { keep.close(); }
+  });
+
   it('replaces a worker that keeps failing, or whose process broke, and says why', async () => {
     const retired: unknown[] = [];
     const turnFailures: string[] = [];
@@ -1417,6 +1495,8 @@ describe('MetaSessionPool', () => {
       sessions: [],
       generation: 0,
       held: false,
+      waiting: 0,
+      lane: 'agent',
     });
     await pool.start();
     expect(pool.ready).toBe(true);

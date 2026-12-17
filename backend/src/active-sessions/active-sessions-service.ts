@@ -22,7 +22,7 @@ export function createActiveSessionsService(deps: ActiveSessionsDeps): ActiveSes
   };
   function read() {
     const pools = deps.pools();
-    const warm = pools.pool?.sessions ?? [];
+    const warm = [...(pools.reserved?.sessions ?? []), ...(pools.pool?.sessions ?? [])];
     const entries: ActiveSessionEntry[] = [];
     const pooledSessions = new Set<string>();
     for (const session of warm) {
@@ -68,7 +68,7 @@ export function createActiveSessionsService(deps: ActiveSessionsDeps): ActiveSes
       const { entries, pools } = read();
       const entry = entries.find((item) => item.id === id) ?? null;
       const warmId = id.startsWith('warm:') ? id.slice(5) : null;
-      const warm = pools.pool?.sessions.find((item) => item.id === warmId);
+      const warm = [...(pools.reserved?.sessions ?? []), ...(pools.pool?.sessions ?? [])].find((item) => item.id === warmId);
       const operationId = entry?.operationId ?? (warmId ? lastWarmOperation.get(warmId) : undefined);
       const operation = operationId ? deps.tracker.get(operationId)
         : id.startsWith('session:') ? deps.tracker.bySession(id.slice(8)) : undefined;

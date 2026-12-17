@@ -22,6 +22,11 @@ import type { ReviewContextDiscovery, ReviewContextDiscoveryPort, ReviewContextP
 import { applyDiscoveredReviewContext } from './review-context-discovery.js';
 import { createFindingEvent, managedReviewFindings, parseFindingAction, parseReviewOptions, possibleReviewDuplicates, reviewFingerprint, validateRunAnalysis, validateRunFindings, validateRunRequirements } from './review-run.js';
 import { fitSerializedReviewContext } from './review-context-budget.js';
+
+/** Captured context never shrinks below this, even when the base prompt is large. */
+export const MIN_REVIEW_CONTEXT_CHARS = 40_000;
+/** Room for the fixed instructions wrapped around the captured context. */
+export const PROMPT_FRAMING_RESERVE_CHARS = 2_000;
 import { buildReviewRequirementMatrix, buildReviewSynthesis } from './review-context.js';
 import type { PrReview } from '../pr-review/pr-review-contract.js';
 import { reviewEvidenceRevision } from '../pr-review/pr-review-contract.js';
@@ -815,9 +820,15 @@ export function createReviewBoardService(
       if (run) {
         const skills = run.context.skills.filter((skill) =>
           skill.perspectiveIds.length === 0 || skill.perspectiveIds.includes(perspectiveId));
+        // One budget for the whole prompt: the guidance, board, PR description and
+        // existing discussion are already in `promptWithDiscussion`, so the captured
+        // context only gets what is left. Capping the context alone let prompts reach
+        // 330K-780K chars, holding a warm session for 3-5 minutes (or timing it out).
+        const contextBudget = Math.max(MIN_REVIEW_CONTEXT_CHARS,
+          deps.config.maxPromptContextChars - promptWithDiscussion.length - PROMPT_FRAMING_RESERVE_CHARS);
         const { fitted, serialized } = fitSerializedReviewContext(run.context.evidence,
           skills.map((skill) => ({ id: skill.id, name: skill.name, source: skill.source, content: skill.content })),
-          deps.config.maxPromptContextChars,
+          contextBudget,
           (candidate) => JSON.stringify({ evidence: candidate.evidence, businessRequirements: run.context.businessRequirements,
             requirements: run.context.requirements,
             externalContextNotPinnedCodeProof: run.context.resources,

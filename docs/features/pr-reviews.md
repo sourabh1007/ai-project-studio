@@ -93,11 +93,16 @@ Preparing a review pins the PR head and the live target-branch commit in the
 review worktree. When that target commit is not available locally, Studio
 fetches it by SHA; if the server refuses unadvertised commits (common on Azure
 Repos), it fetches the target branch's objects instead. Refs, the checkout and
-local files are never changed. Each perspective's captured context is capped
-after JSON serialization by `reviewBoard.maxPromptContextChars` (240,000
-characters, roughly 60K tokens, by default), because perspectives run in
-parallel. Over budget, full file contents go first, then diffs of the remaining
-files, and every omission is stated in the prompt and the activity log.
+local files are never changed. Each perspective's **whole prompt** is capped by
+`reviewBoard.maxPromptContextChars` (240,000 characters, roughly 60K tokens, by
+default), because perspectives run in parallel on warm metasessions. The
+guidance, board, PR description and existing discussion come first; the captured
+context, measured after JSON serialization, gets the remaining budget, but never
+less than 40,000 characters. Over budget, full file contents go first, then diffs
+of the remaining files, and every omission is stated in the prompt and the
+activity log. Previously only the context was capped, so prompts reached
+330K–780K characters: each lens held a warm session for 3–5 minutes or timed out,
+and the rest of the review waited with every session busy.
 
 **Review skills** groups frozen repository guidance, IDE skills and shared
 context, with source revisions, instructions and related comments. Overview

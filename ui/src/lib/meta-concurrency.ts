@@ -17,8 +17,12 @@ import type { MetaPoolsStatus } from './types.js';
  * app stays responsive while a large parallel pass (e.g. the review board) runs.
  */
 const BROWSER_ORIGIN_CONNECTION_LIMIT = 6;
-/** Connections kept free for the UI: the live usage-stream SSE + one GET slot. */
-const RESERVED_CONNECTIONS = 2;
+/**
+ * Connections kept out of the AI lane: the single shared usage-stream SSE plus
+ * two slots that quick control-plane reads (Settings, /config, /meta/pools)
+ * can always use. Every long-lived request shares this lane (api.ts).
+ */
+const RESERVED_CONNECTIONS = 3;
 export const MAX_PARALLEL_META_TURNS =
   BROWSER_ORIGIN_CONNECTION_LIMIT - RESERVED_CONNECTIONS;
 

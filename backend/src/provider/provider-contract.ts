@@ -86,6 +86,19 @@ export interface SessionSpec {
    * prompt, so they return fast and can never wedge waiting on a tool.
    */
   noTools?: boolean;
+  /**
+   * App-owned MCP servers this headless/warm session must never load (e.g. the
+   * Studio's own bridge). Applied under every MCP policy: suppressing our own
+   * server bypasses no native trust policy, and each ACP session would
+   * otherwise start — and never stop — another copy of it.
+   */
+  suppressMcpServers?: readonly string[];
+  /**
+   * Load no MCP servers at all (provider-native best effort). Set for
+   * tool-free metasessions: they cannot call MCP tools, yet loading servers
+   * per turn leaked processes and opened repeated browser sign-ins.
+   */
+  mcpFree?: boolean;
 }
 
 /** Streaming events emitted while a session runs. */

@@ -130,6 +130,8 @@ export interface TerminalManager {
   get(sessionId: string): TerminalSession | undefined;
   /** The directory a live session's CLI was started in; undefined when not running. */
   cwdOf?(sessionId: string): string | undefined;
+  /** Interactive CLI terminals running right now. */
+  liveCount?(): number;
   /** Follows replacements; null means reconnecting, or failed when flagged. */
   onTerminal(
     sessionId: string,
@@ -1160,6 +1162,7 @@ export function createTerminalManager(
     relaunch,
     get: (sessionId) => sessions.get(sessionId),
     cwdOf: (sessionId) => (sessions.has(sessionId) ? launchCwds.get(sessionId) : undefined),
+    liveCount: () => sessions.size,
     onTerminal(sessionId, listener) {
       let set = listeners.get(sessionId);
       if (!set) {

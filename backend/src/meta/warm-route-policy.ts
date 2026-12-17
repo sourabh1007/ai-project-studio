@@ -10,6 +10,20 @@ export function metaFanOutCapacity(transport: 'acp' | undefined, liveWarmSession
   return transport === 'acp' && !starting ? liveWarmSessions : configuredSize;
 }
 
+/**
+ * How many warm sessions a bulk fan-out (the Review Board) may hold at once
+ * without starving other AI work. It always leaves about a fifth of the pool
+ * (at least one session) free, and gives up one more slot for every other
+ * request currently waiting for a session. Width is re-read before each
+ * dispatch, so the review slows down while the IDE is busy and speeds up
+ * again when it is idle. Never below 1, so the review always progresses.
+ */
+export function yieldingFanOutWidth(capacity: number, waiting: number): number {
+  if (capacity <= 1) return 1;
+  const reserve = Math.max(1, Math.ceil(capacity / 5));
+  return Math.max(1, capacity - reserve - Math.max(0, waiting));
+}
+
 export function warmPoolAvailability(input: {
   enabled: boolean;
   providerId: string;

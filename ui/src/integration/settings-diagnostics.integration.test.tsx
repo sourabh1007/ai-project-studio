@@ -134,7 +134,7 @@ describe('Settings renderer journeys', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'AI & tools' }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Metasession' }));
     expect(await screen.findByRole('checkbox', { name: 'Keep metasessions warm' })).toBeChecked();
-    expect(screen.getByRole('spinbutton', { name: 'Parallel metasessions' })).toHaveValue(15);
+    expect(screen.getByRole('spinbutton', { name: 'Agent pool maximum' })).toHaveValue(15);
     expect(screen.queryByText(/Headless process budget:/)).toBeNull();
     expect(screen.queryByText('Provider and model', { selector: 'summary' })).toBeNull();
     fireEvent.click(screen.getByText('Advanced: credentials, worker status & model', { selector: 'summary' }));

@@ -63,19 +63,60 @@ silently substituted Copilot provider. Keep Agency's headless policy `native`;
 isolated overlays still fail closed. Prewarming can initialize native MCP
 servers or require user sign-in; Studio never answers authentication for you.
 
-Workers initialize both ACP and a native session before becoming idle.
-`meta.warmPool.size = 10` maintains ten initialized workers, with unhealthy
-workers retired and replaced. Shared process admission can block filling a
-target; Settings reports that condition without rewriting the target or
-pretending fewer workers are ready. Idle/busy/warming states are measured.
+**Tool-free metasessions start no MCP servers.** Warm workers and cold `noTools`
+turns cannot call MCP tools, so `provider/tool-free-mcp.ts` marks their spec
+`mcpFree`. Copilot then adds `--disable-builtin-mcps` and `--disable-mcp-server`
+for every configured server (including Studio's own bridge). Agency
+additionally adds `--no-default-mcps --no-config-plugins`. This applies under
+every MCP policy. Before this, the CLI started each configured server again for
+every ACP session on a warm worker and never stopped the old copies, which
+leaked one process per server per turn (hundreds of `studio-mcp-server.js`
+processes) and opened a Microsoft sign-in page for each authenticated server.
+Metasessions that use tools keep their native MCP configuration.
+`meta.warmPool.maxTurnsPerSession` (default **20**, 0 = off) also replaces a warm
+worker with a fresh process after that many turns, bounding anything else a CLI
+accumulates per session.
 
-The shared pool's workers are tool-free so strict Review Board turns use warm
+Workers initialize both ACP and a native session before becoming idle.
+
+Warm workers live in two separate pools so the IDE and agents never compete:
+
+- **IDE pool** (`meta.warmPool.reservedSize`, default **2**, 0 to 4; ids
+  `ide1`, `ide2`, …) serves IDE background jobs: summaries, planner tracking,
+  context merges, repository insights, settings and prompt helpers, and
+  recovery's health probe. It is never retired for idling and is the last to be
+  shed in a memory crunch. With a size of 0, IDE work shares the agent pool.
+- **Agent pool** (`meta.warmPool.size`; ids `s1`, `s2`, …) serves agent work:
+  any request correlated to an agent run (Review Board, Bug Bash, New Task) and
+  every warm-only review. `metaLaneOf` in `pooled-meta-runner.ts` routes
+  requests, and `createLaneRoutedMetaRunner` gives each lane its own queue.
+
+`meta.warmPool.size` is a **maximum**, not a guarantee. Before each new agent
+session, `evaluateAgentGrowth` (`meta/agent-capacity.ts`) checks:
+
+- that the warm process slots still unused by the IDE reserve can take it;
+- that free memory, minus `meta.warmPool.sessionMemoryMb` (default **400**) for
+  this session and each one still starting, stays above the shared reserve;
+- that the CPU is not saturated.
+
+When a check fails, the pool stays below its maximum and reports
+`capacityLimit` (kind, reason and suggested actions), which Settings shows on
+the agent lane. Pools re-check every 2 s, so they grow again once resources
+free up. Settings saves `size`, `reservedSize` and `sessionMemoryMb` and applies them live through `POST /meta/pools/resize` (an IDE pool absent at startup is created on restart; a reserve resized to 0 routes IDE work to the agent pool). When memory drops below the reserve, agent sessions are shed one at a
+time before IDE sessions. Unhealthy workers are retired and replaced.
+Idle/busy/warming states are measured.
+
+Both pools' workers are tool-free so strict Review Board turns use warm
 capacity without weakening no-tools rules. Tool-required agents keep their
 native cold path. Fresh native sessions isolate review turns and working
 directories; concrete review models are applied over ACP before dispatch.
-Warm-enabled Review Board runs use all ready workers, including manifest-backed
-runs previously capped at two perspectives. Ten ready workers permit ten
-parallel perspectives; other requests share the bounded fair lease queue.
+Warm-enabled Review Board runs yield capacity to other work: a review fans out
+across the ready agent-pool workers minus a reserve of about 20% (at least one worker),
+and narrows by one perspective for every other agent request waiting on the pool.
+It never drops below one perspective, and the width is re-read before each
+dispatch, so a review slows down while other metasession work needs slots
+and speeds back up when they finish. Ten ready workers permit eight parallel
+perspectives when idle; other requests share the bounded fair lease queue.
 Reviews requested during startup queue at the saved capacity and wait for
 initialization, rather than locking the entire review to the first ready worker.
 Strict warm reviews wait for startup/leases and retry on warm workers, not

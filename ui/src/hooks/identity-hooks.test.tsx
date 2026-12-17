@@ -17,7 +17,7 @@ const api = vi.hoisted(() => ({
   getAzureAvatar: vi.fn(),
   getProviderBootstrap: vi.fn(),
   getGithubStatus: vi.fn(),
-  getMetaPools: vi.fn(),
+  getMetaPoolsSummary: vi.fn(),
 }));
 let client: Record<string, unknown> = api;
 vi.mock('../app/api-context.js', () => ({ useApi: () => client }));
@@ -168,7 +168,7 @@ describe('useMetasessionHealth', () => {
 
   it('alerts when metasessions need action and when they recover', async () => {
     vi.mocked(notify).mockClear();
-    api.getMetaPools.mockResolvedValue({ health: { state: 'needs-action', message: 'Sign in' }, availability: { providerId: 'copilot' } });
+    api.getMetaPoolsSummary.mockResolvedValue({ health: { state: 'needs-action', message: 'Sign in' }, availability: { providerId: 'copilot' } });
     const { result } = renderHook(() => { useMetasessionHealthAlerts(); return useMetasessionHealth(); });
     await waitFor(() => expect(result.current.providerId).toBe('copilot'));
     const opened = vi.fn();
@@ -177,7 +177,7 @@ describe('useMetasessionHealth', () => {
     alert.action.onSelect();
     expect(opened).toHaveBeenCalled();
     window.removeEventListener(OPEN_METASESSIONS_EVENT, opened);
-    api.getMetaPools.mockResolvedValue({ health: { state: 'healthy', message: 'OK' } });
+    api.getMetaPoolsSummary.mockResolvedValue({ health: { state: 'healthy', message: 'OK' } });
     await act(async () => { await refreshMetasessionHealth(); });
     expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'success', title: 'Metasessions recovered' }));
     expect(result.current.providerId).toBeUndefined();
@@ -188,13 +188,13 @@ describe('useMetasessionHealth', () => {
 
   it('skips polling while hidden or without a client and ignores failed or superseded polls', async () => {
     await refreshMetasessionHealth();
-    expect(api.getMetaPools).not.toHaveBeenCalled();
+    expect(api.getMetaPoolsSummary).not.toHaveBeenCalled();
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     const { result, unmount } = renderHook(() => useMetasessionHealth());
-    expect(api.getMetaPools).not.toHaveBeenCalled();
+    expect(api.getMetaPoolsSummary).not.toHaveBeenCalled();
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     let first!: (value: unknown) => void;
-    api.getMetaPools.mockReturnValueOnce(new Promise((r) => { first = r; }))
+    api.getMetaPoolsSummary.mockReturnValueOnce(new Promise((r) => { first = r; }))
       .mockResolvedValueOnce({ health: { state: 'healthy', message: 'new' } })
       .mockRejectedValueOnce(new Error('down'));
     const stale = refreshMetasessionHealth();

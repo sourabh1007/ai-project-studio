@@ -56,8 +56,31 @@ export const metaConfigSchema = z.object({
     demandWindowMs: z.number().int().positive(),
     /** Upper bound for a telemetry-suggested warm size. */
     maxSuggestedSize: z.number().int().positive(),
-    /** How many warm sessions the pool keeps ready. */
+    /**
+     * Most warm sessions the agent pool may keep ready. A ceiling, not a
+     * guarantee: sessions are only added while resources allow.
+     */
     size: z.number().int().positive(),
+    /**
+     * Turns a warm session serves before it is replaced with a fresh process,
+     * bounding per-session growth inside the CLI. 0 disables replacement.
+     * Optional so saved configurations that predate it stay valid.
+     */
+    maxTurnsPerSession: z.number().int().nonnegative().optional(),
+    /**
+     * Warm sessions reserved for the IDE's own background jobs (summaries,
+     * tracking, context merges, health checks). They live in a separate pool,
+     * so agents never wait behind IDE work and IDE work never takes an agent's
+     * session. 0 lets IDE work share the agent pool. Optional so saved
+     * configurations that predate it stay valid.
+     */
+    reservedSize: z.number().int().min(0).max(4).optional(),
+    /**
+     * Estimated memory (MB) one warm CLI session needs. The agent pool only
+     * adds a session while free memory minus this estimate stays above the
+     * shared reserve, so {@link size} is a ceiling rather than a guarantee.
+     */
+    sessionMemoryMb: z.number().int().min(64).max(8192).optional(),
   }),
   /**
    * Self-healing for the warm pool (meta/meta-recovery.ts). When sessions fail
@@ -116,6 +139,12 @@ export const metaDefaults: MetaConfig = {
     maxSuggestedSize: 12,
     // One shared pool of 5 warm sessions serving every AI feature.
     size: 5,
+    // Fresh process every 20 turns: cheap, and caps anything a CLI keeps per session.
+    maxTurnsPerSession: 20,
+    // Two sessions kept for IDE background jobs, apart from the agent pool.
+    reservedSize: 2,
+    // A warm Copilot CLI with its Node runtime typically settles at 250–400 MB.
+    sessionMemoryMb: 400,
   },
   recovery: {
     credentialSource: 'auto',

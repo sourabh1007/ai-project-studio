@@ -1,6 +1,6 @@
 import { MetaAbortError, type MetaRequest, type MetaRunResult, type MetaRunner } from './meta-runner.js';
 import { AcpRequestError } from './acp/acp-client.js';
-import type { MetaSessionPoolStats } from './acp/acp-pool.js';
+import type { MetaPoolLane, MetaSessionPoolStats } from './acp/acp-pool.js';
 import type { PoolDemand, PoolDemandPort } from './pool-demand.js';
 import type { MetaOperationPhysicalRegistration } from './meta-operation-contract.js';
 import { registerUnstartedMetaAttempt } from './meta-operation-physical-ownership.js';
@@ -46,6 +46,32 @@ export interface PooledMetaRunnerDeps {
 
 /** Purpose recorded for requests that don't name one. */
 export const GENERAL_PURPOSE = 'general';
+
+/**
+ * Which warm pool serves a request: agent work (anything correlated to an
+ * agent run, and warm-only reviews) uses the agent pool; everything else is an
+ * IDE background job and uses the IDE reserve.
+ */
+export function metaLaneOf(request: Pick<MetaRequest, 'requireWarm' | 'correlation'>): MetaPoolLane {
+  return request.requireWarm || request.correlation?.agentId ? 'agent' : 'ide';
+}
+
+/**
+ * Sends each request to its lane's runner, so IDE jobs and agents never queue
+ * behind each other. While the IDE reserve is resized to zero, IDE work shares
+ * the agent runner instead of falling back to one-shot launches.
+ */
+export function createLaneRoutedMetaRunner(
+  runners: Record<MetaPoolLane, MetaRunner>,
+  ideAvailable: () => boolean = () => true,
+): MetaRunner {
+  const pick = (request: MetaRequest) =>
+    runners[metaLaneOf(request) === 'ide' && ideAvailable() ? 'ide' : 'agent'];
+  return {
+    runDetailed: (request) => pick(request).runDetailed(request),
+    run: (request) => pick(request).run(request),
+  };
+}
 
 /**
  * A {@link MetaRunner} that prefers warm `copilot --acp` sessions from the one
@@ -152,20 +178,26 @@ export interface MetaPoolsStatus {
    */
   model?: string;
   /**
-   * Live capacity of the shared warm pool. Absent when warm pools are disabled.
+   * Live capacity of the agent pool (the size users configure). Absent when
+   * warm pools are disabled.
    */
   pool?: MetaSessionPoolStats & {
     /** Warm size suggested by observed peak concurrency. */
     suggestedSize: number;
   };
+  /** Sessions reserved for IDE background jobs; absent when there is no reserve. */
+  reserved?: MetaSessionPoolStats;
+  /** CLI processes outside the warm pools that share the same machine. */
+  otherCli?: { interactive: number; headless: number };
 }
 
-/** Builds a live status snapshot from the shared warm pool. */
+/** Builds a live status snapshot from the agent pool and the IDE reserve. */
 export function metaPoolsStatus(
   enabled: boolean,
   pool?: Pick<WarmPool, 'stats'>,
   demand?: Pick<PoolDemand, 'suggestion'>,
   model?: string,
+  reserved?: Pick<WarmPool, 'stats'>,
 ): MetaPoolsStatus {
   if (!pool) {
     return { enabled, ...(model === undefined ? {} : { model }) };
@@ -175,5 +207,6 @@ export function metaPoolsStatus(
     enabled,
     ...(model === undefined ? {} : { model }),
     pool: { ...stats, suggestedSize: demand?.suggestion() ?? stats.size },
+    ...(reserved ? { reserved: reserved.stats() } : {}),
   };
 }

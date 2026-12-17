@@ -13,7 +13,7 @@ interface Snapshot {
   providerId?: string;
 }
 
-type Client = Pick<ApiClient, 'getMetaPools'>;
+type Client = Pick<ApiClient, 'getMetaPoolsSummary'>;
 
 let snapshot: Snapshot = {};
 const listeners = new Set<() => void>();
@@ -26,7 +26,7 @@ async function poll(): Promise<void> {
   const source = client;
   const request = ++latestRequest;
   try {
-    const status = await source.getMetaPools();
+    const status = await source.getMetaPoolsSummary();
     // An older or other-client response must not overwrite a newer one.
     if (request !== latestRequest || source !== client) return;
     const next: Snapshot = { health: status.health, providerId: status.availability?.providerId };

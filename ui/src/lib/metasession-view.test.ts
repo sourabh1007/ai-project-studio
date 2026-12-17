@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  attemptLine, capacityPaths, cliLoginCommand, compactNumber, healthNeedsAttention, healthTransition, ringLayout,
-  serviceHue, serviceName, usageBars, usageValue,
+  attemptLine, capacityPaths, cliLoginCommand, compactNumber, healthNeedsAttention, healthTransition,
+  agentName, isRecent, LANE_INFO, serviceHue, serviceName, sessionWork, usageBars, usageValue,
 } from './metasession-view.js';
-import type { MetaHealth, MetaServiceUsage } from './types.js';
+import type { MetaHealth, MetaServiceUsage, MetaSessionInfo } from './types.js';
 
 const service = (name: string, turns: number, extra: Partial<MetaServiceUsage> = {}): MetaServiceUsage => ({
   service: name, turns, failed: 0, running: 0, warm: turns, cold: 0, inputTokens: turns * 10, outputTokens: turns,
@@ -38,9 +38,25 @@ describe('metasession view helpers', () => {
     expect(serviceHue('x')).toBeLessThan(360);
   });
 
-  it('lays nodes out clockwise from the top', () => {
-    expect(ringLayout(4, 10, 50, 50)).toEqual([{ x: 50, y: 40 }, { x: 60, y: 50 }, { x: 50, y: 60 }, { x: 40, y: 50 }]);
-    expect(ringLayout(0, 10, 0, 0)).toEqual([]);
+  it('names lanes and agents, and says what each session is doing', () => {
+    expect(LANE_INFO.ide.tag).toBe('IDE');
+    expect(agentName('review-board')).toBe('Review Board');
+    expect(agentName('code_audit-x')).toBe('Code Audit X');
+    const session = (extra: Partial<MetaSessionInfo>): MetaSessionInfo => ({
+      id: 's1', state: 'busy', served: 0, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [], ...extra,
+    });
+    const live = (extra: Partial<NonNullable<MetaSessionInfo['live']>>) => ({ purpose: 'general', prompt: '', response: '', startedAt: 0, ...extra });
+    expect(sessionWork(session({ retiring: true }), 'agent')).toBe('Being replaced');
+    expect(sessionWork(session({ state: 'warming' }), 'agent')).toBe('Starting up');
+    expect(sessionWork(session({ state: 'idle' }), 'ide')).toBe('Ready for IDE jobs');
+    expect(sessionWork(session({ state: 'idle' }), 'agent')).toBe('Ready for agents');
+    expect(sessionWork(session({}), 'agent')).toBe('Leased');
+    expect(sessionWork(session({ live: live({ purpose: 'session-summary' }) }), 'ide')).toBe('Session summary');
+    expect(sessionWork(session({ live: live({ agentId: 'review-board', label: 'Review board · security · deep' }) }), 'agent'))
+      .toBe('Review Board · security · deep');
+    expect(sessionWork(session({ live: live({ agentId: 'bug-bash' }) }), 'agent')).toBe('Bug Bash');
+    expect(isRecent(1_000, 2_000)).toBe(true);
+    expect(isRecent(0, 200_000)).toBe(false);
   });
 
   it('stacks capacity bands and draws the queue, treating gaps as zero', () => {

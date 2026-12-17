@@ -16,7 +16,7 @@ import type { ProcessSpawner } from '../process-kernel/process-spawner.js';
 import type { CliSessionStore } from '../cli-store/cli-session-store.js';
 import { toRunningSession } from '../process-kernel/running-session.js';
 import { AGENCY_NAMESPACE, type AgencyConfig } from './config.js';
-import { buildAgencyCommand } from './agency-cmd-builder.js';
+import { agencyMcpFreeArgs, buildAgencyCommand } from './agency-cmd-builder.js';
 import { buildAgencyEnv } from './agency-env-mapper.js';
 import { listAgencyModels } from './agency-model-lister.js';
 import { buildCopilotInteractiveArgs, buildCopilotWarmArgs } from '../copilot-adapter/copilot-cmd-builder.js';
@@ -58,7 +58,7 @@ export function createAgencyProvider(
         throw new ValidationError('Agency warm workers cannot verify zero-MCP isolation. Select native MCP policy and restart; native authentication and administrator policies remain enforced.');
       }
       return { command: config.executable,
-        args: [config.subcommand, '--', ...buildCopilotWarmArgs(spec, config, extraArgs, disabledMcpServers, 'native')],
+        args: [config.subcommand, ...agencyMcpFreeArgs(spec), '--', ...buildCopilotWarmArgs(spec, config, extraArgs, disabledMcpServers, 'native')],
         env: metaEnv(spec, { ...buildAgencyEnv(spec, deps.baseEnv, deps.nativeCopilot?.()), STUDIO_PROVIDER_ID: AGENCY_NAMESPACE }) };
     },
     async listModels() {

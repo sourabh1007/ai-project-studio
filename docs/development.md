@@ -276,6 +276,34 @@ published an exact checkout, removal conservatively protects its repository's
 managed worktree directory; retry after that producer finishes. Deletion
 callbacks do not count as producers, avoiding self-blocking teardown.
 
+### CLI discovery is cached
+
+Resolving a CLI checks every PATH directory × PATHEXT extension synchronously,
+which is about 500 `existsSync` calls for a CLI that is not installed. Status
+routes (`/providers/bootstrap`, `/meta/pools`) did this on every request, which
+froze the whole backend for up to 10 seconds per call on machines with slow PATH
+entries. `main.ts` routes all CLI discovery through `kernel/cached-exists.ts`,
+which reuses results for 15 s and is cleared around CLI installs. Use
+`resolveCliExecutable` / `cliExists` for any new discovery; never add a
+synchronous filesystem scan to a request path.
+
+### Browser connection budget (UI)
+
+Chromium allows only 6 HTTP/1.1 connections per origin. A request waiting for a
+socket counts against the client GET timeout before it is ever sent, so the
+connections are budgeted:
+
+- **One shared usage-stream SSE** for the whole window
+  (`ui/src/lib/usage-stream-source.ts`). Hooks attach listeners to it; never
+  open another `EventSource` for `/stream`.
+- **Three lanes for long-lived requests** (AI turns and NDJSON streams), shared
+  through `inLongRequestLane` / `LONG_REQUEST_METHODS` in `ui/src/lib/api.ts`.
+  Add any new long-running client method to that list.
+- **Two connections always free** for quick reads such as Settings, `/config`
+  and `/meta/pools`. An ordinary read that still times out is retried once.
+- Frequent pollers use `/meta/pools?view=summary`, which omits each session's
+  turn history.
+
 ### Non-blocking background work
 
 Use `kernel/background-work-runner.ts` for CPU-intensive operations and keep

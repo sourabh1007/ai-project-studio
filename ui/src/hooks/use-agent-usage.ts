@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../app/api-context.js';
 import { resolveApiBase } from '../lib/api-base.js';
+import { acquireUsageStream } from '../lib/usage-stream-source.js';
 import { aggregateAgentUsage } from '../lib/agent-usage.js';
 import type { MetaOperationSummary } from '../features/meta-operations/meta-operation-types.js';
 import { liveSignal, type LiveState } from '../lib/stream.js';
@@ -58,7 +59,8 @@ export function useAgentUsage(
     };
     void load();
     const base = resolveApiBase(window.__CW_API_BASE__, import.meta.env.VITE_API_BASE);
-    const source = sharedStream ? null : new EventSource(`${base}/stream?output=0`);
+    const lease = sharedStream ? null : acquireUsageStream(`${base}/stream?output=0`);
+    const source = lease?.source;
     const refresh = () => { void load(); };
     reload.current = refresh;
     const updated = (raw: Event) => {
@@ -75,7 +77,7 @@ export function useAgentUsage(
       clearInterval(timer);
       source?.removeEventListener('meta.usage.updated', updated);
       source?.removeEventListener('open', refresh);
-      source?.close();
+      lease?.release();
     };
   }, [api, key, sharedStream]);
   const previousRevision = useRef(revision);

@@ -4,6 +4,8 @@ import {
   formatClock,
   formatDuration,
   formatTokens,
+  poolLimits,
+  poolLimitsError,
   purposeLabel,
   readWarmPool,
   savedWarmPool,
@@ -122,5 +124,19 @@ describe('purposeLabel / turnWork', () => {
       'Repository analysis',
     );
     expect(turnWork(turn({ purpose: 'general' }))).toBe('General');
+  });
+});
+
+describe('pool limits', () => {
+  it('fills backend defaults and validates edited limits', () => {
+    expect(poolLimits({ enabled: true, size: 1 })).toEqual({ reservedSize: 2, sessionMemoryMb: 400 });
+    expect(poolLimits({ enabled: true, size: 1, reservedSize: 0, sessionMemoryMb: 600 })).toEqual({ reservedSize: 0, sessionMemoryMb: 600 });
+    expect(poolLimitsError(0, 64)).toBeNull();
+    expect(poolLimitsError(4, 8192)).toBeNull();
+    expect(poolLimitsError(-1, 400)).toMatch(/IDE pool sessions/);
+    expect(poolLimitsError(1.5, 400)).toMatch(/IDE pool sessions/);
+    expect(poolLimitsError(2, 63)).toMatch(/Memory per session/);
+    expect(poolLimitsError(2, 8193)).toMatch(/Memory per session/);
+    expect(poolLimitsError(2, Number.NaN)).toMatch(/Memory per session/);
   });
 });

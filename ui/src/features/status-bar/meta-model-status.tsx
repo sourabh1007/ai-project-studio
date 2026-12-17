@@ -80,7 +80,7 @@ export function MetaModelStatus(): JSX.Element | null {
       .then((list) => setCatalog(list))
       .catch(() => setCatalog([]));
     void api
-      .getMetaPools()
+      .getMetaPoolsSummary()
       .then((status) => setPools(status))
       .catch(() => setPools(null));
   }, [api, loadModels]);
@@ -146,6 +146,7 @@ export function MetaModelStatus(): JSX.Element | null {
   const warmEnabled = pools?.enabled ?? false;
   const warmLive = warmEnabled ? (pools?.pool?.live ?? 0) : 0;
   const warmSize = warmEnabled ? (pools?.pool?.size ?? 0) : 0;
+  const reserved = warmEnabled ? pools?.reserved : undefined;
 
   return (
     <div className="statusbar-meta" ref={rootRef}>
@@ -203,11 +204,17 @@ export function MetaModelStatus(): JSX.Element | null {
                 ))}
             </select>
           </label>
+          {reserved && (
+            <div className="statusbar-meta-info">
+              <span>IDE pool</span>
+              <strong>{`${reserved.live} live / ${reserved.size} reserved`}</strong>
+            </div>
+          )}
           <div className="statusbar-meta-info">
-            <span>Metasession instances</span>
+            <span>{reserved ? 'Agent pool' : 'Metasession instances'}</span>
             <strong>
               {warmEnabled
-                ? `${warmLive} live / ${warmSize} warm`
+                ? `${warmLive} live / ${warmSize} ${reserved ? 'max' : 'warm'}`
                 : 'Warm pool off'}
             </strong>
           </div>

@@ -26,7 +26,7 @@ function client(overrides: Partial<ApiClient> = {}): ApiClient {
       .fn()
       .mockResolvedValue([{ id: 'gpt-5', label: 'GPT-5' }]),
     getMetaModels: vi.fn().mockResolvedValue([]),
-    getMetaPools: vi.fn().mockResolvedValue(null),
+    getMetaPoolsSummary: vi.fn().mockResolvedValue(null),
     updateMetaSettings: vi.fn().mockResolvedValue({
       providerId: 'copilot',
       model: 'gpt-5',
@@ -130,7 +130,7 @@ describe('MetaModelStatus', () => {
         { id: 'opus', name: 'Opus', description: '', usageMultiplier: 10, usageLabel: '10x', priceCategory: 'high', enabled: true },
         { id: 'mini', name: 'Mini', description: '', usageMultiplier: null, usageLabel: null, priceCategory: null, enabled: false },
       ]),
-      getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: { live: 2, size: 4 } }),
+      getMetaPoolsSummary: vi.fn().mockResolvedValue({ enabled: true, pool: { live: 2, size: 4 } }),
     });
     renderStatus(api);
     fireEvent.click(await screen.findByRole('button', { name: /Agency · Auto/ }));
@@ -139,13 +139,25 @@ describe('MetaModelStatus', () => {
     expect(await screen.findByText('2 live / 4 warm')).toBeInTheDocument();
   });
 
+  it('shows the IDE pool next to the agent pool', async () => {
+    const api = client({
+      getMetaPoolsSummary: vi.fn().mockResolvedValue({ enabled: true, pool: { live: 3, size: 8 }, reserved: { live: 2, size: 2 } }),
+    });
+    renderStatus(api);
+    fireEvent.click(await screen.findByRole('button', { name: /Agency · Auto/ }));
+    expect(await screen.findByText('2 live / 2 reserved')).toBeInTheDocument();
+    expect(screen.getByText('IDE pool')).toBeInTheDocument();
+    expect(screen.getByText('Agent pool')).toBeInTheDocument();
+    expect(screen.getByText('3 live / 8 max')).toBeInTheDocument();
+  });
+
   it('keeps the current provider and model when lists cannot load', async () => {
     const api = client({
       getMetaSettings: vi.fn().mockResolvedValue({ providerId: 'claude', model: 'sonnet', warmPoolEnabled: false }),
       listProviders: vi.fn().mockRejectedValue(new Error('x')),
       listModels: vi.fn().mockRejectedValue(new Error('x')),
       getMetaModels: vi.fn().mockRejectedValue(new Error('x')),
-      getMetaPools: vi.fn().mockResolvedValue({ enabled: true }),
+      getMetaPoolsSummary: vi.fn().mockResolvedValue({ enabled: true }),
     });
     renderStatus(api);
     fireEvent.click(await screen.findByRole('button', { name: /sonnet/ }));
@@ -166,7 +178,7 @@ describe('MetaModelStatus', () => {
     const slow = client({ getMetaSettings: vi.fn(() => new Promise<MetaSettings>((done) => { resolve = done; })) });
     renderStatus(slow).unmount();
     resolve({ providerId: 'agency', model: 'auto', warmPoolEnabled: false });
-    const api = client({ getMetaPools: vi.fn().mockRejectedValue(new Error('x')) });
+    const api = client({ getMetaPoolsSummary: vi.fn().mockRejectedValue(new Error('x')) });
     renderStatus(api);
     fireEvent.click(await screen.findByRole('button', { name: /Agency · Auto/ }));
     expect(await screen.findByText('Warm pool off')).toBeInTheDocument();

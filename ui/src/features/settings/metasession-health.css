@@ -162,154 +162,179 @@
   margin: var(--space-2) 0;
 }
 
-/* ── Pool map ─────────────────────────────────────────────────────────── */
+/* ── Metasession lanes ────────────────────────────────────────────────── */
+/* One colour per kind of CLI capacity, used for the lane frame, its tag and
+   every session chip inside it, so ownership reads at a glance. */
 
-.mh-map {
+.metapool-lanes {
+  --lane-ide: #0d9488;
+  --lane-agent: #7c3aed;
+  --lane-other: #64748b;
   display: grid;
-  justify-items: center;
-  gap: var(--space-2);
-  margin: var(--space-2) 0;
+  gap: var(--space-3, 12px);
+  min-width: 0;
 }
 
-.mh-map svg {
-  width: min(100%, 320px);
-  height: auto;
-  overflow: visible;
+[data-theme='dark'] .metapool-lanes {
+  --lane-ide: #2dd4bf;
+  --lane-agent: #a78bfa;
+  --lane-other: #94a3b8;
 }
 
-.mh-ring {
-  fill: none;
-  stroke: color-mix(in srgb, var(--border-strong) 70%, transparent);
-  stroke-dasharray: 2 6;
-  transform-origin: center;
-  transform-box: fill-box;
-  animation: mh-spin 60s linear infinite;
+.mh-lane {
+  --lane: var(--lane-agent);
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid color-mix(in srgb, var(--lane) 35%, var(--border));
+  border-left: 4px solid var(--lane);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--lane) 6%, var(--surface));
 }
 
-@keyframes mh-spin {
-  to { transform: rotate(360deg); }
-}
+.mh-lane-ide { --lane: var(--lane-ide); }
+.mh-lane-agent { --lane: var(--lane-agent); }
+.mh-lane-other { --lane: var(--lane-other); }
 
-.mh-link {
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-dasharray: 4 8;
-  opacity: 0.85;
-  animation: mh-flow 0.9s linear infinite;
-}
-
-@keyframes mh-flow {
-  to { stroke-dashoffset: -12; }
-}
-
-.mh-core circle {
-  fill: color-mix(in srgb, var(--accent) 20%, var(--surface));
-  stroke: color-mix(in srgb, var(--accent) 60%, transparent);
-  stroke-width: 1.5;
-  transform-origin: center;
-  transform-box: fill-box;
-  animation: mh-core 4s ease-in-out infinite;
-}
-
-.mh-core.is-held circle {
-  stroke-dasharray: 4 4;
-  animation: mh-spin 6s linear infinite;
-}
-
-.mh-core text {
-  fill: var(--text);
-  font-size: 12px;
-  font-weight: var(--weight-semibold);
-}
-
-.mh-core .mh-core-sub {
-  fill: var(--text-muted);
-  font-size: 8px;
-  font-weight: var(--weight-regular);
-}
-
-@keyframes mh-core {
-  50% { transform: scale(1.04); }
-}
-
-.mh-node {
-  --node-hue: 215;
-  cursor: pointer;
-  outline: none;
-  transition: opacity var(--motion-hover, 150ms) ease;
-}
-
-.mh-node text {
-  fill: var(--text);
-  font-size: 8px;
-  pointer-events: none;
-}
-
-.mh-node-body {
-  fill: var(--surface);
-  stroke: var(--border-strong);
-  stroke-width: 1.5;
-  transition: fill var(--motion-hover, 150ms) ease, stroke var(--motion-hover, 150ms) ease;
-}
-
-.mh-node-halo {
-  fill: transparent;
-  transform-origin: center;
-  transform-box: fill-box;
-}
-
-.mh-node:hover .mh-node-body,
-.mh-node:focus-visible .mh-node-body {
-  stroke: var(--accent);
-  stroke-width: 2;
-}
-
-.mh-node-idle .mh-node-body {
-  fill: color-mix(in srgb, var(--accent) 16%, var(--surface));
-  stroke: color-mix(in srgb, var(--accent) 55%, transparent);
-}
-
-.mh-node-busy .mh-node-body {
-  fill: hsl(var(--node-hue) 70% 55% / 0.3);
-  stroke: hsl(var(--node-hue) 70% 55%);
-}
-
-.mh-node-busy .mh-node-halo {
-  fill: hsl(var(--node-hue) 70% 55% / 0.25);
-  animation: mh-pulse 1.4s ease-out infinite;
-}
-
-@keyframes mh-pulse {
-  from { transform: scale(0.7); opacity: 1; }
-  to { transform: scale(1.5); opacity: 0; }
-}
-
-.mh-node-warming .mh-node-body {
-  stroke-dasharray: 3 3;
-  transform-origin: center;
-  transform-box: fill-box;
-  animation: mh-spin 2.4s linear infinite;
-}
-
-.mh-node.is-retiring {
-  opacity: 0.35;
-}
-
-.mh-map-needs-action .mh-ring { stroke: color-mix(in srgb, var(--danger, #e5484d) 60%, transparent); }
-.mh-map-recovering .mh-ring { stroke: color-mix(in srgb, var(--accent) 70%, transparent); animation-duration: 8s; }
-
-.mh-map-legend {
+.mh-lane-head {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--fs-secondary);
+  gap: 8px 12px;
 }
 
-.mh-map-legend i,
+.mh-lane-tag,
+.metasession-chip-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 16px;
+  color: var(--surface);
+  background: var(--lane);
+  border-radius: var(--radius-sm);
+}
+
+.mh-lane-title {
+  font-size: var(--fs-body, 13px);
+  color: var(--text);
+}
+
+.mh-lane-counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-left: auto;
+  font-size: var(--fs-meta, 11px);
+  color: var(--text-muted);
+}
+
+.mh-lane-counts b {
+  color: var(--text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.mh-lane-desc {
+  margin: 0;
+  font-size: var(--fs-meta, 11px);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.mh-lane-limit {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  font-size: var(--fs-secondary, 12px);
+  color: var(--text);
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  border-radius: var(--radius-md);
+}
+
+.mh-lane-limit ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+}
+
+/* Session chips take their lane's colour. */
+.metasession-lane-ide { --lane: var(--lane-ide); }
+.metasession-lane-agent { --lane: var(--lane-agent); }
+
+.metapool-lanes .metasession-chip {
+  padding: 4px 8px 4px 4px;
+  border-color: color-mix(in srgb, var(--lane) 45%, var(--border));
+  border-radius: var(--radius-md);
+  max-width: 100%;
+}
+
+.metapool-lanes .metasession-chip:hover {
+  border-color: var(--lane);
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--lane) 25%, transparent);
+}
+
+.metapool-lanes .metasession-chip-busy {
+  background: color-mix(in srgb, var(--lane) 14%, var(--surface));
+}
+
+.metapool-lanes .metasession-chip-ghost {
+  background: transparent;
+}
+
+.metasession-chip-work {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metasession-chip-busy .metasession-chip-work {
+  color: var(--text);
+}
+
+.mh-lane-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--fs-meta, 11px);
+  color: var(--text-muted);
+}
+
+.mh-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mh-key-ide { --lane: var(--lane-ide); }
+.mh-key-agent { --lane: var(--lane-agent); }
+.mh-key-other { --lane: var(--lane-other); }
+
+.mh-key-ide > i,
+.mh-key-agent > i,
+.mh-key-other > i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  background: var(--lane);
+  border-radius: var(--radius-sm);
+}
+
+.mh-key-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+}
+
 .mh-usage-name i {
   display: inline-block;
   width: 8px;
@@ -317,7 +342,6 @@
   margin-right: 6px;
   border-radius: 999px;
 }
-
 /* ── Usage by service ─────────────────────────────────────────────────── */
 
 .mh-usage,
@@ -450,4 +474,19 @@ i.mh-cap-queued { background: var(--danger, #e5484d); }
 
 .mh-inline-banner {
   margin-bottom: var(--space-2);
+}
+
+.metapool-budget {
+  margin: 0;
+  font-size: var(--fs-meta, 11px);
+  color: var(--text-muted);
+}
+
+.metapool-held {
+  padding: 1px 8px;
+  font-size: var(--fs-meta, 11px);
+  font-weight: 600;
+  color: var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  border-radius: 999px;
 }

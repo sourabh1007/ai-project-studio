@@ -20,8 +20,14 @@ export function buildAgencyCommand(
     command: config.executable,
     args: [
       config.subcommand,
+      ...agencyMcpFreeArgs(spec),
       '--',
       ...buildCopilotArgs(spec, config, disabledMcpServers, mcpPolicy),
     ],
   };
+}
+
+/** Agency's own switches that keep its default MCPs and config plugins out of a tool-free session. */
+export function agencyMcpFreeArgs(spec: SessionSpec): string[] {
+  return spec.mcpFree ? ['--no-default-mcps', '--no-config-plugins'] : [];
 }

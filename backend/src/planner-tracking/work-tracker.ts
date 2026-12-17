@@ -40,6 +40,8 @@ export function createWorkTracker(deps: WorkTrackerDeps): WorkTracker {
   let stopped = false;
   let active: AbortController | null = null;
   const queue = new Map<string, string>();
+  // Consecutive failures per workspace, for the doubling retry delay.
+  const failures = new Map<string, number>();
   const state: WorkTrackingStatus = {
     enabled: deps.store.enabled(), running: false, queued: 0, lastUpdatedAt: null, error: null,
     jobs: [], currentJob: null, lastRun: null, pollIntervalMs: deps.config.pollMs,
@@ -234,8 +236,13 @@ export function createWorkTracker(deps: WorkTrackerDeps): WorkTracker {
             candidates.tasks.push(task);
             candidates.work.push({ key: work.key, taskId: work.taskId, title: generated.title, deleted: false, prUrl: task.prUrl });
           }
-          deps.store.saveCursor(featureId!, { fingerprint, retryAfter: 0 });
+          deps.store.saveCursor(featureId!, {
+            fingerprint,
+            // Throttle: the next analysis of this workspace waits for new evidence AND this gap.
+            retryAfter: deps.clock.now().getTime() + (deps.config.minRefreshMs ?? 0),
+          });
         });
+        failures.delete(featureId);
         state.lastUpdatedAt = deps.clock.isoNow();
         state.error = null;
         outcome = 'updated';
@@ -244,10 +251,13 @@ export function createWorkTracker(deps: WorkTrackerDeps): WorkTracker {
         if (controller.signal.aborted && (parent.aborted || stopped || !state.enabled)) return;
         state.error = 'Work tracking could not refresh. Your existing tasks are unchanged; it will retry.';
         outcome = 'failed';
-        if (state.currentJob) state.currentJob.retryAt = new Date(deps.clock.now().getTime() + deps.config.retryMs).toISOString();
+        const failed = featureId ? (failures.get(featureId) ?? 0) + 1 : 1;
+        if (featureId) failures.set(featureId, failed);
+        const delay = Math.min(deps.config.maxRetryMs ?? deps.config.retryMs, deps.config.retryMs * 2 ** (failed - 1));
+        if (state.currentJob) state.currentJob.retryAt = new Date(deps.clock.now().getTime() + delay).toISOString();
         if (featureId) deps.store.saveCursor(featureId, {
           fingerprint: deps.store.cursor(featureId)?.fingerprint ?? '',
-          retryAfter: deps.clock.now().getTime() + deps.config.retryMs,
+          retryAfter: deps.clock.now().getTime() + delay,
         });
       } finally {
         clearTimeout(timeout);

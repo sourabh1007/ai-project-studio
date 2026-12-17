@@ -85,6 +85,7 @@ describe('main provider integration wiring', () => {
     runInNewContext(code, {
       providerDescriptors: [{ enabled: true, namespace: 'claude', defaultModel: 'auto', create: () => provider }],
       withHeadlessMcpInventory: (value: unknown) => value, providers: { register },
+      withToolFreeMcpSuppression: (value: unknown) => value, toolFreeMcpNames: new Map(), STUDIO_MCP_SERVER_NAME: 'ai-project-studio',
       enabledProviders: [], defaultModelByProvider: {}, refreshAutomationReadiness: probe,
     });
     expect(register).toHaveBeenCalledWith(provider);
@@ -165,7 +166,7 @@ describe('main provider integration wiring', () => {
     const agencyInstallPaths = vi.fn(() => ['C:\\standard\\agency.exe']);
     const deps = {
       agencyConfig: { executable: 'custom-agency' },
-      resolveExecutable: () => 'C:\\custom\\agency.exe',
+      resolveExecutable: () => 'C:\\custom\\agency.exe', resolveCliExecutable: () => 'C:\\custom\\agency.exe',
       agencyInstallPaths, process: { platform: 'win32', env: {} }, homedir: () => '', listDir: vi.fn(),
     };
     expect(binding<() => string[]>('currentAgencyPaths', deps)()).toEqual(['C:\\custom\\agency.exe']);
@@ -207,7 +208,7 @@ describe('main provider integration wiring', () => {
     };
     const agency = binding<() => Promise<string | null>>('readAgencyVersion', {
       currentAgencyPaths: () => ['C:\\custom-agency.exe'],
-      resolveAgencyExecutable: (paths: string[]) => paths[0], existsSync: () => true,
+      resolveAgencyExecutable: (paths: string[]) => paths[0], existsSync: () => true, cliExists: () => true,
       agencyConfig: { commandProfile: { versionArgs: ['version', '--json'] } },
       agencyBootstrapConfigSchema, config, AGENCY_BOOTSTRAP_NAMESPACE: 'agency',
       readInstalledCliVersion,

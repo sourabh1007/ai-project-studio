@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createApiClient, type FetchLike } from './api.js';
+import { ApiError, createApiClient, inLongRequestLane, LONG_REQUEST_METHODS, type FetchLike } from './api.js';
+import { MAX_PARALLEL_META_TURNS } from './meta-concurrency.js';
+import type { RequestLane } from './request-lane.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return {
@@ -694,6 +696,8 @@ describe('createApiClient', () => {
       await vi.advanceTimersByTimeAsync(25_000);
       await rejected;
       const ordinary = expect(client.listSkills()).rejects.toThrow('timed out');
+      // Ordinary reads retry once after a timeout, so two budgets elapse.
+      await vi.advanceTimersByTimeAsync(20_000);
       await vi.advanceTimersByTimeAsync(20_000);
       await ordinary;
     } finally {
@@ -852,13 +856,12 @@ describe('createApiClient', () => {
     expect(calls[0][0]).toBe('/api/config');
   });
 
-  it('reads the warm metasession pool status', async () => {
-    const { fetchImpl, calls } = mockFetch(
-      jsonResponse({ enabled: true }),
-    );
-    const client = createApiClient({ fetchImpl });
+  it('reads the warm metasession pool status, full or as a slim summary', async () => {
+    const calls: string[] = [];
+    const client = createApiClient({ fetchImpl: async (url) => { calls.push(url); return jsonResponse({ enabled: true }); } });
     await client.getMetaPools();
-    expect(calls[0][0]).toBe('/api/meta/pools');
+    await client.getMetaPoolsSummary();
+    expect(calls).toEqual(['/api/meta/pools', '/api/meta/pools?view=summary']);
   });
 
   it('reads tool metadata without invoking probes or authentication endpoints', async () => {
@@ -1509,6 +1512,82 @@ describe('createApiClient', () => {
         }),
     });
     await expect(client.listFeatures()).rejects.toThrow(/timed out/);
+  });
+
+  it('retries a timed-out read once and returns the second answer', async () => {
+    let calls = 0;
+    const client = createApiClient({
+      getTimeoutMs: 5,
+      fetchImpl: (_url, init) => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          });
+        }
+        return Promise.resolve(jsonResponse([]));
+      },
+    });
+    await expect(client.listFeatures()).resolves.toEqual([]);
+    expect(calls).toBe(2);
+  });
+
+  it('does not retry a cancelled read or a non-timeout failure', async () => {
+    const cancelled = new AbortController();
+    let calls = 0;
+    const read = createApiClient({ getTimeoutMs: 5, fetchImpl: (_url, init) => {
+      calls += 1;
+      return new Promise((_resolve, reject) => {
+        // The caller gives up while the read is timing out: never retry it.
+        init?.signal?.addEventListener('abort', () => { cancelled.abort(); reject(new DOMException('aborted', 'AbortError')); });
+      });
+    } });
+    await expect(read.getNewTaskConsole('f', 'a', 's', cancelled.signal)).rejects.toThrow(/timed out/);
+    expect(calls).toBe(1);
+    calls = 0;
+    const failing = createApiClient({ fetchImpl: async () => { calls += 1; return jsonResponse({ error: 'nope' }, 500); } });
+    await expect(failing.listFeatures()).rejects.toBeInstanceOf(ApiError);
+    expect(calls).toBe(1);
+  });
+});
+
+describe('long request lane', () => {
+  it('runs long AI requests through a bounded lane, leaving reads free', async () => {
+    const pending: Array<() => void> = [];
+    let reads = 0;
+    const client = createApiClient({
+      fetchImpl: (url) => {
+        if (url.includes('/review-board/chat')) {
+          return new Promise((resolve) => { pending.push(() => resolve(jsonResponse({ reply: 'ok' }))); });
+        }
+        reads += 1;
+        return Promise.resolve(jsonResponse([]));
+      },
+    });
+    const chats = Array.from({ length: MAX_PARALLEL_META_TURNS + 2 }, () => client.chatReviewBoard('f', null, []));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pending).toHaveLength(MAX_PARALLEL_META_TURNS);
+    await expect(client.listFeatures()).resolves.toEqual([]);
+    expect(reads).toBe(1);
+    while (pending.length > 0) {
+      pending.shift()!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await expect(Promise.all(chats)).resolves.toHaveLength(MAX_PARALLEL_META_TURNS + 2);
+  });
+
+  it('wraps only the named methods and passes an AbortSignal argument to the lane', async () => {
+    const run = vi.fn((task: () => Promise<unknown>) => task()) as unknown as RequestLane['run'] & ReturnType<typeof vi.fn>;
+    const lane: RequestLane = { run, stats: () => ({ active: 0, waiting: 0, limit: 1 }) };
+    const signal = new AbortController().signal;
+    const wrapped = inLongRequestLane({ slow: async (x: number, s?: AbortSignal) => [x, s], quick: async () => 1 }, ['slow'], lane);
+    await expect(wrapped.slow(2, signal)).resolves.toEqual([2, signal]);
+    expect(run).toHaveBeenCalledWith(expect.any(Function), signal);
+    await wrapped.slow(3);
+    expect(run).toHaveBeenLastCalledWith(expect.any(Function), undefined);
+    await expect(wrapped.quick()).resolves.toBe(1);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(LONG_REQUEST_METHODS).toContain('analyzeReviewBoardPerspectives');
   });
 
   it('times out a GET whose body never arrives', async () => {
@@ -2399,6 +2478,7 @@ describe('analyzeRepoInsights (NDJSON stream)', () => {
     const onEvent = vi.fn();
     const scan = client.analyzeRepoInsights('r1', onEvent, controller.signal);
     const rejection = expect(scan).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalled());
     expect(fetchImpl.mock.calls[0][1]?.signal).toBe(controller.signal);
     controller.abort();
     await rejection;

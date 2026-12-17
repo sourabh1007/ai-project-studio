@@ -3,6 +3,18 @@ import type { MetaPoolsStatus } from '../meta/pooled-meta-runner.js';
 import type { Route } from './http-contract.js';
 import type { MetaUsageSummary } from '../meta/meta-usage-by-service.js';
 
+/** The pool status without per-session turn history or capacity samples. */
+export function summarize(status: MetaPoolsStatus): MetaPoolsStatus {
+  const { history: _history, ...rest } = status;
+  const strip = <T extends { sessions: Array<{ history: unknown[] }> }>(pool: T): T =>
+    ({ ...pool, sessions: pool.sessions.map((session) => ({ ...session, history: [] })) });
+  return {
+    ...rest,
+    ...(rest.pool ? { pool: strip(rest.pool) } : {}),
+    ...(rest.reserved ? { reserved: strip(rest.reserved) } : {}),
+  };
+}
+
 export interface MetaPoolsControllerDeps {
   /** Live warm-pool status snapshot (enabled + capacity). */
   status: () => MetaPoolsStatus;
@@ -11,7 +23,7 @@ export interface MetaPoolsControllerDeps {
    * immediately (no restart), and returns the refreshed status. Throws when
    * warm pools are disabled.
    */
-  resize: (size: number) => MetaPoolsStatus;
+  resize: (size: number, limits?: MetaPoolLimits) => MetaPoolsStatus;
   /**
    * Live shared headless process budget. Stamped onto *every* response here
    * rather than by each caller: the mutation previously returned a status
@@ -32,6 +44,12 @@ export interface MetaPoolsControllerDeps {
   setCredentialSource: (source: MetaCredentialSourceSetting) => MetaPoolsStatus;
   /** Metasession usage grouped by IDE service over the last `hours`. */
   usage: (hours: number) => MetaUsageSummary;
+}
+
+/** Optional pool limits applied with a resize: the IDE reserve and the per-session memory estimate. */
+export interface MetaPoolLimits {
+  reservedSize?: number;
+  sessionMemoryMb?: number;
 }
 
 export type MetaCredentialSourceSetting = 'auto' | 'ide-token' | 'provider-default';
@@ -55,7 +73,16 @@ function usageHours(value: string | undefined): number {
   return hours;
 }
 
-function assertResize(body: unknown): { size: number } {
+function optionalInteger(record: Record<string, unknown>, key: string, min: number, max: number): number | undefined {
+  const value = record[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw new ValidationError(`${key} must be a whole number from ${min} to ${max}`);
+  }
+  return value;
+}
+
+function assertResize(body: unknown): { size: number; limits: MetaPoolLimits } {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     throw new ValidationError('body must be an object');
   }
@@ -67,7 +94,15 @@ function assertResize(body: unknown): { size: number } {
   ) {
     throw new ValidationError('size must be a whole number of 0 or more');
   }
-  return { size: record.size };
+  const reservedSize = optionalInteger(record, 'reservedSize', 0, 4);
+  const sessionMemoryMb = optionalInteger(record, 'sessionMemoryMb', 64, 8192);
+  return {
+    size: record.size,
+    limits: {
+      ...(reservedSize === undefined ? {} : { reservedSize }),
+      ...(sessionMemoryMb === undefined ? {} : { sessionMemoryMb }),
+    },
+  };
 }
 
 /**
@@ -90,14 +125,16 @@ export function createMetaPoolsRoutes(deps: MetaPoolsControllerDeps): Route[] {
     {
       method: 'get',
       path: '/meta/pools',
-      handler: () => respond(deps.status()),
+      // `?view=summary` drops per-session turn history (~50 KB per session) for
+      // frequent pollers such as the Review Board fan-out and the status bar.
+      handler: (req) => respond(req.query?.view === 'summary' ? summarize(deps.status()) : deps.status()),
     },
     {
       method: 'post',
       path: '/meta/pools/resize',
       handler: (req) => {
-        const { size } = assertResize(req.body);
-        return respond(deps.resize(size));
+        const { size, limits } = assertResize(req.body);
+        return respond(deps.resize(size, limits));
       },
     },
     { method: 'post', path: '/meta/pools/recover', handler: () => respond(deps.recover()) },

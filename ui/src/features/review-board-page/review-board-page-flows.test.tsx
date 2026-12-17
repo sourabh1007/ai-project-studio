@@ -97,7 +97,7 @@ function client(value: ReviewBoard | (() => ReviewBoard), nodes: PrReview['chang
     analyzeReviewBoardPerspective: vi.fn(),
     analyzeReviewBoardPerspectives: vi.fn(async () => {}),
     pullLatestPrReview: vi.fn(),
-    getMetaPools: vi.fn(),
+    getMetaPoolsSummary: vi.fn(),
     getMetaModels: vi.fn().mockResolvedValue([]),
     listSkills: vi.fn().mockResolvedValue([]),
     chatReviewBoard: vi.fn(),

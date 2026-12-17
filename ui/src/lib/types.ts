@@ -2315,6 +2315,8 @@ export interface MetaSessionTurn {
   at: number;
   /** Routing purpose the turn served — its "where in the IDE". */
   purpose: string;
+  /** Agent the turn worked for (e.g. `review-board`); absent for IDE work. */
+  agentId?: string;
   /**
    * Human-readable description of the concrete work the turn performed (e.g.
    * "Repository analysis"). Absent when the caller supplied no label — the UI
@@ -2338,6 +2340,8 @@ export interface MetaSessionTurn {
  */
 export interface MetaSessionLiveTurn {
   purpose: string;
+  /** Agent the in-flight turn works for; absent for IDE work. */
+  agentId?: string;
   label?: string;
   /** The full inline prompt the IDE sent for this turn (IDE → AI). */
   prompt: string;
@@ -2398,6 +2402,12 @@ export interface MetaPoolStat {
   held?: boolean;
   /** Failing sessions are not replaced before this epoch ms (backoff). */
   replaceHoldUntil?: number;
+  /** Requests waiting for a free session right now. */
+  waiting?: number;
+  /** `ide` = reserved for IDE background jobs; `agent` = the configurable agent pool. */
+  lane?: 'ide' | 'agent';
+  /** Present while resources keep the pool below its target, with what to do about it. */
+  capacityLimit?: { kind: 'memory' | 'process-limit' | 'cpu'; reason: string; actions: string[]; since: number };
 }
 
 /** Aggregate warm metasession pool status for the Settings page. */
@@ -2423,8 +2433,12 @@ export interface MetaPoolsStatus {
   enabled: boolean;
   /** Model powering warm sessions, when known. */
   model?: string;
-  /** The shared warm pool; absent when warm sessions are disabled. */
+  /** The agent pool (its size is a ceiling); absent when warm sessions are disabled. */
   pool?: MetaPoolStat;
+  /** Sessions reserved for IDE background jobs; absent when there is no reserve. */
+  reserved?: Omit<MetaPoolStat, 'suggestedSize'>;
+  /** CLI processes outside the warm pools. */
+  otherCli?: { interactive: number; headless: number };
   /** Self-healing state; absent until the warm pool has started. */
   health?: MetaHealth;
 }

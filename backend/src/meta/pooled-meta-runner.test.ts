@@ -3,7 +3,9 @@ import { AcpRequestError } from './acp/acp-client.js';
 import type { MetaRequest, MetaRunResult, MetaRunner } from './meta-runner.js';
 import type { MetaSessionPoolStats } from './acp/acp-pool.js';
 import {
+  createLaneRoutedMetaRunner,
   createPooledMetaRunner,
+  metaLaneOf,
   metaPoolsStatus,
   type WarmPool,
 } from './pooled-meta-runner.js';
@@ -404,6 +406,34 @@ describe('createPooledMetaRunner', () => {
     });
     await expect(runner.run(req())).rejects.toThrow('timed out');
     expect(demand.events).toEqual(['begin', 'end']);
+  });
+});
+
+describe('lane routing', () => {
+  it('sends agent and warm-only work to the agent pool and everything else to the IDE reserve', async () => {
+    expect(metaLaneOf({})).toBe('ide');
+    expect(metaLaneOf({ correlation: { runId: 'r' } })).toBe('ide');
+    expect(metaLaneOf({ correlation: { runId: 'r', agentId: 'bug-bash' } })).toBe('agent');
+    expect(metaLaneOf({ requireWarm: true })).toBe('agent');
+    const ide = coldRunner('ide');
+    const agent = coldRunner('agent');
+    const router = createLaneRoutedMetaRunner({ ide, agent });
+    expect(await router.run(req())).toBe('ide');
+    expect((await router.runDetailed(req({ requireWarm: true }))).text).toBe('agent');
+    expect(ide.calls).toHaveLength(1);
+    expect(agent.calls).toHaveLength(1);
+    let reserve = false;
+    const shared = createLaneRoutedMetaRunner({ ide, agent }, () => reserve);
+    expect(await shared.run(req())).toBe('agent');
+    reserve = true;
+    expect(await shared.run(req())).toBe('ide');
+  });
+
+  it('reports the IDE reserve next to the agent pool', () => {
+    const status = metaPoolsStatus(true, { stats: () => stats({ size: 5 }) }, undefined, undefined,
+      { stats: () => stats({ size: 2, lane: 'ide' }) });
+    expect(status.reserved).toMatchObject({ size: 2, lane: 'ide' });
+    expect(status.pool?.size).toBe(5);
   });
 });
 
