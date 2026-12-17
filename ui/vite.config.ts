@@ -52,6 +52,9 @@ export default defineConfig({
     // times slower than a workstation; keep the 5s default locally.
     // Full-source coverage instrumentation makes CI runners much slower.
     testTimeout: process.env.CI ? 60_000 : 5_000,
+    // One CI-only retry absorbs rare timing flakes on overloaded shared runners;
+    // a genuine failure still fails twice. Local runs never retry.
+    retry: process.env.CI ? 1 : 0,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],

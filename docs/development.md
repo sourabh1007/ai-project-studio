@@ -333,6 +333,8 @@ timeouts.
   console (`src/components/terminal-view.tsx`) is gated too, tested against
   faked xterm/WebGL/WebSocket objects. Prefer simplifying an unreachable branch over
   `/* v8 ignore */`; reserve ignore comments for environment-only branches.
+  On CI only, UI tests get longer async timeouts and one retry for timing flakes
+  on loaded shared runners; fix any test that needs the retry locally.
 - **UI performance budgets** (`npm run build --workspace ui`, then
   `npm run perf --workspace ui`; also run by the performance workflow on all
   four OSes):

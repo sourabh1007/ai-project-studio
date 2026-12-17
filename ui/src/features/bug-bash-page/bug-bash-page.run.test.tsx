@@ -277,7 +277,7 @@ describe('Bug Bash run', () => {
     await waitFor(() => expect(h.spies.run).toHaveBeenCalled());
     const signal = h.spies.run.mock.calls[0][3] as AbortSignal;
     h.spies.cancel.mockResolvedValueOnce({ cancelled: true, run: mkRun({ status: 'generated', scenarios: [richScenario] }) });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel & reset' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel & reset' }));
     await waitFor(() => expect(stepButton('Review')).toHaveAttribute('aria-current', 'step'));
     expect(signal.aborted).toBe(true);
     expect(screen.queryByRole('alert')).toBeNull();

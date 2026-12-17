@@ -359,7 +359,7 @@ describe('Bug Bash generation', () => {
   it('cancels and resets an in-flight generation back to Describe', async () => {
     const h = await startGenerate();
     h.spies.cancel.mockResolvedValueOnce({ cancelled: true, run: mkRun({ featureInfo: 'Cart' }) });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel & reset' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel & reset' }));
     await waitFor(() => expect(stepButton('Describe')).toHaveAttribute('aria-current', 'step'));
     expect(h.spies.cancel).toHaveBeenCalledWith('f1', 'att');
     expect(screen.queryByRole('alert')).toBeNull();
@@ -439,7 +439,7 @@ describe('Bug Bash reconnect', () => {
     const h = setup(mkRun({ featureInfo: 'Cart', status: 'running', scenarios: [mkScenario()] }));
     await waitFor(() => expect(h.spies.stream).toHaveBeenCalled());
     h.spies.cancel.mockResolvedValueOnce({ cancelled: true, run: mkRun({ featureInfo: 'Cart', status: 'generated', scenarios: [mkScenario()] }) });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel & reset' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel & reset' }));
     expect(await screen.findByText('Proposed scenarios')).toBeInTheDocument();
     expect(stepButton('Review')).toHaveAttribute('aria-current', 'step');
   });
@@ -448,16 +448,16 @@ describe('Bug Bash reconnect', () => {
     const h = setup(mkRun({ featureInfo: 'Cart', status: 'generating' }));
     await waitFor(() => expect(h.spies.stream).toHaveBeenCalled());
     h.spies.cancel.mockRejectedValueOnce(new Error('cancel failed'));
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel & reset' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel & reset' }));
     await waitFor(() => expect(alert()).toHaveTextContent('cancel failed'));
     h.spies.cancel.mockRejectedValueOnce('plain cancel failure');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel & reset' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel & reset' }));
     await waitFor(() => expect(alert()).toHaveTextContent('plain cancel failure'));
     h.spies.cancel.mockRejectedValueOnce(new DOMException('aborted', 'AbortError'));
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel & reset' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel & reset' }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     h.spies.cancel.mockResolvedValueOnce({ cancelled: true, run: null });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel & reset' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel & reset' }));
     await waitFor(() => expect(stepButton('Describe')).toHaveAttribute('aria-current', 'step'));
   });
 });
