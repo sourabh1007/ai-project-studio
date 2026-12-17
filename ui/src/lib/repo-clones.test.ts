@@ -91,4 +91,13 @@ describe('trackRepoClone', () => {
     expect(deps.dismiss).toHaveBeenCalledWith('toast-progress');
     expect(deps.notify).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'warning', title: 'Lost track of cloning One/Manifest' }));
   });
+
+  it('treats a missing job response as a failed status check instead of crashing', async () => {
+    const { deps, tick, polls } = setup([undefined as unknown as RepoCloneJob, { ...job, status: 'done', repository }]);
+    await tick();
+    expect(polls).toHaveLength(1);
+    expect(deps.dismiss).not.toHaveBeenCalled();
+    await tick();
+    expect(deps.onAdded).toHaveBeenCalledWith(repository);
+  });
 });

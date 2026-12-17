@@ -49,6 +49,8 @@ export function trackRepoClone(job: RepoCloneJob, deps: CloneTrackerDeps): void 
     let current: RepoCloneJob;
     try {
       current = await deps.getJob(job.id);
+      // A missing job is treated like a failed status check, never a crash.
+      if (!current) throw new Error('Clone status unavailable');
       failures = 0;
     } catch {
       failures += 1;
