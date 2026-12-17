@@ -1949,6 +1949,9 @@ describe('McpManager card and dialog details', () => {
     expect(await screen.findByText('Restarted 2 running sessions with the new configuration.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Restart Azure' }));
     expect(await screen.findByText('Operation completed for Azure. No live CLI session was restarted.')).toBeInTheDocument();
+    // The restart button stays disabled until the first restart fully settles;
+    // a click before then is ignored, so wait for it on slow runners.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Restart Azure' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Restart Azure' }));
     expect(await screen.findByText('Reconnected by the CLI.')).toBeInTheDocument();
   });

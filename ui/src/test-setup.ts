@@ -5,7 +5,7 @@ import { afterEach } from 'vitest';
 // Slower shared CI runners (notably macOS) can exceed Testing Library's 1s
 // default for findBy*/waitFor under full-suite load; the per-test timeout
 // still bounds a genuinely stuck test.
-configure({ asyncUtilTimeout: process.env.CI ? 5_000 : 2_000 });
+configure({ asyncUtilTimeout: process.env.CI ? 15_000 : 2_000 });
 
 // Node's native storage can shadow jsdom's origin-scoped browser storage.
 const browser = (globalThis as typeof globalThis & { jsdom: { window: Window } }).jsdom.window;

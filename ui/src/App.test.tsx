@@ -251,7 +251,7 @@ describe('App workspace tab persistence', () => {
   // waits on a dynamic import. Under coverage instrumentation that can exceed
   // the 1s default and fail a test that is about tab persistence, not startup
   // latency.
-  const LAZY_VIEW_TIMEOUT = { timeout: 10_000 };
+  const LAZY_VIEW_TIMEOUT = { timeout: process.env.CI ? 30_000 : 10_000 };
   const findView = (text: string) => screen.findByText(text, undefined, LAZY_VIEW_TIMEOUT);
   const findControl = (name: string) =>
     screen.findByRole('button', { name }, LAZY_VIEW_TIMEOUT);

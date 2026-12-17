@@ -50,7 +50,8 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, 'src/perf/**'],
     // Shared CI runners (notably Intel macOS) run the heavy jsdom suites several
     // times slower than a workstation; keep the 5s default locally.
-    testTimeout: process.env.CI ? 20_000 : 5_000,
+    // Full-source coverage instrumentation makes CI runners much slower.
+    testTimeout: process.env.CI ? 60_000 : 5_000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
