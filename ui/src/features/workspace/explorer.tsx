@@ -20,7 +20,9 @@ import { useAsync } from '../../hooks/use-async.js';
 import { usePersistentState } from '../../hooks/use-persistent-state.js';
 import { withOperationKey } from '../../lib/operation-keys.js';
 import type { LiveState } from '../../lib/stream.js';
+import { LiveStoreProvider, pickEntries, shallowEqual, useLiveSelector } from '../../lib/live-store.js';
 import {
+  featureSessionRevision,
   mergeLive,
   resolveSessionMetrics,
   sessionLiveTotals,
@@ -176,12 +178,15 @@ function UsageBadge({ node, label, onOpenEvents }: {
   </>;
 }
 
+function sameSessionOverlay(a: Pick<LiveState, 'sessions' | 'streamInterrupted'>, b: Pick<LiveState, 'sessions' | 'streamInterrupted'>): boolean {
+  return a.streamInterrupted === b.streamInterrupted && shallowEqual(a.sessions, b.sessions);
+}
+
 function SessionRow({
   session,
   ordinal,
   customName,
   active,
-  live,
   persisted,
   onOpen,
   onRename,
@@ -191,7 +196,6 @@ function SessionRow({
   ordinal: number;
   customName: string | undefined;
   active: boolean;
-  live: LiveState;
   persisted: SessionBreakdown | undefined;
   onOpen: () => void;
   onRename: (name: string) => void | Promise<void>;
@@ -231,7 +235,8 @@ function SessionRow({
   // glance, with the full name surfaced via the tooltip/title.
   const providerName = providerLabel(session.provider);
   const providerMonogram = providerName.charAt(0).toUpperCase();
-  const liveTotals = sessionLiveTotals(live, session.id);
+  const liveTotals = useLiveSelector((state) => sessionLiveTotals(state, session.id), { equal: shallowEqual });
+  const fileChanges = useLiveSelector((state) => state.fileChangesBySession[session.id] ?? 0);
   // The persisted rollup is the authoritative source of truth: every usage
   // event is persisted and emitted together on the backend, so the rollup is
   // complete across reloads, whereas the live SSE feed only carries events
@@ -406,7 +411,7 @@ function SessionRow({
           <SkillChips scope="session" targetId={session.id} reloadSignal={skillSignal} />
           <SessionFiles
             sessionId={session.id}
-            reloadSignal={live.fileChangesBySession[session.id] ?? 0}
+            reloadSignal={fileChanges}
           />
         </div>
       )}
@@ -585,7 +590,6 @@ function AddAgentModal({
 
 function FeatureNode({
   feature,
-  live,
   activeSessionId,
   names,
   onOpenSession,
@@ -611,7 +615,6 @@ function FeatureNode({
   onCreateFeatureInGroup,
 }: {
   feature: Feature;
-  live: LiveState;
   activeSessionId: string | null;
   names: Record<string, string>;
   onOpenSession: (session: Session, label: string) => void;
@@ -703,9 +706,12 @@ function FeatureNode({
   );
   const [featureGroupName, setFeatureGroupName] = useState('');
   const [featureGroupBusy, setFeatureGroupBusy] = useState(false);
+  const sessionRevision = useLiveSelector((state) => featureSessionRevision(state, feature.id));
+  const usageRevision = useLiveSelector((state) => featureUsageRevision(state, feature.id));
+  const reviewSignal = useLiveSelector((state) => state.prReviews[feature.id]);
   const sessions = useAsync(
     () => (expanded ? api.listSessions(feature.id) : Promise.resolve([])),
-    [feature.id, expanded, treeRevision, live.sessionRevision],
+    [feature.id, expanded, treeRevision, sessionRevision],
   );
   const groups = useAsync(
     () => (expanded ? api.listGroups(feature.id) : Promise.resolve([])),
@@ -713,7 +719,7 @@ function FeatureNode({
   );
   const usage = useAsync(
     () => (expanded ? api.getFeatureUsage(feature.id) : Promise.resolve(null)),
-    [feature.id, expanded, treeRevision, featureUsageRevision(live, feature.id)],
+    [feature.id, expanded, treeRevision, usageRevision],
   );
 
   // When the delete confirmation opens, load the exact on-disk worktrees (and
@@ -743,7 +749,12 @@ function FeatureNode({
     };
   }, [confirming, api, feature.id]);
 
-  const rows = (sessions.data ?? []).map((s) => mergeLive(s, live));
+  const sessionIds = (sessions.data ?? []).map((s) => s.id);
+  const liveSessions = useLiveSelector((state) => ({
+    streamInterrupted: state.streamInterrupted,
+    sessions: pickEntries(state.sessions, sessionIds),
+  }), { equal: sameSessionOverlay });
+  const rows = (sessions.data ?? []).map((s) => mergeLive(s, liveSessions));
   // Stable per-session ordinals: prefer the session's immutable creation
   // sequence so the "Session #N" fallback label never changes when the session
   // is moved between features or reordered. Legacy sessions without a sequence
@@ -1210,7 +1221,7 @@ function FeatureNode({
           <AttachedAgents
             feature={feature}
             expanded={expanded}
-            reviewSignal={live.prReviews[feature.id]}
+            reviewSignal={reviewSignal}
             refreshSignal={agentRefresh}
             onOpenAgent={onOpenAgent}
           />
@@ -1286,7 +1297,6 @@ function FeatureNode({
                 ordinal={ordinal}
                 customName={names[session.id]}
                 active={session.id === activeSessionId}
-                live={live}
                 persisted={persistedBySession.get(session.id)}
                 onOpen={() =>
                   onOpenSession(
@@ -1490,7 +1500,6 @@ function RepoNode({
   repositoryContext,
   features,
   defaultExpanded,
-  live,
   activeSessionId,
   names,
   onOpenSession,
@@ -1522,7 +1531,6 @@ function RepoNode({
   repositoryContext?: RepositoryContext | null;
   features: Feature[];
   defaultExpanded: boolean;
-  live: LiveState;
   activeSessionId: string | null;
   names: Record<string, string>;
   onOpenSession: (session: Session, label: string) => void;
@@ -1624,7 +1632,6 @@ function RepoNode({
     <FeatureNode
       key={feature.id}
       feature={feature}
-      live={live}
       activeSessionId={activeSessionId}
       names={names}
       onOpenSession={onOpenSession}
@@ -1897,8 +1904,16 @@ function RepoNode({
  * repo and sessions run inside its local checkout. Add a repo from the header,
  * create features under it, and launch sessions per feature.
  */
-export function Explorer({
-  live,
+/**
+ * Live reads below go through selector hooks, so each row re-renders only when
+ * its own slice of the stream changes. An explicit live snapshot (tests)
+ * replaces the shared store for the whole tree.
+ */
+export function Explorer({ live, ...props }: { live?: LiveState } & Parameters<typeof ExplorerTree>[0]) {
+  return <LiveStoreProvider live={live}><ExplorerTree {...props} /></LiveStoreProvider>;
+}
+
+function ExplorerTree({
   activeSessionId,
   activeTab = null,
   names,
@@ -1914,7 +1929,6 @@ export function Explorer({
   onDeleteSession,
   onCollapse,
 }: {
-  live: LiveState;
   activeSessionId: string | null;
   activeTab?: WorkspaceTab | null;
   names: Record<string, string>;
@@ -1934,6 +1948,8 @@ export function Explorer({
   onCollapse: () => void;
 }) {
   const api = useApi();
+  const usageRevision = useLiveSelector(workspaceUsageRevision);
+  const streamedContexts = useLiveSelector((state) => state.repositoryContexts);
   const repos = useAsync(() => api.listRepos(), [], 'repos');
   const automation = useAutomationReadiness();
   const features = useAsync(() => api.listFeatures(), [], 'features');
@@ -2078,7 +2094,7 @@ export function Explorer({
     });
   }
   const usageSummary = useUsageSummary(
-    `${JSON.stringify(treeRevision)}:${workspaceUsageRevision(live)}:${JSON.stringify(
+    `${JSON.stringify(treeRevision)}:${usageRevision}:${JSON.stringify(
       features.data?.map(({ id, parentFeatureId, parentGroupId }) => [id, parentFeatureId, parentGroupId]),
     )}`,
   );
@@ -2416,7 +2432,7 @@ export function Explorer({
   function contextFor(repo: Repository): RepositoryContext {
     const repoId = repo.id;
     const fetched = repositoryContexts[repoId];
-    const streamed = live.repositoryContexts[repoId];
+    const streamed = streamedContexts[repoId];
     if (!fetched && !streamed) {
       return {
         repositoryId: repoId,
@@ -2701,7 +2717,6 @@ export function Explorer({
             repositoryContext={contextFor(repo)}
             features={allFeatures.filter((f) => f.repoId === repo.id)}
             defaultExpanded
-            live={live}
             activeSessionId={activeSessionId}
             names={names}
             onOpenSession={onOpenSession}
@@ -2735,7 +2750,6 @@ export function Explorer({
             repositoryContext={null}
             features={orphanFeatures}
             defaultExpanded={repoList.length === 0}
-            live={live}
             activeSessionId={activeSessionId}
             names={names}
             onOpenSession={onOpenSession}

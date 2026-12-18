@@ -433,16 +433,115 @@ textarea.input:focus {
 }
 
 /* Bottom-right (default) sits above the status bar with the newest toast
-   nearest the corner; top-right stacks downward from the top. */
+   nearest the corner; top-right stacks downward from the top. The control
+   bar always stays above the list. */
 .toaster {
   bottom: 36px;
+}
+
+.toaster-list {
+  display: flex;
   flex-direction: column;
 }
 
 :root[data-toast-placement='top-right'] .toaster {
   top: 16px;
   bottom: auto;
+}
+
+:root[data-toast-placement='top-right'] .toaster-list {
   flex-direction: column-reverse;
+}
+
+/* No text selection while the stack is being dragged. */
+.toaster.is-dragging {
+  user-select: none;
+}
+
+/* Compact control bar: drag handle, count, reset and collapse. Only the bar
+   itself takes pointer events, like the toast cards. */
+.toaster-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  align-self: flex-end;
+  margin-bottom: 2px;
+  padding: 2px;
+  pointer-events: auto;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  backdrop-filter: blur(12px) saturate(1.2);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
+  border-radius: 999px;
+  box-shadow: var(--shadow-popover);
+  font-size: var(--fs-meta);
+}
+
+.toaster-handle,
+.toaster-bar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    color var(--motion-hover) var(--ease-standard),
+    background-color var(--motion-hover) var(--ease-standard);
+}
+
+.toaster-handle {
+  padding: 0 8px 0 4px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.toaster.is-dragging .toaster-handle {
+  cursor: grabbing;
+}
+
+.toaster-bar-button {
+  justify-content: center;
+  width: 22px;
+  padding: 0;
+}
+
+.toaster-handle:hover,
+.toaster-bar-button:hover,
+.toaster-handle:focus-visible,
+.toaster-bar-button:focus-visible {
+  color: var(--text);
+  background: var(--item-hover);
+}
+
+.toaster-handle:focus-visible,
+.toaster-bar-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.toaster-bar-count {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  text-align: center;
+  font-weight: var(--weight-medium);
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+}
+
+/* Collapsed: the toasts stay mounted (timers keep running) but are clipped
+   away and inert, leaving only the bar with its count. */
+.toaster.is-collapsed .toaster-list {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
 }
 
 /* Each toast lives in a slot whose row collapses when it leaves, so the

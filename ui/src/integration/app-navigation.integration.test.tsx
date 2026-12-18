@@ -5,6 +5,7 @@ import { App } from '../App.js';
 import type { ApiClient } from '../lib/api.js';
 
 vi.mock('../hooks/use-usage-stream.js', () => ({
+  useLiveStreamConnection: () => undefined,
   useUsageStream: () => ({
     sessions: {},
     usageByKey: {},

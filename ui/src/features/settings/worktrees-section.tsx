@@ -1,3 +1,4 @@
+import { startVisibleInterval } from '../../lib/visible-interval.js';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { useEffect, useRef, useState } from 'react';
@@ -39,12 +40,12 @@ export function WorktreesSection({ embedded }: { embedded?: boolean } = {}) {
 
   useEffect(() => {
     mounted.current = true;
-    const timer = window.setInterval(reload, 3000);
+    const stopPolling = startVisibleInterval(reload, 3000);
     const refresh = () => reload();
     window.addEventListener('focus', refresh);
     return () => {
       mounted.current = false;
-      window.clearInterval(timer);
+      stopPolling();
       window.removeEventListener('focus', refresh);
     };
   }, [reload]);

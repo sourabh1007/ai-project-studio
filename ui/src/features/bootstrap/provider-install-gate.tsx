@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
+import { loadProviderBootstrap } from '../../hooks/use-provider-bootstrap.js';
 import { useStartupPending } from '../../app/desktop-lifecycle.js';
 import { resolveApiBase } from '../../lib/api-base.js';
 import { CheckIcon, ImportIcon, ProviderIcon, RefreshIcon, SessionIcon, WarningIcon } from '../../components/icons.js';
@@ -58,8 +59,8 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
       setError('Could not confirm whether the AI CLI is installed: the status check timed out.');
       setPhase('error');
     }, STATUS_TIMEOUT_MS);
-    api
-      .getProviderBootstrap()
+    // Startup shares the bootstrap other views load; retries and explicit setup need current state.
+    loadProviderBootstrap(api, { force: attempt > 0 || forceChoose })
       .then((info) => {
         if (cancelled) {
           return;
@@ -150,7 +151,7 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
     setError(null);
     try {
       await api.stopIdleProviderWorkers();
-      const refreshed = await api.getProviderBootstrap();
+      const refreshed = await loadProviderBootstrap(api, { force: true });
       if (mounted.current) setInfo(refreshed);
     } catch (failure: unknown) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : String(failure));

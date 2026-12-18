@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useApi } from '../../app/api-context.js';
+import { loadProviderBootstrap } from '../../hooks/use-provider-bootstrap.js';
 import { useAsync } from '../../hooks/use-async.js';
 import type { Session } from '../../lib/types.js';
 import { installedProviders } from '../../lib/providers.js';
@@ -25,7 +26,9 @@ export function NewSessionForm({
   onCancel: () => void;
 }) {
   const api = useApi();
-  const bootstrap = useAsync(() => api.getProviderBootstrap(), []);
+  // The first load may reuse a fresh shared bootstrap; reloads (focus, rejection, CLI change) always refetch.
+  const bootstrapLoads = useRef(0);
+  const bootstrap = useAsync(() => loadProviderBootstrap(api, { force: bootstrapLoads.current++ > 0 }), []);
   const available = useMemo(
     () => bootstrap.loading || bootstrap.error || bootstrap.data?.selectionRequired === true
       ? [] : installedProviders(bootstrap.data?.providers ?? [])
@@ -71,7 +74,7 @@ export function NewSessionForm({
     setError(null);
     const initialPrompt = prompt.trim();
     try {
-      const current = await api.getProviderBootstrap();
+      const current = await loadProviderBootstrap(api, { force: true });
       if (!mountedRef.current) return;
       bootstrap.updateData(current);
       if (current.selectionRequired === true) {

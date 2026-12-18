@@ -249,6 +249,11 @@ describe('ReviewBoardPage sign-off identity', () => {
     c.chatReviewBoard = vi.fn().mockResolvedValue({ answer: 'The captured patch preserves the operation key.' });
     render(<ApiProvider value={c}><ReviewBoardPage featureId={value.featureId} /></ApiProvider>);
     await screen.findByRole('button', { name: 'Run details and perspectives' });
+    const detailsAction = screen.getByRole('button', { name: 'Run details and perspectives' });
+    expect(detailsAction).toHaveAttribute('title', 'Run details and perspectives');
+    expect(detailsAction).toHaveTextContent('');
+    expect(detailsAction.querySelector('svg')).not.toBeNull();
+    expect(document.querySelector('summary[aria-label="More review actions"] svg')).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Review agent' })).not.toBeInTheDocument();
     expect(c.chatReviewBoard).not.toHaveBeenCalled();
     await openDetails();

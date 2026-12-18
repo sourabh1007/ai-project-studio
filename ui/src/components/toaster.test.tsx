@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearToasts, getToasts, notify } from '../lib/toasts.js';
-import { Toaster } from './toaster.js';
+import { clampToasterOffset, Toaster, TOASTER_COLLAPSED_KEY, TOASTER_OFFSET_KEY } from './toaster.js';
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
@@ -113,5 +113,144 @@ describe('Toaster dismissal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
     advance(1_000);
     expect(screen.queryByText('Heads up')).not.toBeInTheDocument();
+  });
+});
+
+describe('Toaster positioning', () => {
+  const region = () => document.querySelector('section.toaster') as HTMLElement;
+  const placeAt = (left: number, top: number, width = 300, height = 100) => {
+    vi.spyOn(region(), 'getBoundingClientRect').mockReturnValue(
+      { left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) } as DOMRect);
+  };
+
+  it('keeps the region click-through and hides the bar without toasts', () => {
+    render(<Toaster />);
+    expect(screen.queryByRole('group', { name: 'Notification controls' })).not.toBeInTheDocument();
+    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    expect(screen.getByRole('group', { name: 'Notification controls' })).toHaveTextContent('1 notifications');
+    expect(region().style.transform).toBe('');
+  });
+
+  it('drags the stack within the viewport and persists the position', () => {
+    const { unmount } = render(<Toaster />);
+    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    placeAt(700, 600);
+    const handle = screen.getByRole('button', { name: 'Move notifications' });
+    fireEvent.pointerDown(handle, { button: 2, clientX: 750, clientY: 610 });
+    fireEvent.pointerMove(window, { clientX: 700, clientY: 600 });
+    expect(region().style.transform).toBe('');
+    fireEvent.pointerDown(handle, { button: 0, clientX: 750, clientY: 610 });
+    expect(region()).toHaveClass('is-dragging');
+    fireEvent.pointerMove(window, { clientX: 650, clientY: 500 });
+    expect(region().style.transform).toBe('translate(-100px, -110px)');
+    placeAt(600, 490);
+    fireEvent.pointerMove(window, { clientX: -5000, clientY: 9000 });
+    // Clamped to the left edge and to the viewport bottom (768 - 100 - 600).
+    expect(region().style.transform).toBe('translate(-700px, 68px)');
+    fireEvent.pointerUp(window);
+    expect(region()).not.toHaveClass('is-dragging');
+    fireEvent.pointerMove(window, { clientX: 0, clientY: 0 });
+    expect(region().style.transform).toBe('translate(-700px, 68px)');
+    expect(JSON.parse(window.localStorage.getItem(TOASTER_OFFSET_KEY)!)).toEqual({ x: -700, y: 68 });
+    unmount();
+    render(<Toaster />);
+    expect(region().style.transform).toBe('translate(-700px, 68px)');
+  });
+
+  it('stops an active drag when unmounted or cancelled', () => {
+    const { unmount } = render(<Toaster />);
+    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    const handle = screen.getByRole('button', { name: 'Move notifications' });
+    fireEvent.pointerDown(handle, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerCancel(window);
+    expect(region()).not.toHaveClass('is-dragging');
+    fireEvent.pointerDown(handle, { button: 0, clientX: 10, clientY: 10 });
+    unmount();
+    expect(() => fireEvent.pointerMove(window, { clientX: 50, clientY: 50 })).not.toThrow();
+  });
+
+  it('moves with arrow keys and resets with Home or the reset button', () => {
+    render(<Toaster />);
+    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    placeAt(500, 400);
+    const handle = screen.getByRole('button', { name: 'Move notifications' });
+    expect(screen.queryByRole('button', { name: 'Reset notification position' })).not.toBeInTheDocument();
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    expect(region().style.transform).toBe('translate(-16px, 0px)');
+    placeAt(484, 400);
+    fireEvent.keyDown(handle, { key: 'ArrowUp', shiftKey: true });
+    expect(region().style.transform).toBe('translate(-16px, -64px)');
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    expect(region().style.transform).toBe('translate(-16px, -64px)');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset notification position' }));
+    expect(region().style.transform).toBe('');
+    placeAt(500, 400);
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    expect(region().style.transform).toBe('translate(16px, 16px)');
+    fireEvent.keyDown(handle, { key: 'Home' });
+    expect(region().style.transform).toBe('');
+  });
+
+  it('pulls a saved position that is now off-screen back into view on mount, resize and placement change', async () => {
+    window.localStorage.setItem(TOASTER_OFFSET_KEY, JSON.stringify({ x: -2000, y: 0 }));
+    const rect = (left: number) => ({ left, top: 600, right: left + 300, bottom: 700, width: 300, height: 100,
+      x: left, y: 600, toJSON: () => ({}) }) as DOMRect;
+    const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(-1500));
+    try {
+      render(<Toaster />);
+      expect(region().style.transform).toBe('translate(-500px, 0px)');
+      measure.mockReturnValue(rect(-200));
+      act(() => { window.dispatchEvent(new Event('resize')); });
+      expect(region().style.transform).toBe('translate(-300px, 0px)');
+      measure.mockReturnValue(rect(-50));
+      await act(async () => {
+        document.documentElement.setAttribute('data-toast-placement', 'top-right');
+        await Promise.resolve();
+      });
+      expect(region().style.transform).toBe('translate(-250px, 0px)');
+      measure.mockReturnValue(rect(0));
+      act(() => { window.dispatchEvent(new Event('resize')); });
+      expect(region().style.transform).toBe('translate(-250px, 0px)');
+    } finally {
+      document.documentElement.removeAttribute('data-toast-placement');
+      measure.mockRestore();
+    }
+  });
+
+  it('ignores an invalid persisted position', () => {
+    window.localStorage.setItem(TOASTER_OFFSET_KEY, JSON.stringify({ x: 'far', y: 3 }));
+    window.localStorage.setItem(TOASTER_COLLAPSED_KEY, JSON.stringify('yes'));
+    render(<Toaster />);
+    expect(region().style.transform).toBe('');
+    expect(region()).not.toHaveClass('is-collapsed');
+  });
+
+  it('collapses the stack, keeping timers and persisting the choice', () => {
+    const { unmount } = render(<Toaster />);
+    act(() => { notify({ kind: 'success', title: 'Saved' }); });
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse notifications' }));
+    expect(region()).toHaveClass('is-collapsed');
+    expect(document.querySelector('.toaster-list')).toHaveAttribute('inert');
+    const expand = screen.getByRole('button', { name: 'Expand notifications' });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('group', { name: 'Notification controls' })).toHaveTextContent('1 hidden notifications');
+    expect(window.localStorage.getItem(TOASTER_COLLAPSED_KEY)).toBe('true');
+    unmount();
+    render(<Toaster />);
+    expect(region()).toHaveClass('is-collapsed');
+    advance(3000);
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+    act(() => { notify({ kind: 'info', title: 'Again' }); });
+    fireEvent.click(screen.getByRole('button', { name: 'Expand notifications' }));
+    expect(region()).not.toHaveClass('is-collapsed');
+    expect(document.querySelector('.toaster-list')).not.toHaveAttribute('inert');
+  });
+});
+
+describe('clampToasterOffset', () => {
+  it('pins a stack larger than the viewport to its top-left edge', () => {
+    const rect = { left: 10, top: 20, right: 2010, bottom: 2020 };
+    expect(clampToasterOffset({ x: 50, y: 50 }, { x: 0, y: 0 }, rect, { width: 800, height: 600 })).toEqual({ x: -10, y: -20 });
   });
 });

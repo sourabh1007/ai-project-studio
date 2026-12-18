@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from './app/api-context.js';
 import { App } from './App.js';
@@ -8,6 +8,8 @@ import { useActivity } from './hooks/use-activity.js';
 import { OPEN_PROMPT_USAGE_EVENT, type PromptUsageTarget } from './features/usage/prompt-usage.js';
 import { useState } from 'react';
 import { useMonitoringHost } from './features/monitoring/monitoring-host.js';
+import { useTheme } from './hooks/use-theme.js';
+import { liveStore } from './lib/live-store.js';
 
 vi.mock('./features/usage/usage-view.js', () => ({
   UsageView: ({ promptTarget }: { promptTarget?: PromptUsageTarget }) => {
@@ -20,6 +22,7 @@ vi.mock('./features/usage/usage-view.js', () => ({
 }));
 
 vi.mock('./hooks/use-usage-stream.js', () => ({
+  useLiveStreamConnection: () => undefined,
   useUsageStream: () => ({
     sessions: {},
     usageByKey: {},
@@ -33,7 +36,7 @@ vi.mock('./hooks/use-usage-stream.js', () => ({
   }),
 }));
 vi.mock('./hooks/use-theme.js', () => ({
-  useTheme: () => ({ mode: 'dark', theme: 'dark', cycle: () => {} }),
+  useTheme: vi.fn(() => ({ mode: 'dark', theme: 'dark', cycle: () => {} })),
 }));
 vi.mock('./hooks/use-global-clipboard.js', () => ({
   useGlobalClipboard: () => null,
@@ -66,7 +69,7 @@ vi.mock('./components/plan-usage-indicator.js', () => ({
   PlanUsageIndicator: () => null,
 }));
 vi.mock('./components/connection-banner.js', () => ({
-  ConnectionBanner: () => null,
+  ConnectionBanner: ({ liveInterrupted }: { liveInterrupted?: boolean }) => (liveInterrupted ? <p>Live interrupted</p> : null),
 }));
 vi.mock('./features/updates/update-banner.js', () => ({
   UpdateBanner: () => null,
@@ -315,6 +318,25 @@ describe('App workspace tab persistence', () => {
     expect(await findView('Usage target featureTasks.promptTemplate 1')).toBeVisible();
     fireEvent(globalThis.window, new CustomEvent(OPEN_PROMPT_USAGE_EVENT, { detail: 'featureTasks.promptTemplate' }));
     expect(await findView('Usage target featureTasks.promptTemplate 2')).toBeVisible();
+  });
+
+  it('does not re-render the shell for live stream events', async () => {
+    renderApp();
+    await findControl('Open session tab');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    const shellRenders = vi.mocked(useTheme).mock.calls.length;
+    act(() => {
+      for (let index = 0; index < 25; index++) {
+        liveStore.dispatch({ type: 'session.file', sessionId: 's1' });
+        liveStore.dispatch({ type: 'meta.usage.updated', featureId: 'f1', operationId: `op-${index}` });
+        liveStore.dispatch({ type: 'context.status', status: { scope: 'feature', scopeId: 'f1', phase: 'generating' } as never });
+      }
+      liveStore.dispatch({ type: 'stream.interrupted' });
+      liveStore.flush();
+    });
+    expect(vi.mocked(useTheme).mock.calls.length).toBe(shellRenders);
+    // The live-bound leaf still updates.
+    expect(screen.getByText('Live interrupted')).toBeInTheDocument();
   });
 
   it('keeps activity in the status bar without a top loading strip', async () => {

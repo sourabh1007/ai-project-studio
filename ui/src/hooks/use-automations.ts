@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useApi } from '../app/api-context.js';
 import { usePageSnapshot } from '../app/page-cache.js';
 import type { LiveState } from '../lib/stream.js';
+import { useLiveSelector } from '../lib/live-store.js';
 import type { Automation, Subagent } from '../lib/types.js';
 
 export interface AutomationsLive {
@@ -18,8 +19,10 @@ export interface AutomationsLive {
  * page stays fresh as monitors tick. The persisted snapshot is authoritative on
  * (re)load; live events only add/update entries observed since connecting.
  */
-export function useAutomations(live: LiveState): AutomationsLive {
+export function useAutomations(live?: LiveState): AutomationsLive {
   const api = useApi();
+  const liveAutomations = useLiveSelector((state) => state.automations, { live });
+  const liveSubagents = useLiveSelector((state) => state.subagents, { live });
   const [cached, saveSnapshot] = usePageSnapshot<{
     automations: Record<string, Automation>;
     subagents: Record<string, Subagent>;
@@ -70,8 +73,8 @@ export function useAutomations(live: LiveState): AutomationsLive {
 
   // Merge the persisted snapshot with live events. Newest updatedAt wins so a
   // stale live event cannot mask a fresh reload after Pause/Cancel/Run now.
-  const automations = mergeById(snapshot.automations, live.automations);
-  const subagents = mergeById(snapshot.subagents, live.subagents);
+  const automations = mergeById(snapshot.automations, liveAutomations);
+  const subagents = mergeById(snapshot.subagents, liveSubagents);
 
   return {
     automations,

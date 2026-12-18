@@ -9,7 +9,9 @@ import { failActivity } from './lib/activity.js';
 import { reviewBoardRunStore } from './features/review-board-page/review-board-run-store.js';
 import { ActiveSessionsStatus } from './features/status-bar/active-sessions-status.js';
 import type { ActiveSessionEntry } from './features/active-sessions/active-session-types.js';
-import { useUsageStream } from './hooks/use-usage-stream.js';
+import { useLiveStreamConnection } from './hooks/use-usage-stream.js';
+import { useLiveSelector } from './lib/live-store.js';
+import type { ComponentProps } from 'react';
 import { useTheme } from './hooks/use-theme.js';
 import { useGlobalClipboard } from './hooks/use-global-clipboard.js';
 import { themeModeLabel } from './lib/theme.js';
@@ -35,8 +37,8 @@ import { OPEN_TOOL_OWNER_EVENT } from './features/settings/tools-section.js';
 import { ViewSkeleton } from './components/view-skeleton.js';
 import { useMicrosoftIdentitySync } from './hooks/use-microsoft-identity.js';
 import { CliSelector } from './features/bootstrap/cli-selector.js';
-import { CLI_SHORTCUT_CHANGED, CLI_SHORTCUT_KEY, PROVIDER_CHANGED, PROVIDER_PREFERENCES_CHANGED, cliShortcutBinding, cliShortcutLabel, isCliShortcut, ownsCliShortcut, type CliShortcut, type ProviderSelectionChange } from './lib/provider-selection.js';
-import type { ProviderSelectionInfo } from './lib/api.js';
+import { CLI_SHORTCUT_CHANGED, CLI_SHORTCUT_KEY, PROVIDER_CHANGED, cliShortcutBinding, cliShortcutLabel, isCliShortcut, ownsCliShortcut, type CliShortcut, type ProviderSelectionChange } from './lib/provider-selection.js';
+import { useProviderBootstrap } from './hooks/use-provider-bootstrap.js';
 
 // Heavy views are code-split so the initial bundle stays small. Each view is
 // warmed during idle time after startup (and on hover/focus of its dock icon),
@@ -63,6 +65,35 @@ const PlannerView = VIEWS.planner.Component;
 function prefetchView(id: keyof typeof VIEWS) {
   const preload = () => { void VIEWS[id].preload().catch(() => undefined); };
   return { onPointerEnter: preload, onFocus: preload };
+}
+
+// Small live-bound leaves: each selects only what it shows, so a stream event
+// re-renders the leaf instead of the whole shell.
+function LiveUsageView(props: Omit<ComponentProps<typeof UsageView>, 'signal'>) {
+  return <UsageView {...props} signal={useLiveSelector(liveSignal)} />;
+}
+
+function LiveConnectionBanner({ status }: { status: NonNullable<ComponentProps<typeof ConnectionBanner>>['status'] }) {
+  const interrupted = useLiveSelector((live) => live.streamInterrupted);
+  const truncated = useLiveSelector((live) => live.liveCacheTruncated);
+  return <ConnectionBanner status={status} liveInterrupted={interrupted} liveHistoryLimited={truncated} />;
+}
+
+/**
+ * Authoritative persisted IDE stats, refreshed as live events arrive. The live
+ * SSE feed alone is incomplete after reloads, so the figure is never derived
+ * from it directly.
+ */
+function IdeUsageStatus() {
+  const ideUsage = useIdeUsage(useLiveSelector(liveSignal));
+  return (
+    <span
+      className="statusbar-item statusbar-ide"
+      title="IDE AI overhead — AIC spent by the assistant's own meta sessions (summaries, task plans). Separate from feature dev cost."
+    >
+      <SkillsIcon size={12} /> {formatAic(ideUsage?.totals.nanoAiu ?? 0)} IDE AI
+    </span>
+  );
 }
 import {
   CommandPalette,
@@ -130,24 +161,12 @@ export function App() {
     });
     return () => { cancelled = true; };
   }, [api]);
-  const live = useUsageStream();
+  // App only keeps the stream connected; each consumer selects its own slice so
+  // a live event never re-renders the shell or the kept-alive views.
+  useLiveStreamConnection();
   useMicrosoftIdentitySync();
-  const [internalAgencyAvailable, setInternalAgencyAvailable] = useState(false);
-  useEffect(() => {
-    let active = true;
-    const changed = (event: Event) => {
-      const info = (event as CustomEvent<ProviderSelectionInfo>).detail;
-      setInternalAgencyAvailable(info.providers.some((provider) => provider.id === 'agency'));
-    };
-    void Promise.resolve().then(() => api.getProviderBootstrap()).then((info) => {
-      if (active) setInternalAgencyAvailable(info.providers.some((provider) => provider.id === 'agency'));
-    }).catch(() => {});
-    window.addEventListener(PROVIDER_PREFERENCES_CHANGED, changed);
-    return () => {
-      active = false;
-      window.removeEventListener(PROVIDER_PREFERENCES_CHANGED, changed);
-    };
-  }, [api]);
+  // The shared bootstrap store also follows provider preference/selection events.
+  const internalAgencyAvailable = useProviderBootstrap()?.providers.some((provider) => provider.id === 'agency') ?? false;
   const { mode, theme, cycle, toggle, setMode } = useTheme();
   useApplyUiPreferences(theme);
   const [view, setView] = usePersistentState<View>('cw-active-view', 'workspace', {
@@ -496,15 +515,11 @@ export function App() {
     ];
   }, [mode, cycle, cliShortcut]);
 
-  // Authoritative persisted stats, refreshed as live events arrive. The live
-  // SSE feed alone is incomplete after reloads, so we never derive the status
-  // bar figures from it directly.
-  const ideUsage = useIdeUsage(liveSignal(live));
   const planUsage = usePlanUsage();
   const connection = useConnectionStatus();
 
   return (
-    <MonitoringProvider live={live} navigationKey={JSON.stringify([view, monitoringOwnerKey])} onOpen={(tab) => {
+    <MonitoringProvider navigationKey={JSON.stringify([view, monitoringOwnerKey])} onOpen={(tab) => {
       rememberMonitoringOrigin();
       setReopenTab((previous) => ({ tab, label: tab.label, nonce: (previous?.nonce ?? 0) + 1 }));
       setView('workspace');
@@ -691,7 +706,7 @@ export function App() {
               setReopenTab(null);
               setCapacityRequest(undefined);
             }}>Return to monitoring</button></div>}
-            <ConnectionBanner status={connection} liveInterrupted={live.streamInterrupted} liveHistoryLimited={live.liveCacheTruncated} />
+            <LiveConnectionBanner status={connection} />
             <UpdateBanner />
             <OperationNoticeBanner />
             <FeatureDeletionStatus />
@@ -709,7 +724,6 @@ export function App() {
                 <WorkspaceView
                   providerSwitch={providerSwitch}
                   onMonitoringOrigin={captureMonitoringOrigin}
-                  live={live}
                   sidebarOpen={sidebarOpen}
                   onToggleSidebar={() => setSidebarOpen((v) => !v)}
                   reopen={reopenTab}
@@ -730,11 +744,11 @@ export function App() {
                 </div>
               ) : shownView === 'automations' ? (
                 <div className="settings-pane">
-                  <AutomationsView live={live} />
+                  <AutomationsView />
                 </div>
               ) : shownView === 'usage' ? (
                 <div className="settings-pane">
-                  <UsageView signal={liveSignal(live)} promptTarget={promptUsageTarget} />
+                  <LiveUsageView promptTarget={promptUsageTarget} />
                 </div>
               ) : shownView === 'agents' ? (
                 <div className="settings-pane">
@@ -782,7 +796,7 @@ export function App() {
                       ? 'Agents'
                       : 'Settings'}
           </span>
-          <ActiveSessionsStatus api={api} live={live} onOpen={openActiveSession} />
+          <ActiveSessionsStatus api={api} onOpen={openActiveSession} />
           <ActivityStatus />
         </div>
         <div className="statusbar-group">
@@ -792,12 +806,7 @@ export function App() {
           }} />
           <MetaModelStatus />
           <PlanUsageIndicator state={planUsage} />
-          <span
-            className="statusbar-item statusbar-ide"
-            title="IDE AI overhead — AIC spent by the assistant's own meta sessions (summaries, task plans). Separate from feature dev cost."
-          >
-            <SkillsIcon size={12} /> {formatAic(ideUsage?.totals.nanoAiu ?? 0)} IDE AI
-          </span>
+          <IdeUsageStatus />
           <span className="statusbar-item" title={`Theme: ${themeModeLabel(mode)}`}>
             {themeModeLabel(mode)}
           </span>

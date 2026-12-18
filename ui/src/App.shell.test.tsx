@@ -23,7 +23,7 @@ const h = vi.hoisted(() => ({
   workspaceProps: null as null | Record<string, unknown>,
 }));
 
-vi.mock('./hooks/use-usage-stream.js', () => ({ useUsageStream: () => initialLiveState }));
+vi.mock('./hooks/use-usage-stream.js', () => ({ useLiveStreamConnection: () => undefined, useUsageStream: () => initialLiveState }));
 vi.mock('./hooks/use-theme.js', () => ({
   useTheme: () => ({ ...h.theme, cycle: vi.fn(), toggle: vi.fn(), setMode: vi.fn() }),
 }));

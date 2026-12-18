@@ -1,3 +1,4 @@
+import { startVisibleInterval } from '../lib/visible-interval.js';
 import { useEffect, useSyncExternalStore } from 'react';
 import { useApi } from '../app/api-context.js';
 import type { ApiClient } from '../lib/api.js';
@@ -62,11 +63,11 @@ export function useGithubIdentity(intervalMs = 60_000): GithubIdentity {
     if (store.users === 1) {
       const update = () => { void refresh(api, store); };
       update();
-      const timer = window.setInterval(update, intervalMs);
+      const stopPolling = startVisibleInterval(update, intervalMs);
       window.addEventListener('focus', update);
       window.addEventListener(GITHUB_AUTH_CHANGED_EVENT, update);
       store.stop = () => {
-        window.clearInterval(timer);
+        stopPolling();
         window.removeEventListener('focus', update);
         window.removeEventListener(GITHUB_AUTH_CHANGED_EVENT, update);
       };

@@ -5,7 +5,7 @@ import type { PromptUsageSnapshot } from '../features/usage/prompt-usage.js';
 import { TEXT_PASTE_TIMEOUT_MS, type TextAttachmentsSnapshot } from './terminal-paste.js';
 import type { IdeCapabilityList, IdeCommandOutcome, StartupAnswer } from './ide-commands.js';
 import { createRequestLane, type RequestLane } from './request-lane.js';
-import { MAX_PARALLEL_META_TURNS } from './meta-concurrency.js';
+import { MAX_PARALLEL_META_TURNS, MAX_PARALLEL_READS } from './meta-concurrency.js';
 import type {
   PlannerWorkProvenance,
   PlannerTrackingStatus,
@@ -218,6 +218,28 @@ export interface OperationOptions {
   operationKey?: string;
 }
 
+/** Rows per usage-event page; the backend clamps larger limits to its max. */
+export const USAGE_EVENTS_PAGE_SIZE = 1000;
+
+/**
+ * Follows the keyset cursor of a paged usage-events endpoint until a short page,
+ * so the breakdown still sums every turn while each request stays bounded.
+ */
+async function readUsagePages(
+  read: (path: string) => Promise<StoredUsage[]>,
+  path: string,
+): Promise<StoredUsage[]> {
+  const events: StoredUsage[] = [];
+  let cursor = '';
+  for (;;) {
+    const page = await read(`${path}?limit=${USAGE_EVENTS_PAGE_SIZE}${cursor && `&cursor=${encodeURIComponent(cursor)}`}`);
+    events.push(...page);
+    if (page.length < USAGE_EVENTS_PAGE_SIZE) return events;
+    const last = page[page.length - 1];
+    cursor = JSON.stringify([last.startedAt, last.sessionId, last.turnIndex]);
+  }
+}
+
 /** Typed client for the AI Project Studio backend API. */
 export function createApiClient(options: ApiClientOptions = {}) {
   const baseUrl = options.baseUrl ?? '/api';
@@ -346,6 +368,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
   // run long, so they are never aborted here.
   const GET_TIMEOUT_MS = options.getTimeoutMs ?? 20_000;
   const longLane = createRequestLane(MAX_PARALLEL_META_TURNS);
+  const readLane = createRequestLane(MAX_PARALLEL_READS);
   const inspectionBudgets = new Map<string, number>();
   async function getMcpServers(providerId: string): Promise<ProviderMcpConfig> {
     const config = await request<ProviderMcpConfig>(
@@ -360,22 +383,57 @@ export function createApiClient(options: ApiClientOptions = {}) {
     return config;
   }
 
-  async function request<T>(
+  // Identical plain reads issued while one is already in flight share its
+  // result: several views (and the window-focus refreshes) ask for the same
+  // status at once, and each duplicate otherwise held one of the browser's six
+  // connections to the backend. Reads with a signal or headers are never shared.
+  const inflightReads = new Map<string, Promise<unknown>>();
+  function request<T>(
+    path: string,
+    init?: RequestInit,
+    validate?: (body: unknown) => string | null,
+    timeoutMs?: number,
+  ): Promise<T> {
+    // A write makes every earlier in-flight read stale; later reads must not join them.
+    if ((init?.method ?? 'GET').toUpperCase() !== 'GET') inflightReads.clear();
+    if (init !== undefined) return requestWithRetry<T>(path, init, validate, timeoutMs);
+    const key = `${timeoutMs ?? ''} ${path}`;
+    const existing = inflightReads.get(key);
+    if (existing) return existing as Promise<T>;
+    const pending = requestWithRetry<T>(path, undefined, validate, timeoutMs)
+      .finally(() => inflightReads.delete(key));
+    inflightReads.set(key, pending);
+    return pending;
+  }
+
+  async function requestWithRetry<T>(
     path: string,
     init?: RequestInit,
     validate?: (body: unknown) => string | null,
     timeoutMs?: number,
   ): Promise<T> {
     try {
-      return await requestOnce<T>(path, init, validate, timeoutMs);
+      return await dispatch<T>(path, init, validate, timeoutMs);
     } catch (error) {
       // A read that timed out most often waited for a browser connection held by
       // other work. Ordinary reads are idempotent, so retry once before reporting
       // it; reads with their own budget (e.g. MCP inspection launching a server) do not.
       const read = (init?.method ?? 'GET').toUpperCase() === 'GET' && timeoutMs === undefined;
       if (!read || !(error instanceof ApiError) || error.code !== REQUEST_TIMEOUT_CODE || init?.signal?.aborted) throw error;
-      return requestOnce<T>(path, init, validate, timeoutMs);
+      return dispatch<T>(path, init, validate, timeoutMs);
     }
+  }
+
+  // Reads wait in the client read lane before they are sent, so their timeout
+  // measures the backend, not the wait for one of the browser's connections.
+  function dispatch<T>(
+    path: string,
+    init?: RequestInit,
+    validate?: (body: unknown) => string | null,
+    timeoutMs?: number,
+  ): Promise<T> {
+    if ((init?.method ?? 'GET').toUpperCase() !== 'GET') return requestOnce<T>(path, init, validate, timeoutMs);
+    return readLane.run(() => requestOnce<T>(path, init, validate, timeoutMs), init?.signal ?? undefined);
   }
 
   async function requestOnce<T>(
@@ -1231,9 +1289,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
         (body) => Array.isArray(body) ? null : 'Prompt history returned an unexpected response. Please retry.',
       ),
     getFeatureUsageEvents: (featureId: string) =>
-      request<StoredUsage[]>(`/features/${featureId}/usage/events`),
+      readUsagePages((path) => request<StoredUsage[]>(path), `/features/${featureId}/usage/events`),
     getRepoUsageEvents: (repoId: string) =>
-      request<StoredUsage[]>(`/repos/${repoId}/usage/events`),
+      readUsagePages((path) => request<StoredUsage[]>(path), `/repos/${repoId}/usage/events`),
     getWorkspaceTotals: () => request<UsageTotals>('/usage/totals'),
     getUsageSummary: (options?: { signal?: AbortSignal }) =>
       request<UsageSummary>('/usage/summary', options),

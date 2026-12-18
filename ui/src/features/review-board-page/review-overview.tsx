@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAnimatedPresence } from '../../hooks/use-motion.js';
 import { Button, Modal } from '../../components/ui.js';
-import { ChevronIcon } from '../../components/icons.js';
+import { ChevronIcon, CommentIcon, DispositionIcon, RefreshIcon, UndoIcon } from '../../components/icons.js';
 import { markdownPreviewText, renderMarkdownComment } from '../../lib/markdown.js';
 import { parseFindingDetail } from '../../lib/finding-detail.js';
 import { evidencePath, findingLocation, type FindingResolutionMap } from '../../lib/review-format.js';
@@ -9,6 +9,7 @@ import type { ReviewBoard, ReviewDiscussion, ReviewEvidence, ReviewFinding, Revi
 import { ReviewBusinessDetails, ReviewContextLoader } from './review-business-details.js';
 import { ReviewFindingManagement } from './review-finding-management.js';
 import { ReviewInsights } from './review-insights.js';
+import { ReviewIconButton } from './review-icon-button.js';
 
 const severityOrder = ['critical', 'high', 'medium', 'low', 'suggestion'];
 type CapturedSkill = ReviewRepositorySkills['skills'][number];
@@ -520,10 +521,11 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
                 {publication === 'posted' ? 'Posted · still requires review' : publication === 'pending' ? 'Publication pending — check status' : 'Publication uncertain — check the PR before retrying'}
               </span>}
               {status ? <><span>{status === 'resolved' ? 'Fix verified' : 'Dismissed'}</span>
-                <Button variant="ghost" onClick={() => board.run && onManage ? openFinding(group, true) : onDisposition([...new Set([f.id, ...group.observations.map((o) => o.id)])], null)}>Reopen</Button></>
-                : <><Button variant="ghost" disabled={running || publication === 'posted'} onClick={() => onPost(f, canonicalGroup(group).id)}>
-                  {publication === 'uncertain' || publication === 'pending' ? 'Check publication' : 'Leave a comment'}</Button>
-                  <Button variant="ghost" onClick={() => openFinding(group, true)}>Review disposition</Button></>}
+                <ReviewIconButton label="Reopen" onClick={() => board.run && onManage ? openFinding(group, true) : onDisposition([...new Set([f.id, ...group.observations.map((o) => o.id)])], null)}><UndoIcon size={15} /></ReviewIconButton></>
+                : <span className="rb-icon-toolbar"><ReviewIconButton disabled={running || publication === 'posted'} onClick={() => onPost(f, canonicalGroup(group).id)}
+                  label={publication === 'uncertain' || publication === 'pending' ? 'Check publication' : 'Leave a comment'}>
+                  {publication === 'uncertain' || publication === 'pending' ? <RefreshIcon size={15} /> : <CommentIcon size={15} />}</ReviewIconButton>
+                  <ReviewIconButton label="Review disposition" onClick={() => openFinding(group, true)}><DispositionIcon size={15} /></ReviewIconButton></span>}
             </div>
           </li>;
         })}

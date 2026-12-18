@@ -283,7 +283,7 @@ which is about 500 `existsSync` calls for a CLI that is not installed. Status
 routes (`/providers/bootstrap`, `/meta/pools`) did this on every request, which
 froze the whole backend for up to 10 seconds per call on machines with slow PATH
 entries. `main.ts` routes all CLI discovery through `kernel/cached-exists.ts`,
-which reuses results for 15 s and is cleared around CLI installs. Use
+which reuses results for 15 s and is cleared around CLI installs. Expired results are served while an asynchronous re-check (`fs/promises`) runs in the background, so a TTL expiry never re-runs the synchronous PATH scan inside a request (it used to block every API call for about 0.7 s every 15 s). Use
 `resolveCliExecutable` / `cliExists` for any new discovery; never add a
 synchronous filesystem scan to a request path.
 
@@ -301,8 +301,42 @@ connections are budgeted:
   Add any new long-running client method to that list.
 - **Two connections always free** for quick reads such as Settings, `/config`
   and `/meta/pools`. An ordinary read that still times out is retried once.
+- **A client read lane** (`MAX_PARALLEL_READS`, 3) sends plain GETs; the rest
+  wait in the client, where their timeout has not started yet. Previously an
+  Explorer with many expanded features issued dozens of reads at once, and the
+  ones still queued in the browser timed out before they were even sent.
+- **Explorer refetches a feature's sessions only for that feature's events**
+  (`featureSessionRevision` in `ui/src/lib/stream.ts`): the feature a session
+  belongs to, the one it moved from, and every feature after a stream gap.
 - Frequent pollers use `/meta/pools?view=summary`, which omits each session's
   turn history.
+- **Identical plain reads share one request.** While a GET without a signal or
+  headers is in flight, the same call returns the same promise
+  (`request` in `ui/src/lib/api.ts`), so views and window-focus refreshes that
+  ask for the same status at once use one connection.
+- **Background polls pause while the window is hidden.** Use
+  `startVisibleInterval` (`ui/src/lib/visible-interval.ts`) instead of
+  `setInterval` for any new poll: it skips ticks while the document is hidden
+  and runs once when it becomes visible again.
+
+### Child processes and sampling
+
+- Cold CLI runs kill the Windows process tree **before** the parent
+  (`killProcessTree(..., true)`). Killing the `agency` wrapper first left its
+  `copilot` and MCP descendants orphaned, because `taskkill /T` can no longer
+  find them once the parent has exited.
+- Tool-free warm workers disable every MCP server the inventory reports,
+  including Agency's `[mcps.builtins]`. The warm pool waits (bounded by
+  `mcp.discoveryTimeoutMs`) for the inventory before starting workers;
+  otherwise each ACP session started stdio servers such as `finish-pr` again.
+- App process sampling (PowerShell/CIM on Windows) follows
+  `resources.sampleIntervalMs` only while a client read `/resources` within the
+  last three intervals, and slows to once a minute otherwise
+  (`shouldSampleProcesses`). A reader returning after an idle stretch triggers
+  an immediate sample.
+- Recursive deletes on request paths use `fs/promises.rm`, never `rmSync`.
+- Headless CLI processes (warm workers and cold runs) start at below-normal CPU priority (`lowerProcessPriority`); MCP servers and other children they start inherit it on Windows. Interactive terminals keep normal priority, so AI work cannot starve the UI, the API thread or the user's own consoles.
+- Released idle workers are restored only for the lane that has work (`resourceOptimizer.demand(lane)`): an IDE background job no longer re-warms every idle agent worker.
 
 ### Non-blocking background work
 

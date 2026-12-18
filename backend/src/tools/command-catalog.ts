@@ -175,9 +175,10 @@ export const mcpCommands: readonly CommandCatalogEntry[] = [
   {
     id: 'mcp-definitions', label: 'MCP servers and launchers', category: 'mcp', owner: 'native', settingsLink: 'mcp',
     description: 'Edit server commands and structured arguments in the existing MCP definition editor. Its provider-owned files and environments are never copied into this catalog. Module settings below control explicit, bounded discovery and authentication jobs.',
-    config: { namespace: 'mcp', keys: ['enabled', 'discoveryTimeoutMs', 'maxConcurrentProbes', 'studioProbeTimeoutMs', 'catalogTimeoutMs', 'builtinSetupTimeoutMs', 'nativeAuthTimeoutMs', 'nativeAuthMaxConcurrent', 'optionsCacheTtlMs', 'authObservationMaxEntries'] },
+    config: { namespace: 'mcp', keys: ['enabled', 'discoveryTimeoutMs', 'maxConcurrentProbes', 'studioProbeTimeoutMs', 'catalogTimeoutMs', 'builtinSetupTimeoutMs', 'nativeAuthTimeoutMs', 'nativeAuthMaxConcurrent', 'optionsCacheTtlMs', 'authObservationMaxEntries', 'inspectionCacheTtlMs'] },
     required: ['Native server definition ownership; explicit probe/authentication consent', 'JSON-RPC initialization, tools/list and stdio transport', 'Secret environment isolation and redaction; bounded cancellation and cleanup'],
     sources: ['mcp/mcp-tool-inspector-adapter.ts: createMcpToolInspector.inspect',
+      'mcp/mcp-inspection-gate.ts: createMcpInspectionGate (process admission, dedupe, cache)',
       'mcp/mcp-inspector-launch.ts: mcpInspectorLaunch', 'mcp/mcp-category-service.ts: inspectServer, startAuthentication',
       'mcp/mcp-service.ts: discoverConfigPath, getServers, inspectServer, liveReload',
       'mcp/mcp-proxy-config.ts: providerLaunchSpec, wrapServerSpec, unwrapServerSpec',

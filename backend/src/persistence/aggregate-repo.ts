@@ -61,7 +61,7 @@ export function toTotals(row: TotalsRow): UsageTotals {
 /** SQLite-backed implementation of the AggregateReader read port. */
 export function createAggregateRepo(
   db: DatabaseSync,
-  config: AggregationConfig,
+  config: Pick<AggregationConfig, 'rollupKinds'>,
 ): AggregateReader {
   const kinds = config.rollupKinds;
   const kindsPlaceholders = kinds.map(() => '?').join(', ');

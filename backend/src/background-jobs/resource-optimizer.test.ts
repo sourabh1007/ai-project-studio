@@ -107,6 +107,32 @@ describe('safe automatic resource optimization', () => {
     optimizer.demand();
     expect(size).toBe(4);
   });
+  it('restores only the requested lane, leaving other released pools idle', () => {
+    let now = 0;
+    const make = (lane: 'ide' | 'agent') => {
+      const pool = {
+        lane, size: 2,
+        stats: () => ({ size: pool.size, sessions: Array.from({ length: pool.size }, () => ({ state: 'idle', startedAt: 0, lastActiveAt: 0 })) }),
+        resize: vi.fn((next: number) => { pool.size = next; }),
+      };
+      return pool;
+    };
+    const agent = make('agent');
+    const unlabeled = { ...make('agent'), lane: undefined };
+    unlabeled.stats = () => ({ size: unlabeled.size, sessions: Array.from({ length: unlabeled.size }, () => ({ state: 'idle', startedAt: 0, lastActiveAt: 0 })) });
+    unlabeled.resize = vi.fn((next: number) => { unlabeled.size = next; });
+    const optimizer = createResourceOptimizer({
+      now: () => now, idleWorkerMs: 100, resources: () => ({ status: 'normal', reasons: [] }) as unknown as ResourceSnapshot,
+      pools: () => [agent, unlabeled], clearUnusedCaches: vi.fn(),
+    });
+    now = 1_000;
+    optimizer.run();
+    expect([agent.size, unlabeled.size]).toEqual([0, 0]);
+    optimizer.demand('ide');
+    expect([agent.size, unlabeled.size]).toEqual([0, 0]);
+    optimizer.demand('agent');
+    expect([agent.size, unlabeled.size]).toEqual([2, 2]);
+  });
   it('never retires the IDE reserve for idling and sheds agent sessions before it', () => {
     const make = (lane: 'ide' | 'agent', start: number) => {
       const pool = {

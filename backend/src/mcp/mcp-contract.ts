@@ -193,6 +193,8 @@ export interface McpToolInspector {
     /** Internal progress for an explicitly retained native authentication process. */
     onProgress?: (output: readonly string[]) => void;
   }): Promise<McpToolInspection>;
+  /** Drops cached inspections after an MCP configuration change. */
+  invalidate?(): void;
 }
 
 /** Input to enable or disable one discovered MCP tool. */

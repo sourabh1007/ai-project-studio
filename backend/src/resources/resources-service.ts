@@ -207,3 +207,16 @@ export function createResourcesService(deps: ResourcesDeps): ResourcesService {
   };
   return service;
 }
+
+/** App process sampling cadence while nobody reads resources (window hidden or minimized). */
+export const IDLE_PROCESS_SAMPLE_MS = 60_000;
+
+/**
+ * Whether the periodic tick should enumerate app processes now. Enumeration
+ * launches PowerShell/CIM on Windows, so it follows the configured cadence only
+ * while a client has read resources recently, and slows to once a minute otherwise.
+ */
+export function shouldSampleProcesses(input: { now: number; demandAt: number; sampledAt: number; intervalMs: number }): boolean {
+  const viewedRecently = input.now - input.demandAt <= input.intervalMs * 3;
+  return viewedRecently || input.now - input.sampledAt >= IDLE_PROCESS_SAMPLE_MS;
+}

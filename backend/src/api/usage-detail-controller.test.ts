@@ -39,18 +39,20 @@ function usage(sessionId: string): StoredUsage {
 }
 
 function harness() {
-  const calls: Record<string, string> = {};
+  const calls: Record<string, unknown> = {};
   const usageDetail: UsageDetailService = {
     forSession: (id) => {
       calls.session = id;
       return [usage('s1')];
     },
-    forFeature: (id) => {
+    forFeature: (id, page) => {
       calls.feature = id;
+      calls.featurePage = page;
       return [usage('s2')];
     },
-    forRepo: (id) => {
+    forRepo: (id, page) => {
       calls.repo = id;
+      calls.repoPage = page;
       return [usage('s3')];
     },
   };
@@ -74,14 +76,16 @@ describe('usage-detail-controller', () => {
     );
     expect(result).toEqual({ status: 200, body: [usage('s2')] });
     expect(calls.feature).toBe('f9');
+    expect(calls.featurePage).toEqual({ limit: undefined, cursor: undefined });
   });
 
   it('returns a repo breakdown', async () => {
     const { routes, calls } = harness();
     const result = await pick(routes, 'get', '/repos/:repoId/usage/events')(
-      req({ params: { repoId: 'r9' } }),
+      req({ params: { repoId: 'r9' }, query: { limit: '50', cursor: 'c' } }),
     );
     expect(result).toEqual({ status: 200, body: [usage('s3')] });
     expect(calls.repo).toBe('r9');
+    expect(calls.repoPage).toEqual({ limit: '50', cursor: 'c' });
   });
 });

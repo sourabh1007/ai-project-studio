@@ -1845,6 +1845,26 @@ describe('createReviewBoardService.analyzeAll', () => {
     expect(liveMetaSessions.mock.calls.length).toBeGreaterThan(1);
   });
 
+  it('queues concurrent boards behind one shared warm width instead of oversubscribing it', async () => {
+    let active = 0;
+    let peak = 0;
+    const ai = {
+      runDetailed: vi.fn(async () => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        active -= 1;
+        return { text: cleanReview, sessionId: 's1' };
+      }),
+    };
+    const service = createReviewBoardService(
+      baseDeps({ ai, inlinePrompts: true, liveMetaSessions: () => 2 }),
+    );
+    await Promise.all([service.analyzeAll('f9', collect().sink), service.analyzeAll('f10', collect().sink)]);
+    expect(peak).toBe(2);
+    expect(ai.runDetailed.mock.calls.length).toBeGreaterThan(2);
+  });
+
   it('runs one at a time when no warm sessions are reported', async () => {
     let active = 0;
     let peak = 0;

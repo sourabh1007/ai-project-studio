@@ -1,3 +1,4 @@
+import { createSharedLane } from '../kernel/shared-lane.js';
 import { MetaSessionsUnavailableError } from '../meta/meta-recovery.js';
 /**
  * Application service backing the Project Review Board page.
@@ -227,6 +228,8 @@ export function createReviewBoardService(
   const contextLoads = new Map<string, { controller: AbortController; work: Promise<ReviewContextDiscovery> }>();
   const contextPreparations = new Map<string, Promise<void>>();
   const activeRuns = new Map<string, { id: string; controller: AbortController; work: Promise<void> }>();
+  // One lane for every board, so concurrent reviews queue instead of oversubscribing metasessions.
+  const lensLane = createSharedLane();
   let sequence = 0;
   const newId = (): string => deps.nextId?.() ?? `${deps.clock.isoNow()}-${++sequence}`;
   function currentRun(review: PrReview): ReviewRun | undefined {
@@ -443,10 +446,12 @@ export function createReviewBoardService(
   }
 
   /**
-   * Fan `items` out to `task` with at most `limit()` running at once, re-reading
-   * `limit()` each time a slot frees so warm capacity added mid-pass is picked
-   * up. Never rejects — `task` owns its own failures; resolves once every item
-   * has settled, or immediately once aborted and all in-flight work has drained.
+   * Fan `items` out to `task` through the lane shared by every review run, so
+   * concurrent boards together never exceed `limit()` (the warm width) — later
+   * boards queue behind earlier ones instead of each claiming the whole pool.
+   * The width is re-read whenever a slot frees. Never rejects — `task` owns its
+   * own failures; resolves once every item has settled, or once aborted and
+   * all in-flight work has drained (queued items never start).
    */
   async function runReserved<T>(
     items: readonly T[],
@@ -454,28 +459,8 @@ export function createReviewBoardService(
     task: (item: T) => Promise<void>,
     signal?: AbortSignal,
   ): Promise<void> {
-    const queue = [...items];
-    let active = 0;
-    await new Promise<void>((resolve) => {
-      const pump = (): void => {
-        if (signal?.aborted) {
-          if (active === 0) resolve();
-          return;
-        }
-        while (active < Math.max(1, limit()) && queue.length > 0) {
-          const item = queue.shift() as T;
-          active += 1;
-          void task(item).finally(() => {
-            active -= 1;
-            pump();
-          });
-        }
-        if (active === 0 && queue.length === 0) {
-          resolve();
-        }
-      };
-      pump();
-    });
+    await Promise.all(items.map((item) =>
+      lensLane.run(limit, () => task(item), signal).catch(() => undefined)));
   }
 
   /** Use every ready warm worker; acquisition still respects shared admission. */

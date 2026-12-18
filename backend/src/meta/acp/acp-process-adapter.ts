@@ -1,3 +1,4 @@
+import { lowerProcessPriority } from '../../provider/process-kernel/process-priority.js';
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { LineAssembler } from '../../provider/process-kernel/stream-reader.js';
@@ -53,8 +54,11 @@ const MAX_DIAGNOSTIC_LINE_CHARS = 200;
 const MAX_STDERR_LINE_BUFFER_CHARS = 8_192;
 const REDACTED = '[REDACTED]';
 
-const defaultSpawn: AcpSpawn = (executable, args, options) =>
-  spawn(executable, args, options) as ChildProcessWithoutNullStreams;
+const defaultSpawn: AcpSpawn = (executable, args, options) => {
+  const child = spawn(executable, args, options) as ChildProcessWithoutNullStreams;
+  lowerProcessPriority(child.pid);
+  return child;
+};
 
 type DiagnosticEvent =
   | { kind: 'line'; line: string }

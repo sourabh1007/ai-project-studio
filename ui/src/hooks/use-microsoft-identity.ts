@@ -1,5 +1,7 @@
+import { startVisibleInterval } from '../lib/visible-interval.js';
 import { useEffect, useSyncExternalStore } from 'react';
 import { useApi } from '../app/api-context.js';
+import { loadProviderBootstrap } from './use-provider-bootstrap.js';
 import {
   getMicrosoftSignedIn,
   setMicrosoftSignedIn,
@@ -33,9 +35,10 @@ export function useMicrosoftIdentitySync(intervalMs = 30_000): void {
   const api = useApi();
   useEffect(() => {
     let cancelled = false;
-    const refresh = (): void => {
-      void api
-        .getProviderBootstrap()
+    // The mount load joins the startup bootstrap other views share; polls and
+    // auth changes exist to observe new state, so they always refetch.
+    const refresh = (force = false): void => {
+      void loadProviderBootstrap(api, { force })
         .then((info) => {
           if (!cancelled) {
             setMicrosoftSignedIn(info.microsoftSignedIn);
@@ -45,13 +48,14 @@ export function useMicrosoftIdentitySync(intervalMs = 30_000): void {
           /* transient bootstrap errors keep the last known state */
         });
     };
+    const refetch = () => refresh(true);
     refresh();
-    const id = window.setInterval(refresh, intervalMs);
-    window.addEventListener(AZURE_AUTH_CHANGED_EVENT, refresh);
+    const stopPolling = startVisibleInterval(refetch, intervalMs);
+    window.addEventListener(AZURE_AUTH_CHANGED_EVENT, refetch);
     return () => {
       cancelled = true;
-      window.clearInterval(id);
-      window.removeEventListener(AZURE_AUTH_CHANGED_EVENT, refresh);
+      stopPolling();
+      window.removeEventListener(AZURE_AUTH_CHANGED_EVENT, refetch);
     };
   }, [api, intervalMs]);
 }

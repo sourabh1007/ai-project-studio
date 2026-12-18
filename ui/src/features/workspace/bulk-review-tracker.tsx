@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useReducer, useState } from 'react';
 import { formatDuration } from '../../lib/format.js';
-import { initialLiveState, reviewBoardActivityLines, type LiveState } from '../../lib/stream.js';
+import { reviewBoardActivityLines, type LiveState } from '../../lib/stream.js';
+import { useLiveSelector } from '../../lib/live-store.js';
 import { useApi } from '../../app/api-context.js';
 import { useAgentUsage } from '../../hooks/use-agent-usage.js';
 import { aggregateAgentUsage } from '../../lib/agent-usage.js';
@@ -118,7 +119,7 @@ export function BulkReviewTracker({
   prs,
   title = 'Bulk PR Review',
   onOpen,
-  live = initialLiveState,
+  live,
 }: {
   prs: TrackedPr[];
   title?: string;
@@ -129,7 +130,9 @@ export function BulkReviewTracker({
   const api = useApi();
   const [reviews, setReviews] = useState<Record<string, PrReview>>({});
   const featureIds = useMemo(() => prs.map((pr) => pr.featureId), [prs]);
-  const usage = useAgentUsage(featureIds, 'Review board', undefined, live);
+  const usage = useAgentUsage(featureIds, 'Review board', undefined, live ?? 'shared');
+  const streamedReviews = useLiveSelector((state) => state.prReviews, { live });
+  const reviewBoardActivity = useLiveSelector((state) => state.reviewBoardActivity, { live });
   const runApi = useMemo(
     () => ({
       getReviewBoard: api.getReviewBoard,
@@ -172,7 +175,7 @@ export function BulkReviewTracker({
 
   function isDeferred(featureId: string): boolean {
     const saved = reviews[featureId];
-    const streamed = live.prReviews[featureId];
+    const streamed = streamedReviews[featureId];
     const latest = streamed && (!saved || streamed.timestamps.updatedAt >= saved.timestamps.updatedAt) ? streamed : saved;
     return latest?.analysisDeferred === true;
   }
@@ -255,7 +258,7 @@ export function BulkReviewTracker({
           const current = state.board?.perspectives.filter((perspective) =>
             ['analyzing', 'retrying'].includes(state.progress[perspective.id]?.status));
           const activity = current?.map((perspective) => {
-            const lines = reviewBoardActivityLines(live, pr.featureId, perspective.id);
+            const lines = reviewBoardActivityLines({ reviewBoardActivity }, pr.featureId, perspective.id);
             return `${perspective.name}: ${lines.at(-1) ?? (state.progress[perspective.id]?.status === 'retrying' ? 'Retrying…' : 'Analyzing…')}`;
           }).join('\n');
           const pct =

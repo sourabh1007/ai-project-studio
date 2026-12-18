@@ -1,11 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApi } from '../../app/api-context.js';
 import type { LiveState } from '../../lib/stream.js';
+import { LiveStoreProvider } from '../../lib/live-store.js';
 import type { PoppableTab } from '../workspace/tab-popout.js';
 
 type Owner = { featureId: string } & ({ sessionId: string } | { attachmentId: string; agentId: string });
 interface MonitoringHost {
-  live: LiveState;
   visibility: { visible: boolean; revision: number };
   openOwner?: (owner: Owner) => Promise<void>;
   openCapacity?: () => void;
@@ -14,7 +14,8 @@ const Context = createContext<MonitoringHost | null>(null);
 export const useMonitoringHost = () => useContext(Context);
 
 export function MonitoringProvider({ live, children, onOpen, onCapacity, navigationKey }: {
-  live: LiveState; children: ReactNode; onOpen?: (tab: PoppableTab) => void; onCapacity?: () => void; navigationKey?: string;
+  /** Explicit snapshot for descendants' live reads; defaults to the shared live store. */
+  live?: LiveState; children: ReactNode; onOpen?: (tab: PoppableTab) => void; onCapacity?: () => void; navigationKey?: string;
 }) {
   const api = useApi();
   const request = useRef(0);
@@ -25,7 +26,10 @@ export function MonitoringProvider({ live, children, onOpen, onCapacity, navigat
     return () => document.removeEventListener('visibilitychange', changed);
   }, []);
   useEffect(() => { request.current += 1; return () => { request.current += 1; }; }, [navigationKey]);
-  async function openOwner(owner: Owner) {
+  // Stable callbacks and value, so consumers re-render only when what they read changes.
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const openOwner = useCallback(async (owner: Owner) => {
     const token = ++request.current;
     let tab: PoppableTab;
     if ('sessionId' in owner) {
@@ -41,7 +45,10 @@ export function MonitoringProvider({ live, children, onOpen, onCapacity, navigat
       tab = { kind: 'agent', id: match.manifest.allowMultiplePerFeature ? `agent:${match.attachment.id}` : `agent:${match.manifest.id}:${feature.id}`,
         label: `${match.manifest.title} · ${feature.name}`, agentId: match.manifest.id, attachmentId: match.attachment.id, feature };
     }
-    if (token === request.current) onOpen?.(tab);
-  }
-  return <Context.Provider value={{ live, visibility, openOwner: onOpen ? openOwner : undefined, openCapacity: onCapacity }}>{children}</Context.Provider>;
+    if (token === request.current) onOpenRef.current?.(tab);
+  }, [api]);
+  const canOpen = onOpen !== undefined;
+  const value = useMemo(() => ({ visibility, openOwner: canOpen ? openOwner : undefined, openCapacity: onCapacity }),
+    [visibility, canOpen, openOwner, onCapacity]);
+  return <Context.Provider value={value}><LiveStoreProvider live={live}>{children}</LiveStoreProvider></Context.Provider>;
 }

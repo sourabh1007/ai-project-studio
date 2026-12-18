@@ -159,6 +159,25 @@ rows. Feature deletion queue updates do not restart workspace restoration;
 successful changes reconcile affected tabs, and tree moves refresh only their
 source and destination features.
 
+### Live state and shared reads
+
+The SSE stream feeds one window-wide store (`ui/src/lib/live-store.tsx`).
+Events are reduced immediately, but subscribers are notified at most once per
+~50 ms batch, so a burst of events causes a single render. `App` only keeps
+the stream connected (`useLiveStreamConnection`) and never re-renders for live
+events. Read live data through `useLiveSelector(selector, { equal })` and select
+the smallest slice you show (use `shallowEqual`/`pickEntries` for derived
+objects); `useLiveState`/`useUsageStream` re-render on every batch and are for
+popouts only. Components that still accept an explicit `live` prop (tests,
+popouts) pass it to `useLiveSelector({ live })` or wrap a subtree in
+`LiveStoreProvider`.
+
+The provider bootstrap is shared too: call `loadProviderBootstrap(api)` (or the
+`useProviderBootstrap()` hook) instead of `api.getProviderBootstrap()`.
+Concurrent callers share one request and results younger than 10 s are reused.
+Pass `{ force: true }` after an action (install, selection, retry, auth change)
+to fetch current state; CLI selection events update and invalidate the cache.
+
 The eight main pages share the branded orbit animation for initial loading.
 Inline and background work use its compact variant with an operation-specific
 message. Progress percentages come only from completed/total loading steps,
@@ -902,7 +921,12 @@ Identical notifications merge into one with a count and a fresh duration; at
 most four show at once, the oldest auto-dismissing one leaving to make room.
 Toasts leave with a fade and a gentle rise, the stack closes the gap smoothly,
 and they are removed only after the exit finishes. Escape or the close button
-dismisses one. Current producers: server failures (HTTP 5xx) of user-initiated
+dismisses one. A compact bar above the stack moves and tucks it away: drag its
+grip (or focus it and use the arrow keys, Shift for bigger steps, Home to reset)
+to place the stack anywhere inside the window, use the reset button to return it
+to its corner, or collapse it to just a count (timers keep running). Position and
+collapsed state persist. Only the toast cards and that bar take clicks — the rest
+of the region never blocks the UI behind it. Current producers: server failures (HTTP 5xx) of user-initiated
 changes (reads and validation errors stay in the status bar and forms),
 clipboard failures, background clones, added repositories and posted review
 comments.
@@ -1347,7 +1371,11 @@ The current PR surface is **Review Board**
 It combines PR/project summary, captured changed-file diffs and change graph,
 evidence-grounded perspectives, findings, local reviewed marks, comments and
 provider-backed approval. Legacy PR-summary/Core Analysis/0–100-score panels
-are not the mounted workflow. Opening a board reads existing state; import and
+are not the mounted workflow. Secondary actions (console beside review, run
+details, the More menu, cancel, reset, perspective chat, and per-comment
+comment/disposition/reopen) are compact icon buttons with tooltips and
+accessible names; the primary Start/Retry review, Approve PR and sign-off
+actions stay labelled. Opening a board reads existing state; import and
 startup recovery schedule automatic analysis. **Retry incomplete** resumes the
 saved context, model and perspective selection with a fresh execution deadline,
 keeps successful perspectives, and recomputes Final Decision. **New review**

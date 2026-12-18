@@ -27,6 +27,14 @@ export const MAX_PARALLEL_META_TURNS =
   BROWSER_ORIGIN_CONNECTION_LIMIT - RESERVED_CONNECTIONS;
 
 /**
+ * Plain reads sent at once. Reads beyond this wait in the client read lane,
+ * where their timeout has not started, instead of queuing inside the browser for
+ * a socket while their timeout runs out (an Explorer with many expanded features
+ * otherwise issued dozens of reads together and most of them timed out).
+ */
+export const MAX_PARALLEL_READS = RESERVED_CONNECTIONS;
+
+/**
  * How many AI turns the IDE should run in parallel so warm metasessions are
  * used efficiently — while always keeping one session free for other IDE work.
  *

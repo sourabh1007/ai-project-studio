@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type DragEvent,
   type ReactNode,
@@ -57,8 +58,9 @@ const NodeDragStoreContext = createContext<NodeDragStore | null>(null);
  */
 export function NodeDragStoreProvider({ children }: { children: ReactNode }) {
   const [dragging, setDragging] = useState<DragNode | null>(null);
+  const store = useMemo(() => ({ dragging, setDragging }), [dragging]);
   return (
-    <NodeDragStoreContext.Provider value={{ dragging, setDragging }}>
+    <NodeDragStoreContext.Provider value={store}>
       {children}
     </NodeDragStoreContext.Provider>
   );

@@ -6,6 +6,7 @@ import { Insights } from '../monitoring/insights.js';
 import { ReviewInsights, reviewAttentionByPath } from './review-insights.js';
 import { OperationInsights } from '../meta-operations/operation-insights.js';
 import { useApi } from '../../app/api-context.js';
+import { loadProviderBootstrap } from '../../hooks/use-provider-bootstrap.js';
 import { ApiError } from '../../lib/api.js';
 import { withOperationKey } from '../../lib/operation-keys.js';
 import { Button, ConfirmDialog, ErrorText, Modal } from '../../components/ui.js';
@@ -40,17 +41,25 @@ import {
   type FindingResolution,
 } from '../../lib/review-format.js';
 import {
+  AiChatIcon,
   AiMagicIcon,
+  CancelRunIcon,
   CheckIcon,
   ClockIcon,
   CloseIcon,
   ExpandIcon,
+  InfoIcon,
+  MoreIcon,
+  OpenBesideIcon,
   PrReviewIcon,
   RefreshIcon,
+  RestartIcon,
   RestoreIcon,
   SendIcon,
+  SettingsIcon,
   WarningIcon,
 } from '../../components/icons.js';
+import { ReviewIconButton } from './review-icon-button.js';
 import type {
   ChangeGraphStep,
   CheckStatus,
@@ -381,7 +390,7 @@ export function ReviewBoardPage({
     consoleLock.current = featureId; setConsoleBusy(true); setConsoleError(null);
     const owner = featureId;
     try {
-      const current = await api.getProviderBootstrap();
+      const current = await loadProviderBootstrap(api);
       if (consoleOwner.current !== owner) return;
       const provider = current.providers.find((entry) => entry.id === current.defaultProvider && entry.installed);
       if (current.selectionRequired || !provider) throw new Error('Choose an active CLI in Settings before opening the review console.');
@@ -987,9 +996,10 @@ export function ReviewBoardPage({
           )}
         </div>
         <div className="rb-header-side">
-          {onOpenSessionBeside && <Button variant="secondary" disabled={consoleBusy} onClick={() => void openReviewConsole()}>
-            {consoleBusy ? 'Opening console…' : 'Open console beside review'}
-          </Button>}
+          {onOpenSessionBeside && <ReviewIconButton disabled={consoleBusy}
+            label={consoleBusy ? 'Opening console…' : 'Open console beside review'} onClick={() => void openReviewConsole()}>
+            {consoleBusy ? <span className="spinner" aria-hidden="true" /> : <OpenBesideIcon size={15} />}
+          </ReviewIconButton>}
           <span
             className={`rb-reco rb-reco-${
               analyzing
@@ -1005,8 +1015,8 @@ export function ReviewBoardPage({
                   ? reviewComplete ? 'Code-only review complete' : 'Code-only review incomplete'
                   : reviewComplete ? 'Review complete' : 'Review incomplete'}
           </span>
-          <button type="button" className="rb-act" aria-label="Run details and perspectives"
-            aria-haspopup="dialog" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(true)}>Details</button>
+          <ReviewIconButton label="Run details and perspectives"
+            aria-haspopup="dialog" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(true)}><InfoIcon size={15} /></ReviewIconButton>
           {reviewComplete ? (
             <button
               type="button"
@@ -1050,25 +1060,25 @@ export function ReviewBoardPage({
               {state.queued ? 'Queued for review' : prep.active ? 'Preparing…' : analyzing ? 'Reviewing…' : analyzed ? 'Retry review' : 'Start review'}
             </span>
           </button>}
-          <details className="rb-header-menu"><summary className="rb-act" aria-label="More review actions">More</summary>
+          <details className="rb-header-menu"><summary className="rb-icon-btn" aria-label="More review actions" title="More review actions"><MoreIcon size={15} /></summary>
             <div className="rb-header-menu-items">
               <button type="button" className="rb-act" aria-label="Review options" aria-haspopup="dialog"
                 aria-expanded={optionsOpen} disabled={analyzing || state.queued || optionsBusy} onClick={(event) => {
                   event.currentTarget.closest('details')?.removeAttribute('open');
                   setBusinessContextDraft(undefined); setOptionsOpen(true);
-                }}>Review settings</button>
+                }}><SettingsIcon size={14} /> Review settings</button>
               {board.run && board.run.status !== 'prepared' && !analyzing && <button type="button" className="rb-act" onClick={(event) => {
                 event.currentTarget.closest('details')?.removeAttribute('open'); void analyze();
-              }} disabled={optionsBusy || state.queued}>Start a new review</button>}
+              }} disabled={optionsBusy || state.queued}><AiMagicIcon size={14} /> Start a new review</button>}
             </div>
           </details>
-          {(analyzing || state.queued || board.run?.status === 'running') && <button type="button" className="rb-act"
-            disabled={optionsBusy} onClick={() => {
+          {(analyzing || state.queued || board.run?.status === 'running') && <ReviewIconButton label="Cancel review"
+            className="rb-icon-btn-danger" disabled={optionsBusy} onClick={() => {
               setOptionsBusy(true);
               void api.cancelReviewBoard(featureId).then(() => reset()).catch((cause) =>
                 setActionError(cause instanceof Error ? cause.message : 'Could not cancel review.'))
                 .finally(() => setOptionsBusy(false));
-            }}>Cancel review</button>}
+            }}><CancelRunIcon size={15} /></ReviewIconButton>}
         </div>
       </header>
       <ErrorText error={consoleError} />
@@ -1301,13 +1311,17 @@ export function ReviewBoardPage({
       <div className="rb-details-actions">
         <span>{reviewedN}/{totalPerspectives} reviewed</span>
         {prReviewed ? <Button onClick={clearPrReviewed}>Re-open PR</Button>
-          : <Button onClick={() => markPrReviewed(perspectiveIds)} disabled={!allReviewed || !canSignoff}>Mark PR reviewed</Button>}
-        {!board.run && <Button onClick={() => reset()}>{analyzing ? 'Stop & reset' : 'Reset'}</Button>}
-        <Button variant="ghost" onClick={() => {
-          setAgentPerspectiveId(selected?.id ?? null);
-          setDetailsOpen(false);
-          setAgentOpen(true);
-        }}>Ask about this perspective</Button>
+          : <Button onClick={() => markPrReviewed(perspectiveIds)} disabled={!allReviewed || !canSignoff}><CheckIcon size={14} /> Mark PR reviewed</Button>}
+        <span className="rb-icon-toolbar">
+          {!board.run && <ReviewIconButton label={analyzing ? 'Stop & reset' : 'Reset'} onClick={() => reset()}>
+            <RestartIcon size={15} />
+          </ReviewIconButton>}
+          <ReviewIconButton label="Ask about this perspective" onClick={() => {
+            setAgentPerspectiveId(selected?.id ?? null);
+            setDetailsOpen(false);
+            setAgentOpen(true);
+          }}><AiChatIcon size={15} /></ReviewIconButton>
+        </span>
       </div>
 
       <div className="rb-body" data-focus={focus ?? undefined}>

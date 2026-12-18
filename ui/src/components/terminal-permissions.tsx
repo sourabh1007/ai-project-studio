@@ -1,3 +1,4 @@
+import { startVisibleInterval } from '../lib/visible-interval.js';
 import { useEffect, useRef, useState } from 'react';
 import { createApiClient, type ApiClient } from '../lib/api.js';
 import { Button, ErrorText, Modal } from './ui.js';
@@ -51,13 +52,13 @@ export function SessionPermissionIcon({ sessionId, sessionStatus, client }: {
       setStatus(detail.status);
     };
     refresh();
-    const timer = sessionStatus === 'running' || sessionStatus === 'created'
-      ? window.setInterval(refresh, 30_000) : undefined;
+    const stopPolling = sessionStatus === 'running' || sessionStatus === 'created'
+      ? startVisibleInterval(refresh, 30_000) : undefined;
     window.addEventListener('focus', refresh);
     window.addEventListener(TERMINAL_PERMISSION_CHANGED, changed);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      stopPolling?.();
       window.removeEventListener('focus', refresh);
       window.removeEventListener(TERMINAL_PERMISSION_CHANGED, changed);
     };

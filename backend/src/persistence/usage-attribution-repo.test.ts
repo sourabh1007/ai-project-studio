@@ -85,4 +85,19 @@ describe('createUsageAttributionRepo', () => {
     expect(operations.get('op1')?.featureId).toBe('f2');
     db.close();
   });
+
+  it('re-homes retained, MCP and skill usage of the session only', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    db.exec(`INSERT INTO retained_usage (id, feature_id, session_id, session_kind, scope, source, reason, provider,
+      resolved_model, day, sessions, input_tokens, output_tokens, reasoning_output_tokens, retained_at)
+      VALUES ('r1', 'f1', 's1', 'dev', 'feature', 'cli', 'x', 'p', 'm', '2026-01-01', 1, 1, 1, 0, 't'),
+             ('r2', 'f1', 's2', 'dev', 'feature', 'cli', 'x', 'p', 'm', '2026-01-01', 1, 1, 1, 0, 't')`);
+    db.exec(`INSERT INTO mcp_observed_calls (feature_id, session_id, provider, server, call_id, origin, scope, recorded_at)
+      VALUES ('f1', 's1', 'p', 'srv', 'c1', 'configured', 'feature', 't')`);
+    createUsageAttributionRepo(db).reassignSessionFeature('s1', 'f2');
+    expect(db.prepare('SELECT id, feature_id FROM retained_usage ORDER BY id').all())
+      .toEqual([{ id: 'r1', feature_id: 'f2' }, { id: 'r2', feature_id: 'f1' }]);
+    expect(db.prepare('SELECT feature_id FROM mcp_observed_calls').get()).toEqual({ feature_id: 'f2' });
+    db.close();
+  });
 });

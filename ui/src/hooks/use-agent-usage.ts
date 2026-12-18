@@ -1,3 +1,4 @@
+import { startVisibleInterval } from '../lib/visible-interval.js';
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../app/api-context.js';
 import { resolveApiBase } from '../lib/api-base.js';
@@ -6,21 +7,26 @@ import { aggregateAgentUsage } from '../lib/agent-usage.js';
 import type { MetaOperationSummary } from '../features/meta-operations/meta-operation-types.js';
 import { liveSignal, type LiveState } from '../lib/stream.js';
 import { useMonitoringHost } from '../features/monitoring/monitoring-host.js';
+import { useLiveSelector } from '../lib/live-store.js';
+
+const noSignal = () => 0;
 
 /** Refresh from persisted snapshots on capture, reconnect and late provider writes. */
 export function useAgentUsage(
   featureId: string | readonly string[],
   usageLabel: string,
   perspectiveId?: string,
-  live?: LiveState,
+  /** A snapshot, or 'shared' to follow the shared live store without opening a stream. */
+  live?: LiveState | 'shared',
 ) {
   const api = useApi();
   const host = useMonitoringHost();
-  live = live ?? host?.live;
+  const fromStore = live === 'shared' || (live === undefined && host !== null);
+  const storeRevision = useLiveSelector(fromStore ? liveSignal : noSignal);
   const featureIds = [...new Set(typeof featureId === 'string' ? [featureId] : featureId)].sort();
   const key = JSON.stringify(featureIds);
-  const sharedStream = live !== undefined;
-  const revision = live === undefined ? 0 : liveSignal(live);
+  const sharedStream = live !== undefined || host !== null;
+  const revision = typeof live === 'object' ? liveSignal(live) : storeRevision;
   const reload = useRef<() => void>(() => {});
   const [state, setState] = useState<{
     key: string; operations: MetaOperationSummary[]; error: boolean; loading: boolean;
@@ -71,10 +77,10 @@ export function useAgentUsage(
     };
     source?.addEventListener('meta.usage.updated', updated);
     source?.addEventListener('open', refresh);
-    const timer = setInterval(refresh, 5000);
+    const stopPolling = startVisibleInterval(refresh, 5000);
     return () => {
       disposed = true;
-      clearInterval(timer);
+      stopPolling();
       source?.removeEventListener('meta.usage.updated', updated);
       source?.removeEventListener('open', refresh);
       lease?.release();

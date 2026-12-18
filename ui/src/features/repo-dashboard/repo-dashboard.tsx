@@ -1,3 +1,4 @@
+import { startVisibleInterval } from '../../lib/visible-interval.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
@@ -313,8 +314,7 @@ function RepoContextBanner({ repo }: { repo: Repository }) {
     if (!analyzing) {
       return;
     }
-    const id = window.setInterval(reload, 3000);
-    return () => window.clearInterval(id);
+    return startVisibleInterval(reload, 3000);
   }, [analyzing, reload]);
 
   if (!data || status === 'ready') {

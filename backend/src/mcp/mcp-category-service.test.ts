@@ -1090,6 +1090,14 @@ describe('explicit independent probes and native tool allow-lists', () => {
     await expect(service.setToolEnabled('copilot', toggle)).rejects.toThrow(/Inspect tools/);
   });
 
+  it('drops shared inspector caches when a server configuration changes', async () => {
+    const invalidate = vi.fn();
+    const s = setup({ 'copilot.json': { mcpServers: { a: { command: 'node' } } } }, {}, undefined,
+      { tools: { inspect: vi.fn(async () => good), invalidate } });
+    await s.service.removeServer!('copilot', 'user:a');
+    expect(invalidate).toHaveBeenCalled();
+  });
+
   it.each([undefined, ['*']])('expands unrestricted tools %j only after explicit discovery', async (tools) => {
     const { service, data } = setup({ 'copilot.json': { mcpServers: { a: { command: 'node', tools } } } });
     await service.inspectServer('copilot', 'user:a');

@@ -3,6 +3,7 @@ import { createWorkspaceAdmin, type WorkspaceQuiescence } from './workspace-admi
 import { NotFoundError } from '../kernel/error-types.js';
 import type { Feature } from '../feature/feature-contract.js';
 import type { Session } from '../session/session-contract.js';
+import type { UnitOfWork } from '../persistence/unit-of-work.js';
 
 function feature(id = 'f1', parentFeatureId: string | null = null): Feature {
   return {
@@ -65,6 +66,7 @@ function harness(
     withoutBackground?: boolean;
     featureCheckoutPath?: string;
     quiescence?: WorkspaceQuiescence;
+    unitOfWork?: UnitOfWork;
   } = {},
 ) {
   const calls: string[] = [];
@@ -74,6 +76,7 @@ function harness(
     featureSessions.map((s) => [s.id, s]),
   );
   const admin = createWorkspaceAdmin({
+    unitOfWork: options.unitOfWork,
     quiescence: options.quiescence ?? {
       feature: async () => {},
       session: async () => {},
@@ -294,7 +297,7 @@ describe('workspace-admin-service', () => {
     finish();
     await deleting;
     expect(calls).toContain('sessions.delete:s1');
-    expect(calls.indexOf('transcripts.delete:s1')).toBeLessThan(calls.indexOf('sessions.delete:s1'));
+    expect(calls.indexOf('sessions.delete:s1')).toBeLessThan(calls.indexOf('transcripts.delete:s1'));
   });
 
   it('retains every artifact when feature quiescence is unconfirmed', async () => {
@@ -376,33 +379,61 @@ describe('workspace-admin-service', () => {
     expect(calls).toEqual([
       'feature.get:f1',
       'ownedAutomations.deleteByFeature:f1',
-      'ownedSubagents.deleteByFeature:f1',
       'sessions.listByFeatureAll:f1',
       'ownedAutomations.deleteBySession:s1',
+      'ownedAutomations.deleteBySession:s2',
       'ownedSubagents.deleteBySession:s1',
       'liveUsage.release:s1',
       'terminals.close:s1',
+      'ownedSubagents.deleteBySession:s2',
+      'liveUsage.release:s2',
+      'terminals.close:s2',
+      'ownedSubagents.deleteByFeature:f1',
       'usageCaptures.deleteBySession:s1',
       'metaUsage.deleteBySession:s1',
       'usage.deleteBySession:s1',
       'sessionFiles.deleteBySession:s1',
       'sessionSummaries.delete:s1',
-      'transcripts.delete:s1',
-      'ownedAutomations.deleteBySession:s2',
-      'ownedSubagents.deleteBySession:s2',
-      'liveUsage.release:s2',
-      'terminals.close:s2',
       'usageCaptures.deleteBySession:s2',
       'metaUsage.deleteBySession:s2',
       'usage.deleteBySession:s2',
       'sessionFiles.deleteBySession:s2',
       'sessionSummaries.delete:s2',
-      'transcripts.delete:s2',
       'sessions.deleteByFeature:f1',
       'metaUsage.deleteByFeature:f1',
       'summaries.delete:f1',
       'feature.remove:f1',
+      'transcripts.delete:s1',
+      'transcripts.delete:s2',
     ]);
+  });
+
+  it('quiesces every session of a feature subtree concurrently and deletes rows in one transaction', async () => {
+    const releases: Array<() => void> = [];
+    let transactions = 0;
+    const child = { ...feature('c1', 'f1') };
+    const { admin, calls } = harness([session('s1'), session('s2'), session('s3', 'c1')], {
+      childFeatures: [child],
+      unitOfWork: { run: (fn) => { transactions += 1; calls.push('tx:begin'); const out = fn(); calls.push('tx:commit'); return out; }, nested: false, poisoned: false },
+      quiescence: {
+        feature: async () => {},
+        session: () => new Promise<void>((resolve) => { releases.push(resolve); }),
+      },
+    });
+    const deleting = admin.deleteFeature('f1');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // All three sessions are draining at the same time, not one after another.
+    expect(releases).toHaveLength(3);
+    releases.forEach((release) => release());
+    await deleting;
+    expect(transactions).toBe(1);
+    const begin = calls.indexOf('tx:begin');
+    const commit = calls.indexOf('tx:commit');
+    for (const call of ['usage.deleteBySession:s3', 'feature.remove:c1', 'usage.deleteBySession:s1', 'feature.remove:f1']) {
+      expect(calls.indexOf(call)).toBeGreaterThan(begin);
+      expect(calls.indexOf(call)).toBeLessThan(commit);
+    }
+    expect(calls.indexOf('feature.remove:c1')).toBeLessThan(calls.indexOf('feature.remove:f1'));
   });
 
   it('deletes a feature with no sessions', async () => {
@@ -641,14 +672,14 @@ describe('workspace-admin-service', () => {
     expect(calls).toEqual([
       'feature.get:f1',
       'sessions.listByFeatureAll:pr-1',
+      'sessions.listByFeatureAll:pr-2',
+      'sessions.listByFeatureAll:f1',
       'sessions.deleteByFeature:pr-1',
       'summaries.delete:pr-1',
       'feature.remove:pr-1',
-      'sessions.listByFeatureAll:pr-2',
       'sessions.deleteByFeature:pr-2',
       'summaries.delete:pr-2',
       'feature.remove:pr-2',
-      'sessions.listByFeatureAll:f1',
       'sessions.deleteByFeature:f1',
       'summaries.delete:f1',
       'feature.remove:f1',
@@ -707,8 +738,8 @@ describe('workspace-admin-service', () => {
       'usage.deleteBySession:s1',
       'sessionFiles.deleteBySession:s1',
       'sessionSummaries.delete:s1',
-      'transcripts.delete:s1',
       'sessions.delete:s1',
+      'transcripts.delete:s1',
     ]);
   });
 
@@ -771,8 +802,8 @@ describe('workspace-admin-service', () => {
       'terminals.close:s1',
       'usage.deleteBySession:s1',
       'sessionFiles.deleteBySession:s1',
-      'transcripts.delete:s1',
       'sessions.delete:s1',
+      'transcripts.delete:s1',
     ]);
   });
 });

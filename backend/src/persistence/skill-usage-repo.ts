@@ -6,7 +6,7 @@ export function createSkillUsageRepo(db: DatabaseSync): SkillUsageRepo {
   const insert = db.prepare(`INSERT INTO skill_usage (
     event_id, feature_id, session_id, provider, repo_id, identity, name, source, kind, scope,
     input_tokens, output_tokens, nano_aiu, recorded_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ) VALUES (?, COALESCE((SELECT feature_id FROM sessions WHERE id = ?), ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (provider, session_id, event_id) DO UPDATE SET
     input_tokens = COALESCE(skill_usage.input_tokens, excluded.input_tokens),
     output_tokens = COALESCE(skill_usage.output_tokens, excluded.output_tokens),
@@ -31,7 +31,8 @@ export function createSkillUsageRepo(db: DatabaseSync): SkillUsageRepo {
   const featureWindow = query(true, true);
   return {
     record(entry) {
-      insert.run(entry.eventId, entry.featureId, entry.sessionId, entry.provider, entry.repoId,
+      // A moved session's skill usage follows its current feature.
+      insert.run(entry.eventId, entry.sessionId, entry.featureId, entry.sessionId, entry.provider, entry.repoId,
         entry.identity, entry.name, entry.source, entry.kind, entry.scope,
         entry.inputTokens, entry.outputTokens, entry.nanoAiu, entry.recordedAt);
     },

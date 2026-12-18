@@ -1,3 +1,4 @@
+import { startVisibleInterval } from '../lib/visible-interval.js';
 import { useEffect, useState } from 'react';
 import { useApi } from '../app/api-context.js';
 import type { PlanUsageState } from '../lib/types.js';
@@ -77,13 +78,10 @@ export function usePlanUsage(): PlanUsageState {
         });
     };
     load();
-    const timer = setInterval(
-      load,
-      settled ? intervalMs : PENDING_INTERVAL_MS,
-    );
+    const stopPolling = startVisibleInterval(load, settled ? intervalMs : PENDING_INTERVAL_MS);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      stopPolling();
     };
   }, [api, intervalMs, settled]);
 

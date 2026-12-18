@@ -239,7 +239,7 @@ describe('ReviewBoardPage details for a legacy board', () => {
     const details = await openDetails();
     expect(within(details).getByText(/no deployment model/)).toBeInTheDocument();
     expect(within(details).getByText('Vite')).toBeInTheDocument();
-    expect(within(details).getByText('Reset')).toBeInTheDocument();
+    expect(within(details).getByRole('button', { name: 'Reset' })).toHaveAttribute('title', 'Reset');
 
     fireEvent.click(within(details).getByRole('button', { name: 'Expand perspectives list' }));
     fireEvent.click(within(details).getByRole('button', { name: 'Restore layout' }));

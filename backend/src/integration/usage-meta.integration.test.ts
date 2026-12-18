@@ -23,6 +23,8 @@ import { createCliUsageTailer } from '../usage/cli-usage-tailer.js';
 import type { UsageEvent } from '../usage/usage-contract.js';
 import { createUsageRecorder } from '../usage/usage-recorder.js';
 import { createUsageDetailService } from '../usage-detail/usage-detail-service.js';
+import { usageDetailDefaults } from '../usage-detail/config.js';
+import { createUsageDetailRepo } from '../persistence/usage-detail-repo.js';
 import type { Session } from '../session/session-contract.js';
 import { createIdGenerator } from '../kernel/id-generator.js';
 
@@ -174,8 +176,8 @@ describe('usage and meta persistence integration', () => {
 
     const detail = createUsageDetailService({
       usage,
-      sessions,
-      features,
+      reader: createUsageDetailRepo(db),
+      config: usageDetailDefaults,
     });
     expect(detail.forFeature('feature-1')).toEqual(stored);
     unsubscribe();

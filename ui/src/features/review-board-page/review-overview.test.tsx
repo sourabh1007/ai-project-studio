@@ -592,6 +592,13 @@ describe('minimal Review Board overview', () => {
     expect(screen.getByText('Already discussed ·')).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'View discussion (resolved)' })).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Leave a comment' })).toBeEnabled();
+    for (const name of ['Leave a comment', 'Review disposition']) {
+      const action = screen.getByRole('button', { name });
+      expect(action).toHaveClass('rb-icon-btn');
+      expect(action).toHaveAttribute('title', name);
+      expect(action).toHaveTextContent('');
+      expect(action.querySelector('svg')).not.toBeNull();
+    }
     expect(screen.queryByText('Fix verified')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Review disposition' }));
     expect(screen.getByText(/Thread resolution is not proof/)).toBeInTheDocument();

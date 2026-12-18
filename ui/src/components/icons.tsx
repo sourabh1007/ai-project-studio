@@ -21,7 +21,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  CircleStop,
   CircleUserRound,
+  ClipboardCheck,
   Clock,
   Code,
   Coins,
@@ -58,7 +60,9 @@ import {
   LocateFixed,
   LogIn,
   LogOut,
+  MessageSquarePlus,
   Palette,
+  PanelRightOpen,
   Power,
   Maximize2,
   Minimize2,
@@ -253,3 +257,9 @@ export const PreviewIcon = makeIcon(Eye);
 export const DownloadMarkdownIcon = makeIcon(FileDown);
 export const DownloadHtmlIcon = makeIcon(FileCode2);
 export const UploadIcon = makeIcon(Upload);
+
+// Review action icons.
+export const CommentIcon = makeIcon(MessageSquarePlus);
+export const DispositionIcon = makeIcon(ClipboardCheck);
+export const CancelRunIcon = makeIcon(CircleStop);
+export const OpenBesideIcon = makeIcon(PanelRightOpen);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createResourcesService, type ResourcesDeps } from './resources-service.js';
+import { createResourcesService, IDLE_PROCESS_SAMPLE_MS, shouldSampleProcesses, type ResourcesDeps } from './resources-service.js';
 import { resourcesDefaults, resourcesConfigSchema } from './config.js';
 import { resourcePressureDefaults } from '../resource-pressure/config.js';
 import { evaluateResources } from '../resource-pressure/resource-pressure.js';
@@ -317,5 +317,14 @@ describe('resource service concurrency and state', () => {
     service.requestCleanup('logs');
     service.dispose();
     await vi.waitFor(() => expect(service.snapshot().cleanups[0]!.status).toBe('failed'));
+  });
+});
+
+describe('shouldSampleProcesses', () => {
+  it('follows the configured cadence while resources are read and slows to once a minute otherwise', () => {
+    const base = { intervalMs: 10_000, sampledAt: 100_000 };
+    expect(shouldSampleProcesses({ ...base, now: 110_000, demandAt: 105_000 })).toBe(true);
+    expect(shouldSampleProcesses({ ...base, now: 140_000, demandAt: 105_000 })).toBe(false);
+    expect(shouldSampleProcesses({ ...base, now: 100_000 + IDLE_PROCESS_SAMPLE_MS, demandAt: 0 })).toBe(true);
   });
 });

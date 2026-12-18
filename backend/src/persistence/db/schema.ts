@@ -932,6 +932,15 @@ const INDEXES: readonly IndexSchema[] = [
     ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_mcp_observed_calls_session_id ON mcp_observed_calls (session_id)',
   },
   {
+    // Session deletes and moves touch MCP slices by session; avoid full scans.
+    schema: 'usage',
+    ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_mcp_server_usage_session_id ON mcp_server_usage (session_id)',
+  },
+  {
+    schema: 'usage',
+    ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_mcp_server_usage_feature_id ON mcp_server_usage (feature_id)',
+  },
+  {
     schema: 'usage',
     ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_usage_events_session_started_at ON usage_events (session_id, started_at)',
   },

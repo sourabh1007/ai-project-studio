@@ -131,7 +131,7 @@ function azureSignInTarget(automation: Automation): string | undefined {
   return repo.split('/')[0] || undefined;
 }
 
-export function AutomationsView({ live }: { live: LiveState }) {
+export function AutomationsView({ live }: { live?: LiveState } = {}) {
   const api = useApi();
   const { automations, subagents, loading, error, reload } =
     useAutomations(live);

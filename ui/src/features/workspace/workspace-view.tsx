@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
 import type { LiveState } from '../../lib/stream.js';
+import { pickEntries, shallowEqual, useLiveSelector, useLiveStore } from '../../lib/live-store.js';
 import type { Feature, Repository, Session, AttachedAgent, PrReview } from '../../lib/types.js';
 import type { WorkspaceLaunchIntent } from '../../lib/planner-launch.js';
 import { compatibleSession } from '../../lib/provider-selection.js';
@@ -10,6 +11,7 @@ import { PaneResizer } from '../../components/pane-resizer.js';
 import { SessionPermissionIcon, TerminalPermissions } from '../../components/terminal-permissions.js';
 import { formatDateTime } from '../../lib/format.js';
 import { ApiProvider, useApi } from '../../app/api-context.js';
+import { loadProviderBootstrap } from '../../hooks/use-provider-bootstrap.js';
 import { useStartupPending } from '../../app/desktop-lifecycle.js';
 import { usePersistentState } from '../../hooks/use-persistent-state.js';
 import { clampNumber, isFiniteNumber } from '../../lib/persisted-state.js';
@@ -146,7 +148,8 @@ export function WorkspaceView({
   providerSwitch = null,
   onMonitoringOrigin,
 }: {
-  live: LiveState;
+  /** Explicit snapshot (tests, popouts); defaults to the shared live store. */
+  live?: LiveState;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   reopen?: { tab: PoppableTab; label: string; nonce: number } | null;
@@ -178,6 +181,12 @@ export function WorkspaceView({
   );
 
   const tabs = tabState.tabs;
+  // Select only the live slices open tabs show, so unrelated stream events do not re-render the workspace.
+  const liveSource = useLiveStore(live);
+  const tabSessionIds = tabs.flatMap((tab) => ('session' in tab ? [tab.session.id] : []));
+  const featureContextKeys = tabs.flatMap((tab) => (tab.kind === 'feature' ? [`feature:${tab.feature.id}`] : []));
+  const fileChangesBySession = useLiveSelector((state) => pickEntries(state.fileChangesBySession, tabSessionIds), { live, equal: shallowEqual });
+  const contextStatus = useLiveSelector((state) => pickEntries(state.contextStatus, featureContextKeys), { live, equal: shallowEqual });
   useEffect(() => {
     onMonitoringOrigin?.(() => setTabState((state) => setWorkspaceSplit({
       ...state, activeId: state.tabs.some((tab) => tab.id === tabState.activeId) ? tabState.activeId : state.activeId,
@@ -249,7 +258,7 @@ export function WorkspaceView({
   const activeProvider = providerSwitch?.providerId ?? bootstrapProvider;
   useEffect(() => {
     let active = true;
-    void Promise.resolve().then(() => api.getProviderBootstrap()).then((info) => {
+    void loadProviderBootstrap(api).then((info) => {
       if (active) setBootstrapProvider(info.selectionRequired ? null : info.defaultProvider);
     }).catch(() => {});
     return () => { active = false; };
@@ -366,11 +375,12 @@ export function WorkspaceView({
       }
     });
   }, [refreshFeatures]);
-  const trackedReviewSignal = tabs.some((tab) => tab.kind === 'pr-review-tracker')
-    ? JSON.stringify(Object.values(live.prReviews).map((review) => [
+  const tracking = tabs.some((tab) => tab.kind === 'pr-review-tracker');
+  const trackedReviewSignal = useLiveSelector((state) => tracking
+    ? JSON.stringify(Object.values(state.prReviews).map((review) => [
         review.featureId, review.pull.number, review.pull.title,
       ]))
-    : '';
+    : '', { live });
 
   // Explorer's nested rows own repo removal and agent detachment. Observe
   // successful mutations at their API boundary without changing other callers.
@@ -523,7 +533,7 @@ export function WorkspaceView({
         .filter((feature) => feature.parentFeatureId && trackerIds.has(feature.parentFeatureId))
         .map(async (feature) => {
           try {
-            const review = live.prReviews[feature.id] ?? await api.getPrReview(feature.id);
+            const review = liveSource.getState().prReviews[feature.id] ?? await api.getPrReview(feature.id);
             prReviews.set(feature.id, review);
           } catch {
             // A regular child feature is not necessarily a PR. Keep existing
@@ -989,7 +999,7 @@ export function WorkspaceView({
             featureId={tab.feature.id}
             featureName={tab.feature.name}
             featureDescription={tab.feature.description}
-            contextPhase={live.contextStatus[`feature:${tab.feature.id}`]}
+            contextPhase={contextStatus[`feature:${tab.feature.id}`]}
             live={live}
           />
         </Suspense>
@@ -1040,7 +1050,7 @@ export function WorkspaceView({
       );
     }
     if (tab.kind === 'changes') {
-      const liveSignal = live.fileChangesBySession[tab.session.id] ?? 0;
+      const liveSignal = fileChangesBySession[tab.session.id] ?? 0;
       return (
         <ErrorBoundary label={sessionViewLabel(tab.mode)}>
           <Suspense fallback={<ViewSkeleton label="changes" />}>
@@ -1064,7 +1074,7 @@ export function WorkspaceView({
       return (
         <ErrorBoundary label={tab.label}>
           <SessionFileView key={tab.id} session={tab.session} path={tab.path} mode={tab.mode}
-            liveSignal={live.fileChangesBySession[tab.session.id] ?? 0}
+            liveSignal={fileChangesBySession[tab.session.id] ?? 0}
             onModeChange={(mode) => setTabState((prev) => ({ ...prev,
               tabs: prev.tabs.map((item) => (item.id === tab.id ? { ...tab, mode } : item)) }))}
             onPopOut={canPopOut ? () => popOutTab(tab, tab.label) : undefined} />
@@ -1514,18 +1524,18 @@ export function WorkspaceView({
         onOpenChange={fullscreen ? setFullscreenRightOpen : undefined} hideCollapsed={fullscreen}
         previewPanel={activeSession ? (visible) => (
           <PreviewPane key={activeSession.id} sessionId={activeSession.id} active={visible}
-            liveSignal={live.fileChangesBySession[activeSession.id] ?? 0}
+            liveSignal={fileChangesBySession[activeSession.id] ?? 0}
             onOpen={(path) => openChanges(activeSession, path, 'preview')}
             onOpenFile={(path) => openSessionFile(activeSession, path)} />
         ) : undefined}
         changeGraphPanel={activeSession ? (visible) => (
           <ChangeGraphPane key={activeSession.id} sessionId={activeSession.id} active={visible}
-            liveSignal={live.fileChangesBySession[activeSession.id] ?? 0}
+            liveSignal={fileChangesBySession[activeSession.id] ?? 0}
             onOpen={(path) => openChanges(activeSession, path, 'change-graph')} />
         ) : undefined}
         codeGraphPanel={activeSession && showCodeGraph ? (visible) => (
           <CodeGraphPane key={activeSession.id} sessionId={activeSession.id} active={visible}
-            liveSignal={live.fileChangesBySession[activeSession.id] ?? 0}
+            liveSignal={fileChangesBySession[activeSession.id] ?? 0}
             onOpen={(id) => openChanges(activeSession, id, 'code-graph')} />
         ) : undefined} />
     </div>

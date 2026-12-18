@@ -574,4 +574,29 @@ describe('feature-service', () => {
     });
     expect(svc.get('mover').parentGroupId).toBe('grp-1');
   });
+
+  it('re-homes descendants into the moved feature\'s repository, tolerating legacy and malformed records', () => {
+    const repo = inMemoryRepo();
+    const svc = service(repo, ['repo-9'], { 'grp-1': 'root', 'grp-gone': 'missing-owner' });
+    const base = { name: 'n', description: '', createdAt: '2025-01-01T00:00:00.000Z', summary: null };
+    repo.create({ ...base, id: 'root', repoId: null });
+    // Legacy rows omit placement fields entirely.
+    repo.create({ ...base, id: 'child', parentFeatureId: 'root' });
+    repo.create({ ...base, id: 'in-group', repoId: null, parentGroupId: 'grp-1', orderIndex: 3 });
+    repo.create({ ...base, id: 'already', repoId: 'repo-9', parentFeatureId: 'root' });
+    // A cycle back to an ancestor and a self-parent must not loop.
+    repo.create({ ...base, id: 'loop', repoId: null, parentFeatureId: 'child' });
+    repo.create({ ...base, id: 'self', repoId: null, parentFeatureId: 'self' });
+    repo.create({ ...base, id: 'dangling', repoId: null, parentGroupId: 'unknown-group' });
+    svc.syncDescendantRepos('root');
+    expect(repo.get('child')?.repoId).toBeUndefined();
+    repo.updatePlacement('root', { repoId: 'repo-9', parentFeatureId: 'loop', parentGroupId: null, orderIndex: 0 });
+    svc.syncDescendantRepos('root');
+    expect(repo.get('child')).toMatchObject({ repoId: 'repo-9', parentFeatureId: 'root', parentGroupId: null, orderIndex: 0 });
+    expect(repo.get('in-group')).toMatchObject({ repoId: 'repo-9', parentGroupId: 'grp-1', orderIndex: 3 });
+    expect(repo.get('loop')?.repoId).toBe('repo-9');
+    expect(repo.get('already')?.repoId).toBe('repo-9');
+    expect(repo.get('self')?.repoId).toBeNull();
+    expect(repo.get('dangling')?.repoId).toBeNull();
+  });
 });

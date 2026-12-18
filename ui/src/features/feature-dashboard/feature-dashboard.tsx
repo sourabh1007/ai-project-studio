@@ -47,6 +47,7 @@ import { FeatureWorkSummaryPanel } from './work-summary.js';
 import { SkillTagger } from '../skills/skill-tagger.js';
 import { featureUsageRevision } from '../../lib/feature-usage-freshness.js';
 import type { LiveState } from '../../lib/stream.js';
+import { useLiveSelector } from '../../lib/live-store.js';
 import { SharedContextPanel } from '../shared-context/shared-context-panel.js';
 import { useMotion } from '../../hooks/use-motion.js';
 
@@ -599,7 +600,7 @@ export function FeatureDashboard({
   contextPhase?: ContextStatusPhase;
   live?: LiveState;
 }) {
-  const revision = live ? featureUsageRevision(live, featureId) : '';
+  const revision = useLiveSelector((state) => featureUsageRevision(state, featureId), { live });
   const { data, loading, error, lastLoadedAt, reload } = useFeatureUsageSnapshot(
     featureId,
     revision,

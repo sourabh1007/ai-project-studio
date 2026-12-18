@@ -21,17 +21,41 @@ export interface TtlMemo<T> {
   clear(): void;
 }
 
-export function createTtlMemo<T>(compute: (key: string) => T, deps: TtlMemoDeps): TtlMemo<T> {
+/**
+ * Optional asynchronous recomputation. When present, an expired entry is
+ * returned as-is and refreshed in the background instead of being recomputed
+ * synchronously; only a key never seen before (or after {@link TtlMemo.clear})
+ * is computed on the calling thread. Without it, every TTL expiry re-ran the
+ * whole synchronous PATH scan inside a request (~0.7 s on some machines, every
+ * 15 s), freezing every API call in flight.
+ */
+export type Revalidate<T> = (key: string) => Promise<T>;
+
+export function createTtlMemo<T>(compute: (key: string) => T, deps: TtlMemoDeps, revalidate?: Revalidate<T>): TtlMemo<T> {
   const limit = deps.maxEntries ?? 5_000;
   const entries = new Map<string, { value: T; at: number }>();
+  const refreshing = new Set<string>();
+  const store = (key: string, value: T, at: number) => {
+    entries.delete(key);
+    entries.set(key, { value, at });
+    if (entries.size > limit) entries.delete(entries.keys().next().value!);
+  };
   const read = ((key: string): T => {
     const now = deps.now();
     const hit = entries.get(key);
     if (hit && now - hit.at < deps.ttlMs) return hit.value;
+    if (hit && revalidate) {
+      if (!refreshing.has(key)) {
+        refreshing.add(key);
+        void revalidate(key).then(
+          (value) => { if (entries.has(key)) store(key, value, deps.now()); },
+          () => undefined,
+        ).finally(() => refreshing.delete(key));
+      }
+      return hit.value;
+    }
     const value = compute(key);
-    entries.delete(key);
-    entries.set(key, { value, at: now });
-    if (entries.size > limit) entries.delete(entries.keys().next().value!);
+    store(key, value, now);
     return value;
   }) as TtlMemo<T>;
   read.clear = () => entries.clear();
@@ -39,6 +63,9 @@ export function createTtlMemo<T>(compute: (key: string) => T, deps: TtlMemoDeps)
 }
 
 /** A memoized existence check (see {@link createTtlMemo}). */
-export function createCachedExists(deps: TtlMemoDeps & { exists: (path: string) => boolean }): TtlMemo<boolean> {
-  return createTtlMemo(deps.exists, deps);
+export function createCachedExists(deps: TtlMemoDeps & {
+  exists: (path: string) => boolean;
+  existsAsync?: (path: string) => Promise<boolean>;
+}): TtlMemo<boolean> {
+  return createTtlMemo(deps.exists, deps, deps.existsAsync);
 }

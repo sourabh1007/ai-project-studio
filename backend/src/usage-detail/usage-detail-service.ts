@@ -1,76 +1,109 @@
-import type { Feature } from '../feature/feature-contract.js';
-import type { Session } from '../session/session-contract.js';
+import { ValidationError } from '../kernel/error-types.js';
 import type { StoredUsage, UsageRepo } from '../usage/usage-repo-port.js';
+import type { UsageDetailConfig } from './config.js';
 
-/** Membership sources needed to expand a feature or repository into sessions. */
-export interface UsageDetailSessionLister {
-  listByFeature(featureId: string): Session[];
+/**
+ * Keyset position of the last row a client has already read. Rows are ordered
+ * by start time (unparseable times last), then session id, then turn index, so
+ * the next page starts strictly after this tuple.
+ */
+export interface UsageDetailCursor {
+  startedAt: string;
+  sessionId: string;
+  turnIndex: number;
 }
 
-export interface UsageDetailFeatureLister {
-  list(): Feature[];
+export interface UsageDetailPageQuery {
+  after: UsageDetailCursor | null;
+  limit: number;
+}
+
+/**
+ * Read port for bounded, ordered feature/repository usage pages. Membership
+ * follows the session's current feature placement (feature-scope sessions only),
+ * resolved in a single joined query rather than one read per feature/session.
+ */
+export interface UsageDetailReader {
+  pageByFeature(featureId: string, query: UsageDetailPageQuery): StoredUsage[];
+  pageByRepo(repoId: string, query: UsageDetailPageQuery): StoredUsage[];
 }
 
 export interface UsageDetailDeps {
   usage: Pick<UsageRepo, 'listBySession'>;
-  sessions: UsageDetailSessionLister;
-  features: UsageDetailFeatureLister;
+  reader: UsageDetailReader;
+  config: UsageDetailConfig;
+}
+
+/** Raw paging parameters as received from the transport. */
+export interface UsageDetailPageRequest {
+  limit?: string;
+  cursor?: string;
 }
 
 /**
  * Per-turn usage detail: the granular "how every credit and token was spent"
  * view that backs the UI drill-down. Rollups (feature-analytics) group usage;
  * this exposes each individual usage event (one per turn/request) at the
- * session, feature, and repository scopes.
+ * session, feature, and repository scopes. Feature and repository scopes are
+ * paged: a page shorter than the requested limit is the last one, and the next
+ * page's cursor is {@link usageDetailCursorOf} the last row.
  */
 export interface UsageDetailService {
   forSession(sessionId: string): StoredUsage[];
-  forFeature(featureId: string): StoredUsage[];
-  forRepo(repoId: string): StoredUsage[];
+  forFeature(featureId: string, page?: UsageDetailPageRequest): StoredUsage[];
+  forRepo(repoId: string, page?: UsageDetailPageRequest): StoredUsage[];
 }
 
-/**
- * A lexically sortable key that orders usage events chronologically, then by
- * session and turn so the breakdown reads as a stable timeline of spend. Rows
- * whose start time cannot be parsed sort last via a max sentinel.
- */
-function sortKey(e: StoredUsage): string {
-  const parsed = Date.parse(e.startedAt);
-  const time = Number.isNaN(parsed) ? Number.MAX_SAFE_INTEGER : parsed;
-  return [
-    String(time).padStart(16, '0'),
-    e.sessionId,
-    String(e.turnIndex).padStart(10, '0'),
-  ].join(':');
+/** Encodes the cursor that resumes paging after `row`. */
+export function usageDetailCursorOf(row: Pick<StoredUsage, 'startedAt' | 'sessionId' | 'turnIndex'>): string {
+  return JSON.stringify([row.startedAt, row.sessionId, row.turnIndex]);
 }
 
-function compareUsage(a: StoredUsage, b: StoredUsage): number {
-  return sortKey(a).localeCompare(sortKey(b));
+function parseCursor(raw: string | undefined): UsageDetailCursor | null {
+  if (raw === undefined || raw === '') return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new ValidationError('Invalid usage cursor.');
+  }
+  if (
+    !Array.isArray(parsed) || parsed.length !== 3
+    || typeof parsed[0] !== 'string' || typeof parsed[1] !== 'string'
+    || !Number.isInteger(parsed[2])
+  ) {
+    throw new ValidationError('Invalid usage cursor.');
+  }
+  return { startedAt: parsed[0], sessionId: parsed[1], turnIndex: parsed[2] as number };
+}
+
+function parseLimit(raw: string | undefined, config: UsageDetailConfig): number {
+  if (raw === undefined || raw === '') return config.defaultPageSize;
+  const limit = Number(raw);
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new ValidationError('"limit" must be a positive integer.');
+  }
+  return Math.min(limit, config.maxPageSize);
 }
 
 export function createUsageDetailService(
   deps: UsageDetailDeps,
 ): UsageDetailService {
-  const { usage, sessions, features } = deps;
-
-  const forFeatureId = (featureId: string): StoredUsage[] =>
-    sessions
-      .listByFeature(featureId)
-      .flatMap((session) => usage.listBySession(session.id));
+  const { usage, reader, config } = deps;
+  const query = (page: UsageDetailPageRequest = {}): UsageDetailPageQuery => ({
+    after: parseCursor(page.cursor),
+    limit: parseLimit(page.limit, config),
+  });
 
   return {
     forSession(sessionId) {
       return usage.listBySession(sessionId);
     },
-    forFeature(featureId) {
-      return forFeatureId(featureId).sort(compareUsage);
+    forFeature(featureId, page) {
+      return reader.pageByFeature(featureId, query(page));
     },
-    forRepo(repoId) {
-      return features
-        .list()
-        .filter((feature) => feature.repoId === repoId)
-        .flatMap((feature) => forFeatureId(feature.id))
-        .sort(compareUsage);
+    forRepo(repoId, page) {
+      return reader.pageByRepo(repoId, query(page));
     },
   };
 }

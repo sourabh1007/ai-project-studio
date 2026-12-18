@@ -115,7 +115,7 @@ across the ready agent-pool workers minus a reserve of about 20% (at least one w
 and narrows by one perspective for every other agent request waiting on the pool.
 It never drops below one perspective, and the width is re-read before each
 dispatch, so a review slows down while other metasession work needs slots
-and speeds back up when they finish. Ten ready workers permit eight parallel
+and speeds back up when they finish. All running boards share one lens lane (`kernel/shared-lane.ts`): their lenses together never exceed that width, and a board started later queues its lenses behind earlier boards instead of each board claiming the whole pool, so triggering several reviews at once no longer stalls the IDE. Ten ready workers permit eight parallel
 perspectives when idle; other requests share the bounded fair lease queue.
 Reviews requested during startup queue at the saved capacity and wait for
 initialization, rather than locking the entire review to the first ready worker.

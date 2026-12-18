@@ -6,10 +6,9 @@ import {
   readdirSync,
   readFileSync,
   writeFileSync,
-  rmSync,
 } from 'node:fs';
 import { basename, dirname, join as pathJoin, delimiter as pathDelimiter, resolve as pathResolve } from 'node:path';
-import { access, open, opendir, readdir, readFile, realpath } from 'node:fs/promises';
+import { access, open, opendir, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { createSessionLaunchCwdResolver } from './session-worktree/session-launch-cwd.js';
 import {
   SESSION_WORKTREE_NAMESPACE, sessionWorktreeConfigSchema, sessionWorktreeDefaults,
@@ -325,8 +324,17 @@ import { createTranscriptRepo } from './persistence/transcript-repo.js';
 import { createSummaryRepo } from './persistence/summary-repo.js';
 import { createSessionSummaryRepo } from './persistence/session-summary-repo.js';
 import { createAggregateRepo } from './persistence/aggregate-repo.js';
+import { createUsageRevision } from './persistence/usage-revision.js';
+import { createUsageDetailRepo } from './persistence/usage-detail-repo.js';
+import { createCachedAggregateReader } from './aggregation/cached-aggregate-reader.js';
 import { createFeatureAnalytics } from './aggregation/feature-analytics.js';
 import { createUsageDetailService } from './usage-detail/usage-detail-service.js';
+import {
+  USAGE_DETAIL_NAMESPACE,
+  usageDetailConfigSchema,
+  usageDetailDefaults,
+  type UsageDetailConfig,
+} from './usage-detail/config.js';
 
 import { createFeatureService } from './feature/feature-service.js';
 import { createFeatureWorkSummaryService } from './feature/feature-work-summary.js';
@@ -442,6 +450,7 @@ import { AcpProcessAdapter } from './meta/acp/acp-process-adapter.js';
 import { cliFailureMessage, createAcpMetaRunner } from './meta/acp/acp-meta-runner.js';
 import {
   createLaneRoutedMetaRunner,
+  metaLaneOf,
   createPooledMetaRunner,
   GENERAL_PURPOSE,
   metaPoolsStatus,
@@ -472,6 +481,7 @@ import type { McpToolEntry } from './mcp/mcp-contract.js';
 import { providerLaunchSpec, wrapServerSpec } from './mcp/mcp-proxy-config.js';
 import { createMcpConfigFileStore } from './mcp/mcp-config-file-adapter.js';
 import { createMcpToolInspector } from './mcp/mcp-tool-inspector-adapter.js';
+import { createMcpInspectionGate } from './mcp/mcp-inspection-gate.js';
 import { bluebirdReviewLaunch, createBluebirdReviewResources } from './mcp/bluebird-review-resources.js';
 import { readReviewMcpResources } from './mcp/mcp-review-read-adapter.js';
 import {
@@ -689,7 +699,7 @@ import {
 } from './resource-pressure/config.js';
 import { createSystemResourceSampler } from './resource-pressure/system-resource-sampler.js';
 import { RESOURCES_NAMESPACE, resourcesConfigSchema, resourcesDefaults, type ResourcesConfig } from './resources/config.js';
-import { createResourcesService } from './resources/resources-service.js';
+import { createResourcesService, shouldSampleProcesses } from './resources/resources-service.js';
 import { createResourceHistoryStore } from './persistence/resource-history-repo.js';
 import { createCapacityHistory } from './meta/capacity-history.js';
 import { createCapacityHistoryStore } from './persistence/capacity-history-repo.js';
@@ -748,6 +758,7 @@ async function main(): Promise<void> {
   registry.register({ namespace: SKILL_USAGE_NAMESPACE, schema: skillUsageConfigSchema, defaults: skillUsageDefaults });
   registry.register({ namespace: CREDIT_NAMESPACE, schema: creditConfigSchema, defaults: creditDefaults });
   registry.register({ namespace: AGGREGATION_NAMESPACE, schema: aggregationConfigSchema, defaults: aggregationDefaults });
+  registry.register({ namespace: USAGE_DETAIL_NAMESPACE, schema: usageDetailConfigSchema, defaults: usageDetailDefaults });
   registry.register({ namespace: PERSISTENCE_NAMESPACE, schema: persistenceConfigSchema, defaults: persistenceDefaults });
   registry.register({ namespace: LOGGING_NAMESPACE, schema: loggingConfigSchema, defaults: loggingDefaults });
   registry.register({ namespace: CLIENT_OPERATIONS_NAMESPACE, schema: clientOperationsConfigSchema, defaults: clientOperationsDefaults });
@@ -1233,7 +1244,13 @@ async function main(): Promise<void> {
   const sessionSummaryRepo = createSessionSummaryRepo(db);
   const sessionFilesRepo = createSessionFilesRepo(db);
   const contextRepo = createContextRepo(db);
-  const aggregateRepo = createAggregateRepo(db, aggregationConfig);
+  // Rollups are cached per usage revision (bumped by TEMP triggers on every
+  // usage-table write) so repeated dashboard polls skip identical rescans.
+  const aggregateRepo = createCachedAggregateReader({
+    reader: createAggregateRepo(db, aggregationConfig),
+    revision: createUsageRevision(db),
+    maxEntries: aggregationConfig.cacheMaxEntries,
+  });
   const featureAnalytics = createFeatureAnalytics({
     reader: aggregateRepo,
     sessions: sessionRepo,
@@ -1273,12 +1290,15 @@ async function main(): Promise<void> {
   const spawner = createProcessSpawner(clock);
 
   // CLI discovery probes the filesystem synchronously (PATH × PATHEXT). Status
-  // routes call it on every request, so results are reused briefly instead of
+  // routes call it on every request, so results are reused instead of
   // re-scanning; a slow/network PATH entry otherwise froze the whole backend.
+  // Expired results are served while an async re-check runs in the background.
   const CLI_DISCOVERY_TTL_MS = 15_000;
-  const cliExists = createCachedExists({ exists: existsSync, now: () => Date.now(), ttlMs: CLI_DISCOVERY_TTL_MS });
+  const cliExists = createCachedExists({ exists: existsSync, now: () => Date.now(), ttlMs: CLI_DISCOVERY_TTL_MS,
+    existsAsync: (path) => access(path).then(() => true, () => false) });
   const cliListDir = createTtlMemo((dir: string) => (cliExists(dir) ? readdirSync(dir) : []),
-    { now: () => Date.now(), ttlMs: CLI_DISCOVERY_TTL_MS });
+    { now: () => Date.now(), ttlMs: CLI_DISCOVERY_TTL_MS },
+    (dir) => readdir(dir).catch(() => []));
   const resolveCliExecutable = (command: string): string => resolveExecutable(command, { fileExists: cliExists });
   /** Forget discovery results, e.g. after installing or updating a CLI. */
   const forgetCliDiscovery = (): void => { cliExists.clear(); cliListDir.clear(); };
@@ -2607,8 +2627,14 @@ async function main(): Promise<void> {
   // Native MCP server names per provider, kept current from the MCP service so
   // tool-free metasessions can disable each one (see provider/tool-free-mcp.ts).
   const toolFreeMcpNames = new Map<string, readonly string[]>();
-  // Bound once the MCP service exists; before that only the Studio name applies.
-  let refreshToolFreeMcpNames: (providerId: string) => Promise<void> = async () => {};
+  // The warm pool starts before the MCP service exists. Its refresh waits for the
+  // service to be bound; otherwise workers started with only the Studio server
+  // disabled and leaked one process per configured stdio server per turn.
+  let bindToolFreeMcpRefresh!: (refresh: (providerId: string) => Promise<void>) => void;
+  const toolFreeMcpRefresh = new Promise<(providerId: string) => Promise<void>>((resolve) => {
+    bindToolFreeMcpRefresh = resolve;
+  });
+  const refreshToolFreeMcpNames = async (providerId: string): Promise<void> => (await toolFreeMcpRefresh)(providerId);
   const enabledProviders: IAIProvider[] = [];
   const defaultModelByProvider: Record<string, string> = {};
   for (const descriptor of providerDescriptors) {
@@ -3029,6 +3055,7 @@ async function main(): Promise<void> {
     clock,
     repos: repoService,
     groups: featureGroupsRepo,
+    unitOfWork: databaseUnitOfWork,
   });
   // Layered shared-context store: durable, curated instructions injected at
   // launch and live-pushed into running sessions. The broadcaster fans context
@@ -3086,8 +3113,8 @@ async function main(): Promise<void> {
   // session, feature, and repository scopes for the UI breakdown modal.
   const usageDetailService = createUsageDetailService({
     usage: usageRepo,
-    sessions: sessionRepo,
-    features: featureService,
+    reader: createUsageDetailRepo(db),
+    config: config[USAGE_DETAIL_NAMESPACE] as UsageDetailConfig,
   });
   const cliStoreDatabasePath = pathJoin(
     homedir(),
@@ -3448,7 +3475,14 @@ async function main(): Promise<void> {
     if (!provider.buildWarmCommand) return;
     const policy = headlessMcpPolicy(providerId);
     // Best effort: a stale list still leaves the provider's native "no MCP" switches in force.
-    await refreshToolFreeMcpNames(providerId).catch(() => undefined);
+    let namesTimer: ReturnType<typeof setTimeout> | undefined;
+    const namesKnown = await Promise.race([
+      refreshToolFreeMcpNames(providerId).then(() => true, () => false),
+      new Promise<boolean>((resolve) => { namesTimer = setTimeout(() => resolve(false), mcpConfig.discoveryTimeoutMs); }),
+    ]).finally(() => clearTimeout(namesTimer));
+    if (!namesKnown) {
+      logger.warn('MCP server names for warm workers are unknown; workers started now may load configured MCP servers', { providerId });
+    }
     const disabledNames = await prepareHeadlessMcpInventory({ cwd: warmCwd, kind: 'meta' }, providerId,
       AbortSignal.timeout(mcpConfig.discoveryTimeoutMs), policy);
     if (!applicationWork.accepting || executionPolicy.get().selectionRequired ||
@@ -3706,11 +3740,14 @@ async function main(): Promise<void> {
       return { featureName: feature?.name ?? null, projectName: repo?.name ?? null };
     },
   });
+  // Only the lane that will serve the request re-warms released workers (IDE work uses the agent pool when there is no IDE pool).
+  const demandLane = (request: Parameters<typeof metaLaneOf>[0]): MetaPoolLane =>
+    metaLaneOf(request) === 'ide' && [...allWarmPools].some((pool) => pool.lane === 'ide' && pool.stats().size > 0) ? 'ide' : 'agent';
   const metaAi = createExclusiveMetaRunner(createOwnedMetaRunner(
     createRecordingMetaRunner({
       base: observeMetaRunner(createLoggingMetaRunner({ logger: { info: (m, d) => logger.info(m, d), warn: (m, d) => logger.warn(m, d), error: (m, d) => logger.error(m, d) }, now: () => Date.now(), base: {
         run: async (request) => {
-          resourceOptimizer.demand();
+          resourceOptimizer.demand(demandLane(request));
           if (request.requireWarm) {
             await warmStartup;
             if (rawMetaAi === coldMetaRunner) throw new ValidationError('The warm pool is unavailable. Check CLI authentication, MCP policy and worker capacity before retrying the review.');
@@ -3719,7 +3756,7 @@ async function main(): Promise<void> {
           return rawMetaAi.run(request);
         },
         runDetailed: async (request) => {
-          resourceOptimizer.demand();
+          resourceOptimizer.demand(demandLane(request));
           if (request.requireWarm) {
             await warmStartup;
             if (rawMetaAi === coldMetaRunner) throw new ValidationError('The warm pool is unavailable. Check CLI authentication, MCP policy and worker capacity before retrying the review.');
@@ -3766,11 +3803,16 @@ async function main(): Promise<void> {
   };
   // Provider-agnostic MCP server management. The provider's own CLI reports
   // where its MCP config lives (via a meta-session), so no path is hardcoded.
+  // MCP tool inspections spawn server processes: admit them through the shared
+  // process cap/memory reserve, share concurrent identical probes, cache briefly.
+  const mcpToolInspector = createMcpInspectionGate({
+    inner: createMcpToolInspector(), admission: processAdmission, cacheTtlMs: mcpConfig.inspectionCacheTtlMs,
+  });
   const sessionMcpService = createMcpService({
     registry: providers,
     meta: metaAi,
     files: createMcpConfigFileStore(),
-    tools: createMcpToolInspector(),
+    tools: mcpToolInspector,
     config: mcpConfig,
     microsoftSignedIn: () => isProviderEligible(AGENCY_NAMESPACE),
     healDiagnose: async (serverName, message, output) => {
@@ -3866,7 +3908,7 @@ async function main(): Promise<void> {
     files: categoryFiles,
     writes: categoryWrites,
     registrationPaths: [...new Set([copilotMcpPath, pathJoin(homedir(), '.copilot', 'mcp-config.json')])],
-    tools: createMcpToolInspector(),
+    tools: createMcpInspectionGate({ inner: createMcpToolInspector(), admission: processAdmission, cacheTtlMs: 0 }),
     timeoutMs: mcpConfig.studioProbeTimeoutMs ?? mcpDefaults.studioProbeTimeoutMs!,
     hostGet: async (url, token, timeoutMs) => {
       const response = await fetch(url, {
@@ -3937,7 +3979,7 @@ async function main(): Promise<void> {
       maxConcurrent: 2,
     })),
     enabled: () => mcpConfig.enabled,
-    tools: createMcpToolInspector(),
+    tools: mcpToolInspector,
     probeTimeoutMs: mcpConfig.discoveryTimeoutMs,
     maxConcurrentProbes: mcpConfig.maxConcurrentProbes ?? mcpDefaults.maxConcurrentProbes!,
     writes: categoryWrites,
@@ -3987,11 +4029,11 @@ async function main(): Promise<void> {
       probe: studioBridgeHealth,
     },
   });
-  refreshToolFreeMcpNames = async (providerId) => {
+  bindToolFreeMcpRefresh(async (providerId) => {
     if (!providers.has(providerId)) return;
     const inventory = await mcpService.getServers(providerId);
     toolFreeMcpNames.set(providerId, [...new Set(inventory.servers.map((server) => nativeMcpServerName(server.name)))]);
-  };
+  });
   for (const provider of enabledProviders) void refreshToolFreeMcpNames(provider.id).catch(() => undefined);
   const gitRepository = createGitRepositoryAdapter(undefined, gitConfig.executable);
   const repositoryEvidence = createRepositoryEvidenceService({
@@ -4558,12 +4600,35 @@ async function main(): Promise<void> {
         lastError: snapshot.app.status === 'unavailable' ? snapshot.app.errors.join('; ') : null };
     },
   });
+  // App process sampling enumerates every OS process (PowerShell/CIM on Windows).
+  // Sample at the configured cadence while a client is reading resources, and
+  // only every minute otherwise (window hidden or minimized).
+  let resourceDemandAt = Date.now();
+  let processSampledAt = 0;
+  const sampleProcesses = () => {
+    processSampledAt = Date.now();
+    return backgroundJobs.track('resource-sampling', () => resourceService.sample());
+  };
+  const viewedResources: typeof resourceService = {
+    ...resourceService,
+    snapshot: () => {
+      const now = Date.now();
+      // A reader returning after an idle stretch gets a fresh sample right away.
+      if (now - processSampledAt >= resourcesConfig.sampleIntervalMs && now - resourceDemandAt > resourcesConfig.sampleIntervalMs) {
+        void sampleProcesses().catch(() => undefined);
+      }
+      resourceDemandAt = now;
+      return resourceService.snapshot();
+    },
+  };
   const stopResourceSampling = startResourceSampling({
     ...resourceService,
     sample: async () => {
       capacityHistory.sample({ ...metaPoolsStatusFn(), processAdmission: { ...processAdmission.stats(), ...processAdmission.limits() } },
         metaSettings.get().providerId);
-      await backgroundJobs.track('resource-sampling', () => resourceService.sample());
+      if (!shouldSampleProcesses({ now: Date.now(), demandAt: resourceDemandAt, sampledAt: processSampledAt,
+        intervalMs: resourcesConfig.sampleIntervalMs })) return;
+      await sampleProcesses();
     },
   }, resourcesConfig.sampleIntervalMs);
   backgroundJobs.register({
@@ -4662,7 +4727,7 @@ async function main(): Promise<void> {
       git: (args) =>
         gitRun(args, { longRunning: !args.includes('fetch') }),
       pathExists: existsSync,
-      removeDir: (path) => rmSync(path, { recursive: true, force: true }),
+      removeDir: (path) => rm(path, { recursive: true, force: true }),
     }),
     pr: createNewTaskPr({
       resolveRepo: (repoId) => repoService.get(repoId),
@@ -4903,6 +4968,7 @@ async function main(): Promise<void> {
     sessions: sessionRepo,
     features: featureService,
     usage: usageAttributionRepo,
+    unitOfWork: databaseUnitOfWork,
     ids,
     clock,
     config: featureTreeConfig,
@@ -5373,7 +5439,7 @@ async function main(): Promise<void> {
     router, guardDatabaseRoutes(ownApplicationRoutes(createApiRoutes({
       textAttachments,
       operations: clientOperations,
-      appResources: resourceService,
+      appResources: viewedResources,
       backgroundJobs,
       activeSessions,
       resources: () => ({

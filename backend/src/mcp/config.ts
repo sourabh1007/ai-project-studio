@@ -36,6 +36,9 @@ export const mcpConfigSchema = z.object({
   nativeAuthMaxConcurrent: z.number().int().positive().max(2).optional(),
   optionsCacheTtlMs: z.number().int().min(1000).max(3_600_000).optional(),
   authObservationMaxEntries: z.number().int().positive().max(1000).optional(),
+  /** Successful tool inspections are reused for identical server specs within this window. */
+  inspectionCacheTtlMs: z.number().int().min(0).max(600_000).default(30_000)
+    .describe('Reuse a successful MCP tool inspection of an identical server spec for this long (0 disables).'),
 });
 
 export type McpConfig = z.input<typeof mcpConfigSchema>;
@@ -54,4 +57,5 @@ export const mcpDefaults: McpConfig = {
   nativeAuthMaxConcurrent: 1,
   optionsCacheTtlMs: 600_000,
   authObservationMaxEntries: 200,
+  inspectionCacheTtlMs: 30_000,
 };

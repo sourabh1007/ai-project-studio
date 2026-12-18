@@ -201,72 +201,56 @@ export function createWorkspaceAdmin(deps: WorkspaceAdminDeps): WorkspaceAdmin {
     }
   }
 
-  async function purgeSession(
-    session: Session,
-    reason: RetentionReason,
-  ): Promise<void> {
-    const sessionId = session.id;
-    await Promise.all([
-      deps.quiescence.session(sessionId),
-      deps.ownedAutomations?.deleteBySession(sessionId),
-    ]);
-    deps.ownedSubagents?.deleteBySession(sessionId);
-    // Stop the live usage tailer FIRST so it cannot re-record usage after we
-    // purge it (which would leave a stray row and resurrect the feature).
-    deps.liveUsage?.release(sessionId);
-    deps.terminals.close(sessionId);
-    // Summarize the session's usage into the durable ledger and delete the live
-    // rows in ONE atomic step: a failure in between must never leave both the
-    // retained and live copies counted. Synchronous, so no await is inside it.
-    (deps.unitOfWork ?? passthroughUnitOfWork).run(() => {
-      if (deps.retainedUsage && deps.clock) {
-        deps.retainedUsage.summarizeSession({
-          sessionId,
-          featureId: session.featureId,
-          featureName: featureNameOf(session.featureId),
-          sessionKind: session.kind,
-          scope: session.scope ?? 'feature',
-          reason,
-          retainedAt: deps.clock.isoNow(),
-        });
-      }
-      deps.usageCaptures?.deleteBySession(sessionId);
-      deps.metaUsage?.deleteBySession(sessionId);
-      deps.metaOperations?.deleteBySession(sessionId);
-      deps.mcpUsage?.deleteBySession(sessionId);
-      deps.plannerLinks?.clearLaunchBySession(sessionId);
-      deps.usage.deleteBySession(sessionId);
-      deps.sessionFiles.deleteBySession(sessionId);
-      deps.sessionSummaries?.delete(sessionId);
-    });
-    await deps.transcripts.delete(sessionId);
+  const unitOfWork = deps.unitOfWork ?? passthroughUnitOfWork;
+
+  /**
+   * Stops every session's producers at once. Each owner's drain has its own
+   * bounded timeout, so N sessions cost one wait instead of N sequential ones.
+   */
+  async function quiesceSessions(sessions: readonly Session[]): Promise<void> {
+    await Promise.all(sessions.flatMap((session) => [
+      deps.quiescence.session(session.id),
+      deps.ownedAutomations?.deleteBySession(session.id),
+    ]));
+    for (const session of sessions) {
+      deps.ownedSubagents?.deleteBySession(session.id);
+      // Stop the live usage tailer FIRST so it cannot re-record usage after we
+      // purge it (which would leave a stray row and resurrect the feature).
+      deps.liveUsage?.release(session.id);
+      deps.terminals.close(session.id);
+    }
   }
 
   /**
-   * Tears down a single feature: cancels its owned work, purges its sessions
-   * and usage, deletes the record synchronously, then schedules removal of its
-   * on-disk PR worktree in the background. Shared by direct deletion and the
-   * bulk-review cascade below.
+   * Summarizes a session's usage into the durable ledger and deletes its live
+   * rows. Callers run it inside one unit of work so a failure in between never
+   * leaves both the retained and live copies counted.
    */
-  async function purgeFeature(id: string): Promise<void> {
-    await Promise.all([
-      deps.quiescence.feature(id),
-      deps.ownedAutomations?.deleteByFeature(id),
-    ]);
-    deps.ownedSubagents?.deleteByFeature(id);
-    deps.ownedAgents?.deleteByFeature(id);
-    // Gather each session's own worktree BEFORE its record is purged so the
-    // background teardown can reclaim them — a feature deletion removes its
-    // sessions' worktrees (a single-session delete never does).
-    const sessionWorktreePaths = new Map<string, string>();
-    const reviewPath = deps.worktrees?.pathForFeature?.(id);
-    const keyOf = (path: string) => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
-    for (const session of deps.sessions.listByFeatureAll(id)) {
-      if (session.worktreePath && (!reviewPath || keyOf(session.worktreePath) !== keyOf(reviewPath))) {
-        sessionWorktreePaths.set(keyOf(session.worktreePath), session.worktreePath);
-      }
-      await purgeSession(session, 'feature-deleted');
+  function purgeSessionRows(session: Session, reason: RetentionReason): void {
+    const sessionId = session.id;
+    if (deps.retainedUsage && deps.clock) {
+      deps.retainedUsage.summarizeSession({
+        sessionId,
+        featureId: session.featureId,
+        featureName: featureNameOf(session.featureId),
+        sessionKind: session.kind,
+        scope: session.scope ?? 'feature',
+        reason,
+        retainedAt: deps.clock.isoNow(),
+      });
     }
+    deps.usageCaptures?.deleteBySession(sessionId);
+    deps.metaUsage?.deleteBySession(sessionId);
+    deps.metaOperations?.deleteBySession(sessionId);
+    deps.mcpUsage?.deleteBySession(sessionId);
+    deps.plannerLinks?.clearLaunchBySession(sessionId);
+    deps.usage.deleteBySession(sessionId);
+    deps.sessionFiles.deleteBySession(sessionId);
+    deps.sessionSummaries?.delete(sessionId);
+  }
+
+  /** Deletes a feature's own rows (its sessions' rows are purged first). */
+  function purgeFeatureRows(id: string): void {
     deps.sessions.deleteByFeature(id);
     deps.metaUsage?.deleteByFeature(id);
     deps.metaOperations?.deleteByFeature(id);
@@ -274,11 +258,23 @@ export function createWorkspaceAdmin(deps: WorkspaceAdminDeps): WorkspaceAdmin {
     deps.plannerLinks?.clearLaunchByFeature(id);
     deps.summaries.delete(id);
     deps.sharedContext?.remove('feature', id);
-    // Record removal is synchronous so the feature disappears from the UI at
-    // once. The slow git/filesystem worktree teardown — and the PR-review row
-    // it is resolved from — run in the background so deletion never blocks.
     deps.features.remove(id);
-    const removeWorktree = async (): Promise<void> => {
+  }
+
+  /** Slow git/filesystem teardown of a deleted feature's worktrees. */
+  function worktreeTeardown(id: string, sessions: readonly Session[]): () => Promise<void> {
+    // Gather each session's own worktree BEFORE its record is purged so the
+    // background teardown can reclaim them — a feature deletion removes its
+    // sessions' worktrees (a single-session delete never does).
+    const sessionWorktreePaths = new Map<string, string>();
+    const reviewPath = deps.worktrees?.pathForFeature?.(id);
+    const keyOf = (path: string) => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
+    for (const session of sessions) {
+      if (session.worktreePath && (!reviewPath || keyOf(session.worktreePath) !== keyOf(reviewPath))) {
+        sessionWorktreePaths.set(keyOf(session.worktreePath), session.worktreePath);
+      }
+    }
+    return async (): Promise<void> => {
       const failures: unknown[] = [];
       if (deps.worktrees) {
         try {
@@ -305,13 +301,42 @@ export function createWorkspaceAdmin(deps: WorkspaceAdminDeps): WorkspaceAdmin {
         throw new AggregateError(failures, `Feature ${id} was deleted, but worktree cleanup failed. Retry removal in Settings.`);
       }
     };
-    if (deps.background) {
-      deps.background(removeWorktree);
-    } else {
-      await removeWorktree();
-    }
   }
 
+  /**
+   * Tears down a feature subtree (children before parents): quiesces every
+   * feature and session concurrently (one bounded wait, not one per session),
+   * deletes all their rows in ONE transaction so the features disappear at once,
+   * then schedules the on-disk worktree teardown in the background.
+   */
+  async function purgeFeatures(featureIds: readonly string[]): Promise<void> {
+    await Promise.all(featureIds.flatMap((id) => [
+      deps.quiescence.feature(id),
+      deps.ownedAutomations?.deleteByFeature(id),
+    ]));
+    const sessionsByFeature = new Map(featureIds.map((id) => [id, deps.sessions.listByFeatureAll(id)]));
+    const sessions = [...sessionsByFeature.values()].flat();
+    await quiesceSessions(sessions);
+    for (const id of featureIds) {
+      deps.ownedSubagents?.deleteByFeature(id);
+      deps.ownedAgents?.deleteByFeature(id);
+    }
+    const teardowns = featureIds.map((id) => worktreeTeardown(id, sessionsByFeature.get(id)!));
+    unitOfWork.run(() => {
+      for (const id of featureIds) {
+        for (const session of sessionsByFeature.get(id)!) purgeSessionRows(session, 'feature-deleted');
+        purgeFeatureRows(id);
+      }
+    });
+    await Promise.all(sessions.map((session) => deps.transcripts.delete(session.id)));
+    for (const teardown of teardowns) {
+      if (deps.background) {
+        deps.background(teardown);
+      } else {
+        await teardown();
+      }
+    }
+  }
   /**
    * Resolves a feature and every descendant (child PR features of a "Bulk PR
    * Review", and any deeper nesting) in post-order — children before their
@@ -397,9 +422,7 @@ export function createWorkspaceAdmin(deps: WorkspaceAdminDeps): WorkspaceAdmin {
       // a git worktree. Deleting the parent (directly) — or an ancestor
       // (indirectly) — must cascade to every descendant so their worktrees are
       // torn down, not orphaned on disk. Children are purged before the parent.
-      for (const featureId of featureSubtreePostOrder(id)) {
-        await purgeFeature(featureId);
-      }
+      await purgeFeatures(featureSubtreePostOrder(id));
     },
 
     async deleteSession(id) {
@@ -407,8 +430,12 @@ export function createWorkspaceAdmin(deps: WorkspaceAdminDeps): WorkspaceAdmin {
       if (!session) {
         throw new NotFoundError(`Unknown session: ${id}`);
       }
-      await purgeSession(session, 'session-deleted');
-      deps.sessions.delete(id);
+      await quiesceSessions([session]);
+      unitOfWork.run(() => {
+        purgeSessionRows(session, 'session-deleted');
+        deps.sessions.delete(id);
+      });
+      await deps.transcripts.delete(id);
     },
   };
 }

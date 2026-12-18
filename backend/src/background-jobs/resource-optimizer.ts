@@ -24,16 +24,22 @@ export function createResourceOptimizer(deps: {
   const targets = new Map<IdlePool, { target: number; applied: number }>();
   return {
     forget(pool: IdlePool) { targets.delete(pool); },
-    demand() {
+    /**
+     * Restores capacity released while idle. With a `lane`, only that lane's
+     * pools come back: an IDE background job must not re-warm every idle agent
+     * worker (several GB) that no agent asked for.
+     */
+    demand(lane?: 'ide' | 'agent') {
       lastDemand = deps.now();
       const healthy = deps.resources().status === 'normal' && deps.memory?.()?.low !== true;
       const current = new Set(deps.pools());
       for (const [pool, saved] of targets) {
         if (!current.has(pool) || pool.stats().size !== saved.applied) { targets.delete(pool); continue; }
+        if (lane !== undefined && (pool.lane ?? 'agent') !== lane) continue;
         saved.applied = Math.max(saved.applied, healthy ? saved.target : Math.min(1, saved.target));
         pool.resize(saved.applied);
+        if (healthy) targets.delete(pool);
       }
-      if (healthy) targets.clear();
     },
     run() {
       deps.clearUnusedCaches();

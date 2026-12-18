@@ -1,3 +1,4 @@
+import { startVisibleInterval } from '../lib/visible-interval.js';
 import { useEffect, useState } from 'react';
 import { useApi } from '../app/api-context.js';
 import { desktopBridge } from '../lib/desktop-bridge.js';
@@ -77,10 +78,10 @@ export function useConnectionStatus(): MeasuredConnectionStatus {
       }
     };
     void probe();
-    const timer = window.setInterval(() => void probe(), POLL_INTERVAL_MS);
+    const stopPolling = startVisibleInterval(() => void probe(), POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stopPolling();
     };
   }, [api]);
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
+import { loadProviderBootstrap } from '../../hooks/use-provider-bootstrap.js';
 import type { ProviderSelectionInfo } from '../../lib/api.js';
 import { announceProvider } from '../../lib/provider-selection.js';
 import { providerLabel } from '../../lib/meta-model.js';
@@ -19,7 +20,7 @@ export function CliSelector({ onClose, initialProviderId = null, resumeSession =
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    void api.getProviderBootstrap().then((result) => {
+    void loadProviderBootstrap(api).then((result) => {
       if (!mounted.current) return;
       setInfo(result);
       setRemember(result.remember ?? !result.selectionRequired);
@@ -46,7 +47,7 @@ export function CliSelector({ onClose, initialProviderId = null, resumeSession =
       if (mounted.current) {
         setError(failure instanceof Error ? failure.message : String(failure));
         setTarget(null);
-        try { setInfo(await api.getProviderBootstrap()); } catch { /* Keep the last confirmed state. */ }
+        try { setInfo(await loadProviderBootstrap(api, { force: true })); } catch { /* Keep the last confirmed state. */ }
       }
     } finally {
       if (mounted.current) setBusy(false);

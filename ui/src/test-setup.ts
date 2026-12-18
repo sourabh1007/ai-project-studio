@@ -20,7 +20,15 @@ for (const key of ['localStorage', 'sessionStorage'] as const) {
 // Explorer expansion (and other UI preferences) persist to localStorage. Clear
 // it between tests so persisted state from one test can never leak into the
 // next and flip a default-collapsed assertion.
-afterEach(() => {
+afterEach(async () => {
+  // Shared window-wide stores must not carry cached state between tests either.
+  // Imported lazily so each test file resets the instances its components used.
+  const resets = [
+    async () => (await import('./hooks/use-provider-bootstrap.js')).resetProviderBootstrapStore(),
+    async () => (await import('./lib/live-store.js')).liveStore.reset(),
+  ];
+  // A test file may replace these modules with mocks that lack the reset.
+  await Promise.all(resets.map((reset) => reset().catch(() => {})));
   try {
     window.localStorage.clear();
   } catch {

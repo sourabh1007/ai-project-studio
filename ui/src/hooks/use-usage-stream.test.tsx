@@ -1,7 +1,11 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useUsageStream } from './use-usage-stream.js';
+import { connectLiveStream, useUsageStream } from './use-usage-stream.js';
 import { MAX_LIVE_EVENT_CHARACTERS, liveSignal } from '../lib/stream.js';
+import { liveStore } from '../lib/live-store.js';
+
+/** Delivers stream events and publishes the batch they form. */
+const publish = (deliver: () => void) => act(() => { deliver(); liveStore.flush(); });
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -43,7 +47,7 @@ describe('useUsageStream', () => {
     expect(source.url).toMatch(/\/stream\?output=0$/);
     expect(source.listeners.has('session.output')).toBe(false);
     const initial = result.current;
-    act(() => {
+    publish(() => {
       for (let index = 0; index < 1000; index++) {
         source.emit('session.output', JSON.stringify({
           sessionId: `session-${index}`,
@@ -53,7 +57,7 @@ describe('useUsageStream', () => {
     });
     expect(result.current).toBe(initial);
     expect(result.current).not.toHaveProperty('outputBySession');
-    act(() => {
+    publish(() => {
       source.emit('session.file', JSON.stringify({ sessionId: 's1' }));
     });
     expect(result.current.fileChangesBySession.s1).toBe(1);
@@ -65,17 +69,17 @@ describe('useUsageStream', () => {
   it('reports stream gaps, refreshes the stats signal on reconnect and bounds legacy payload parsing', () => {
     const { result, unmount } = renderHook(() => useUsageStream());
     const source = FakeEventSource.instances[0];
-    act(() => source.emit('error', ''));
+    publish(() => source.emit('error', ''));
     expect(result.current.streamInterrupted).toBe(true);
     expect(result.current.usageHistoryTruncated).toBe(true);
     const revision = liveSignal(result.current);
-    act(() => source.emit('open', ''));
+    publish(() => source.emit('open', ''));
     expect(liveSignal(result.current)).toBe(revision + 1);
     // Reconnecting resynchronizes: the stale overlay is dropped and the view
     // stops reporting itself as degraded, rather than needing a page reload.
     expect(result.current.streamInterrupted).toBeUndefined();
     expect(result.current.usageHistoryTruncated).toBeUndefined();
-    act(() => source.emit('usage.recorded', 'x'.repeat(MAX_LIVE_EVENT_CHARACTERS + 1)));
+    publish(() => source.emit('usage.recorded', 'x'.repeat(MAX_LIVE_EVENT_CHARACTERS + 1)));
     expect(result.current.liveCacheTruncated).toBe(true);
     expect(result.current.usageByKey).toEqual({});
     unmount();
@@ -90,7 +94,7 @@ describe('useUsageStream', () => {
     const { result, unmount } = renderHook(() => useUsageStream());
     const source = FakeEventSource.instances[0];
     const initial = result.current;
-    act(() => {
+    publish(() => {
       source.emit('session.file', '{}');
       source.emit('session.notice', JSON.stringify({ sessionId: 's', level: 'info', message: 'fyi' }));
       source.emit('session.notice', JSON.stringify({ sessionId: 's', level: 'error', message: 'Recovery failed' }));
@@ -104,5 +108,21 @@ describe('useUsageStream', () => {
     expect((commands.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ id: 'c1', command: 'open' });
     window.removeEventListener(IDE_COMMAND_EVENT, commands);
     unmount();
+  });
+
+  it('shares one connection and live state across consumers until the last one releases', () => {
+    const release = connectLiveStream();
+    const { result, unmount } = renderHook(() => useUsageStream());
+    expect(FakeEventSource.instances).toHaveLength(1);
+    const source = FakeEventSource.instances[0];
+    publish(() => source.emit('session.file', JSON.stringify({ sessionId: 's1' })));
+    expect(result.current.fileChangesBySession.s1).toBe(1);
+    unmount();
+    expect(source.close).not.toHaveBeenCalled();
+    expect(liveStore.getState().fileChangesBySession.s1).toBe(1);
+    release();
+    release();
+    expect(source.close).toHaveBeenCalledOnce();
+    expect(liveStore.getState().fileChangesBySession).toEqual({});
   });
 });

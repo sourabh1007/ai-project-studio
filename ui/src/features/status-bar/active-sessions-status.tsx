@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import { Button, ErrorText, Modal } from '../../components/ui.js';
 import { ActivityIcon, CircleIcon, ClockIcon, LogsIcon, PlayIcon, SessionIcon, StopIcon, RefreshIcon } from '../../components/icons.js';
 import type { LiveState } from '../../lib/stream.js';
+import { useLiveSelector } from '../../lib/live-store.js';
 import type { ActiveSessionEntry, ActiveSessionsApi } from '../active-sessions/active-session-types.js';
 import { useActiveSessions } from '../active-sessions/use-active-sessions.js';
 import '../active-sessions/active-sessions.css';
@@ -55,7 +56,8 @@ function SessionSection({ label, entries, onOpen }: {
 export function ActiveSessionsStatus({ api, live, onOpen }: ActiveSessionsStatusProps) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<ActiveSessionEntry | null>(null);
-  const monitor = useActiveSessions(api, selected?.id ?? null, live?.sessionRevision);
+  const storeRevision = useLiveSelector((state) => state.sessionRevision);
+  const monitor = useActiveSessions(api, selected?.id ?? null, live ? live.sessionRevision : storeRevision);
   const { snapshot, debug, error, debugError, refresh } = monitor;
   const entries = snapshot?.entries ?? [];
   const title = selected ? 'IDE metasession · live debug' : 'Active sessions';

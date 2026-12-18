@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { SessionKind } from '../provider/provider-contract.js';
 import type { StoredUsage, UsageRepo, UsageLookup } from '../usage/usage-repo-port.js';
 
-interface UsageRow {
+export interface UsageRow {
   session_id: string;
   feature_id: string;
   turn_index: number;
@@ -27,7 +27,7 @@ interface UsageRow {
   ended_at: string;
 }
 
-function mapUsage(row: UsageRow): StoredUsage {
+export function mapUsage(row: UsageRow): StoredUsage {
   return {
     sessionId: row.session_id,
     featureId: row.feature_id,
@@ -58,13 +58,17 @@ function mapUsage(row: UsageRow): StoredUsage {
 
 /** SQLite-backed implementation of the UsageRepo port. */
 export function createUsageRepo(db: DatabaseSync): UsageRepo & UsageLookup {
+  // The session's CURRENT feature wins over the one captured at launch: a live
+  // tailer keeps reporting the launch-time feature after a drag-and-drop move,
+  // which would otherwise credit new turns to the old feature (and refuse the
+  // re-attributed rows' corrections as an attribution change).
   const upsert = db.prepare(
     `INSERT INTO usage_events
       (session_id, feature_id, turn_index, kind, provider, requested_model,
        resolved_model, operation, input_tokens, output_tokens,
        reasoning_output_tokens, cost, credits, nano_aiu, service_request_id,
        started_at, ended_at, charge_provenance, charge_unit, usd_estimate, native_session_id, native_message_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, COALESCE((SELECT feature_id FROM sessions WHERE id = ?), ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(session_id, turn_index) DO UPDATE SET
        requested_model=excluded.requested_model, resolved_model=excluded.resolved_model,
        input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens,
@@ -94,6 +98,7 @@ export function createUsageRepo(db: DatabaseSync): UsageRepo & UsageLookup {
     saveAll(events) {
       for (const e of events) {
         const result = upsert.run(
+          e.sessionId,
           e.sessionId,
           e.featureId,
           e.turnIndex,

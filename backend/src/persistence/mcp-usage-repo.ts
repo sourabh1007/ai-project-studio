@@ -6,14 +6,16 @@ import type { McpObservedUsageRepo, McpUsageRepo } from '../mcp-usage/mcp-usage-
  * append-only (one per reported slice); rollups happen at read time in the
  * aggregate repo via `byMcpServer`.
  */
+// Slices resolve the session's current feature, so a moved session's MCP usage
+// follows it instead of the feature captured when its proxy launched.
 export function createMcpUsageRepo(db: DatabaseSync): McpUsageRepo & McpObservedUsageRepo {
   const insert = db.prepare(`INSERT INTO mcp_server_usage (
       feature_id, session_id, provider, server, calls,
       input_bytes, output_bytes, duration_ms, recorded_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    ) VALUES (COALESCE((SELECT feature_id FROM sessions WHERE id = ?), ?), ?, ?, ?, ?, ?, ?, ?, ?)`);
   const insertObserved = db.prepare(`INSERT INTO mcp_observed_calls (
       feature_id, session_id, provider, server, tool, call_id, origin, scope, recorded_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (COALESCE((SELECT feature_id FROM sessions WHERE id = ?), ?), ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (provider, session_id, call_id) DO NOTHING`);
   // Only the first completion that is not earlier than the start stamps a
   // duration; a non-positive gap (clock skew) and replays leave it untouched.
@@ -48,6 +50,7 @@ export function createMcpUsageRepo(db: DatabaseSync): McpUsageRepo & McpObserved
     },
     recordObserved(entry) {
       insertObserved.run(
+        entry.sessionId,
         entry.featureId,
         entry.sessionId,
         entry.provider,
@@ -70,6 +73,7 @@ export function createMcpUsageRepo(db: DatabaseSync): McpUsageRepo & McpObserved
     },
     record(entry) {
       insert.run(
+        entry.sessionId,
         entry.featureId,
         entry.sessionId,
         entry.provider,

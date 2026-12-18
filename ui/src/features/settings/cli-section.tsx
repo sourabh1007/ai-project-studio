@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApi } from '../../app/api-context.js';
+import { loadProviderBootstrap } from '../../hooks/use-provider-bootstrap.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { Button, ErrorText, Modal } from '../../components/ui.js';
 import { CheckIcon, ChevronIcon, CloseIcon, InfoIcon, ProviderIcon, RefreshIcon, SessionIcon, SettingsIcon, StopIcon, WarningIcon } from '../../components/icons.js';
@@ -20,7 +21,10 @@ export function CliSection({ onProviders, renderProviderSettings }: {
   renderProviderSettings?: (provider: CliProvider) => ReactNode;
 }) {
   const api = useApi();
-  const { data, loading, error, reload } = useAsync(() => api.getProviderBootstrap(), [], 'settings-cli-bootstrap');
+  // The first load may reuse a fresh shared bootstrap; explicit reloads always refetch.
+  const bootstrapLoads = useRef(0);
+  const { data, loading, error, reload } = useAsync(
+    () => loadProviderBootstrap(api, { force: bootstrapLoads.current++ > 0 }), [], 'settings-cli-bootstrap');
   const [selected, setSelected] = useState<ProviderSelectionInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -40,7 +44,7 @@ export function CliSection({ onProviders, renderProviderSettings }: {
     setFailure(null);
     try {
       await api.stopIdleProviderWorkers();
-      setSelected(await api.getProviderBootstrap());
+      setSelected(await loadProviderBootstrap(api, { force: true }));
     } catch (cause: unknown) {
       setFailure(cause instanceof Error ? cause.message : String(cause));
     } finally {

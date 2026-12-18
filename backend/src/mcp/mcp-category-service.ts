@@ -206,7 +206,7 @@ export function createMcpCategoryService(deps: McpCategoryServiceDeps): McpServi
   // are neither shared with newer requests nor cached after the change.
   let configGeneration = 0;
   const inFlightApplies = new Map<string, Promise<McpBuiltinApplyResult>>();
-  const invalidateInspections = () => { configGeneration += 1; inspections.clear(); };
+  const invalidateInspections = () => { configGeneration += 1; inspections.clear(); deps.tools.invalidate?.(); };
 
   function nativeConfiguration(entry: McpServerEntry): Record<string, unknown> {
     return entry.catalog ? {} : entry.spec;

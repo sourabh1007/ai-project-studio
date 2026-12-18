@@ -60,6 +60,10 @@ const MAX_ACTIVITY_LINES = 60;
 export interface LiveState {
   revision?: number;
   sessionRevision?: number;
+  /** Session lifecycle events per feature, so a feature refetches only its own sessions. */
+  sessionRevisionByFeature?: Record<string, number>;
+  /** Bumps on stream gaps, when every feature must refetch its sessions. */
+  sessionResync?: number;
   streamInterrupted?: boolean;
   liveCacheTruncated?: boolean;
   usageHistoryTruncated?: boolean;
@@ -272,7 +276,27 @@ export function applyStreamEvent(
     ...next,
     revision: liveSignal(state) + (STATS_EVENTS.has(event.type) ? 1 : 0),
     sessionRevision: (state.sessionRevision ?? 0) + (SESSION_EVENTS.has(event.type) ? 1 : 0),
+    sessionRevisionByFeature: featureSessionRevisions(state, event),
+    sessionResync: (state.sessionResync ?? 0) + (SESSION_EVENTS.has(event.type) && !SESSION_LIFECYCLE.has(event.type) ? 1 : 0),
   };
+}
+
+const SESSION_LIFECYCLE = new Set(['session.started', 'session.ended', 'session.updated']);
+
+/** Bumps the feature a session belongs to, and the one it left when it moved. */
+function featureSessionRevisions(state: LiveState, event: StreamEvent): Record<string, number> {
+  const revisions = state.sessionRevisionByFeature ?? {};
+  if (event.type !== 'session.started' && event.type !== 'session.ended' && event.type !== 'session.updated') return revisions;
+  const next = { ...revisions };
+  for (const featureId of new Set([event.session.featureId, state.sessions[event.session.id]?.featureId])) {
+    if (typeof featureId === 'string') next[featureId] = (next[featureId] ?? 0) + 1;
+  }
+  return next;
+}
+
+/** Changes whenever the given feature's session list may have changed. */
+export function featureSessionRevision(state: LiveState, featureId: string): string {
+  return `${state.sessionResync ?? 0}:${state.sessionRevisionByFeature?.[featureId] ?? 0}`;
 }
 
 function reduceStreamEvent(state: LiveState, event: StreamEvent): LiveState {
@@ -347,7 +371,7 @@ function reduceStreamEvent(state: LiveState, event: StreamEvent): LiveState {
 
 /** The live activity lines captured for one perspective, oldest first. */
 export function reviewBoardActivityLines(
-  state: LiveState,
+  state: Pick<LiveState, 'reviewBoardActivity'>,
   featureId: string,
   perspectiveId: string,
 ): string[] {
@@ -370,7 +394,7 @@ export interface SessionLiveTotals {
 
 /** Aggregates the live usage captured so far for a single session. */
 export function sessionLiveTotals(
-  state: LiveState,
+  state: Pick<LiveState, 'usageByKey' | 'usageHistoryTruncated'>,
   sessionId: string,
 ): SessionLiveTotals {
   const totals: SessionLiveTotals = {
@@ -471,7 +495,7 @@ export function liveSignal(state: LiveState): number {
  * was loaded. Returns the original object unchanged when there is no live entry,
  * so callers can rely on referential stability for untouched rows.
  */
-export function mergeLive(session: Session, live: LiveState): Session {
+export function mergeLive(session: Session, live: Pick<LiveState, 'sessions' | 'streamInterrupted'>): Session {
   const liveSession = live.sessions[session.id];
   // Lifecycle snapshots can predate a user's persisted rename.
   return liveSession && !live.streamInterrupted ? { ...session, ...liveSession, name: session.name } : session;

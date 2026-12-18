@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PrReview, PrReviewStepStatus, RepositoryContext, Session, StoredUsage, Automation, Subagent } from './types.js';
 import {
   applyStreamEvent,
+  featureSessionRevision,
   initialLiveState,
   liveSignal,
   mergeLive,
@@ -846,5 +847,20 @@ describe('mergeLive', () => {
   it('returns the original object unchanged when there is no live entry', () => {
     const persisted = session('s1');
     expect(mergeLive(persisted, initialLiveState)).toBe(persisted);
+  });
+});
+
+describe('featureSessionRevision', () => {
+  it('changes only for the feature a session belongs to or left, and for every feature after a stream gap', () => {
+    const started = applyStreamEvent(initialLiveState, { type: 'session.started', session: session('s1') });
+    expect(featureSessionRevision(started, 'f1')).not.toBe(featureSessionRevision(initialLiveState, 'f1'));
+    expect(featureSessionRevision(started, 'f2')).toBe(featureSessionRevision(initialLiveState, 'f2'));
+    const moved = applyStreamEvent(started, { type: 'session.updated', session: { ...session('s1'), featureId: 'f2' } });
+    expect(featureSessionRevision(moved, 'f1')).not.toBe(featureSessionRevision(started, 'f1'));
+    expect(featureSessionRevision(moved, 'f2')).not.toBe(featureSessionRevision(started, 'f2'));
+    const file = applyStreamEvent(moved, { type: 'session.file', sessionId: 's1' });
+    expect(file.sessionRevisionByFeature).toBe(moved.sessionRevisionByFeature);
+    const gap = applyStreamEvent(file, { type: 'stream.interrupted' });
+    expect(featureSessionRevision(gap, 'f3')).not.toBe(featureSessionRevision(file, 'f3'));
   });
 });

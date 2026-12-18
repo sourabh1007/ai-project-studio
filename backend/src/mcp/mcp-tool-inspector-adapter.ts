@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { LineAssembler } from '../provider/process-kernel/stream-reader.js';
+import { killProcessTree } from '../provider/process-kernel/process-tree-kill.js';
 import { scrubUnsafeChildCredentials } from '../azure-auth/azure-devops-credential-env.js';
 import { classifyMcpAuth } from './mcp-auth-detect.js';
 import { mcpInspectorLaunch } from './mcp-inspector-launch.js';
@@ -149,16 +150,18 @@ export function createMcpToolInspector(): McpToolInspector {
           acknowledge();
           try {
             if (!treeStopped && !closed) {
-              const killer = spawn(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/t', '/f'],
-                { stdio: 'ignore', windowsHide: true });
-              const killerTimer = setTimeout(() => killer.kill(), 3500);
-              killer.once('error', () => { clearTimeout(killerTimer); child.kill(); });
-              killer.once('close', (code) => {
-                clearTimeout(killerTimer);
-                treeStopped = code === 0;
+              // Tree-first: descendants die before the parent so none are orphaned.
+              let taskkillCode: number | null = null;
+              const spawnTaskkill = ((_command: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+                const killer = spawn(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), args, options);
+                killer.once('close', (code) => { taskkillCode = code; });
+                return killer;
+              }) as unknown as typeof spawn;
+              killProcessTree(child.pid, () => {
+                treeStopped = taskkillCode === 0;
                 child.kill();
                 acknowledge();
-              });
+              }, spawnTaskkill, true);
             } else {
               // A spontaneous exit needs no forced tree cleanup.
               treeStopped = true;

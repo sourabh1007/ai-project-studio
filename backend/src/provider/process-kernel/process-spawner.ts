@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process';
+import { lowerProcessPriority } from './process-priority.js';
 import type { Clock } from '../../kernel/clock.js';
 import { LineAssembler } from './stream-reader.js';
 import {
@@ -51,13 +52,16 @@ export type RawSpawn = (
   options: { env: Record<string, string>; cwd?: string; stdin?: 'ignore' },
 ) => RawChildProcess;
 
-const defaultRawSpawn: RawSpawn = (command, args, options) =>
-  nodeSpawn(command, args, {
+const defaultRawSpawn: RawSpawn = (command, args, options) => {
+  const child = nodeSpawn(command, args, {
     env: options.env,
     cwd: options.cwd,
     stdio: [options.stdin ?? 'pipe', 'pipe', 'pipe'],
     shell: false,
-  }) as unknown as RawChildProcess;
+  });
+  lowerProcessPriority(child.pid);
+  return child as unknown as RawChildProcess;
+};
 
 /**
  * A stand-in for a child that was never created because spawn threw
@@ -179,7 +183,7 @@ export function createProcessSpawner(
       if (request.input !== undefined) {
         const inputFailed = () => {
           for (const cb of stderrCbs) cb('Provider could not receive the task on standard input.');
-          killProcessTree(child.pid, () => child.kill());
+          killProcessTree(child.pid, () => child.kill(), undefined, true);
         };
         if (child.stdin) {
           child.stdin.on('error', inputFailed);
@@ -194,7 +198,7 @@ export function createProcessSpawner(
         onStdoutLine: (cb) => stdoutCbs.push(cb),
         onStderrLine: (cb) => stderrCbs.push(cb),
         onExit: (cb) => exitCbs.push(cb),
-        kill: () => killProcessTree(child.pid, () => child.kill()),
+        kill: () => killProcessTree(child.pid, () => child.kill(), undefined, true),
         done,
         snapshot: () => lifecycle.snapshot(),
       };

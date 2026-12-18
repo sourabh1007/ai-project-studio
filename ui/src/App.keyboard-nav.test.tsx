@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('./hooks/use-usage-stream.js', () => ({
+  useLiveStreamConnection: () => undefined,
   useUsageStream: () => ({
     sessions: {},
     usageByKey: {},

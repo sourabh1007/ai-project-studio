@@ -1,3 +1,4 @@
+import { startVisibleInterval } from '../../lib/visible-interval.js';
 import { useEffect, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
@@ -30,11 +31,11 @@ export function GithubStatusBadge() {
 
   useEffect(() => {
     const refresh = () => { reload(); accounts.reload(); };
-    const interval = window.setInterval(refresh, 30_000);
+    const stopPolling = startVisibleInterval(refresh, 30_000);
     window.addEventListener('focus', refresh);
     window.addEventListener(GITHUB_AUTH_CHANGED_EVENT, refresh);
     return () => {
-      window.clearInterval(interval);
+      stopPolling();
       window.removeEventListener('focus', refresh);
       window.removeEventListener(GITHUB_AUTH_CHANGED_EVENT, refresh);
     };

@@ -7,6 +7,7 @@ import type {
   MoveFeatureInput,
 } from './feature-contract.js';
 import type { FeatureRepo } from './feature-repo-port.js';
+import { passthroughUnitOfWork, type UnitOfWork } from '../persistence/unit-of-work.js';
 
 export interface FeatureServiceDeps {
   repo: FeatureRepo;
@@ -20,6 +21,8 @@ export interface FeatureServiceDeps {
    * for cycles. Returns null when the group does not exist.
    */
   groups: { get(id: string): { featureId: string } | null };
+  /** Makes a move and its descendants' repository re-homing one atomic step. */
+  unitOfWork?: UnitOfWork;
 }
 
 export interface FeatureService {
@@ -35,6 +38,12 @@ export interface FeatureService {
   setCheckoutPath(id: string, checkoutPath: string | null): Feature;
   /** Reorders a feature within, or moves it between, repository groups. */
   moveFeature(input: MoveFeatureInput): void;
+  /**
+   * Re-homes every descendant (nested features and features inside its groups,
+   * recursively) into the feature's repository, so a moved subtree and its
+   * usage history appear under the new repository instead of being stranded.
+   */
+  syncDescendantRepos(id: string): void;
   remove(id: string): void;
 }
 
@@ -64,6 +73,125 @@ export function createFeatureService(deps: FeatureServiceDeps): FeatureService {
     return feature;
   };
 
+  const syncDescendantRepos = (rootId: string): void => {
+    const root = requireFeature(rootId);
+    const repoId = root.repoId ?? null;
+    const children = new Map<string, Feature[]>();
+    for (const feature of deps.repo.list()) {
+      const owner = feature.parentGroupId
+        ? deps.groups.get(feature.parentGroupId)?.featureId ?? null
+        : feature.parentFeatureId ?? null;
+      if (owner !== null && owner !== feature.id) {
+        children.set(owner, [...(children.get(owner) ?? []), feature]);
+      }
+    }
+    const seen = new Set([rootId]);
+    const queue = [rootId];
+    while (queue.length > 0) {
+      for (const child of children.get(queue.shift()!) ?? []) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        queue.push(child.id);
+        if ((child.repoId ?? null) !== repoId) {
+          deps.repo.updatePlacement(child.id, {
+            repoId,
+            parentFeatureId: child.parentFeatureId ?? null,
+            parentGroupId: child.parentGroupId ?? null,
+            orderIndex: child.orderIndex ?? 0,
+          });
+        }
+      }
+    }
+  };
+
+  const moveFeature = (input: MoveFeatureInput): void => {
+    requireFeature(input.id);
+    const all = deps.repo.list();
+    const byId = new Map(all.map((feature) => [feature.id, feature]));
+    const targetParentGroupId = input.targetParentGroupId ?? null;
+    let targetParentFeatureId = input.targetParentFeatureId ?? null;
+    let targetGroupId: string | null = null;
+    let targetRepoId = input.targetRepoId ?? null;
+    if (targetParentGroupId !== null) {
+      // Placing a feature inside a subcategory group takes precedence over a
+      // parent-feature target and clears it (the two are mutually exclusive).
+      const group = deps.groups.get(targetParentGroupId);
+      if (!group) {
+        throw new NotFoundError(`Unknown group: ${targetParentGroupId}`);
+      }
+      const owner = requireFeature(group.featureId);
+      // Reject placing a feature inside a group owned by itself or one of its
+      // descendants. Walk up from the group's owning feature following the
+      // effective parent (a group's owning feature, else the parent feature);
+      // reaching the moved feature means the owner is a descendant of it.
+      let cursor: string | null = owner.id;
+      while (cursor !== null) {
+        if (cursor === input.id) {
+          throw new ValidationError(
+            'Cannot place a feature inside one of its own subcategories.',
+          );
+        }
+        const current = byId.get(cursor);
+        if (!current) {
+          break;
+        }
+        cursor =
+          (current.parentGroupId ?? null) !== null
+            ? (deps.groups.get(current.parentGroupId!)?.featureId ?? null)
+            : (current.parentFeatureId ?? null);
+      }
+      targetGroupId = targetParentGroupId;
+      targetParentFeatureId = null;
+      targetRepoId = owner.repoId ?? null;
+    } else if (targetParentFeatureId !== null) {
+      const parent = requireFeature(targetParentFeatureId);
+      // Reject nesting a feature under itself or one of its own descendants,
+      // which would orphan a cycle. Walk up from the intended parent: if we
+      // reach the feature being moved, the parent is a descendant of it.
+      let cursor: string | null = targetParentFeatureId;
+      while (cursor !== null) {
+        if (cursor === input.id) {
+          throw new ValidationError(
+            'Cannot nest a feature inside itself or one of its descendants.',
+          );
+        }
+        cursor = byId.get(cursor)!.parentFeatureId ?? null;
+      }
+      // Nested features live in their parent's repository group.
+      targetRepoId = parent.repoId ?? null;
+    } else if (targetRepoId !== null) {
+      deps.repos.get(targetRepoId);
+    }
+    const siblings = all
+      .filter(
+        (feature) =>
+          (feature.repoId ?? null) === targetRepoId &&
+          (feature.parentFeatureId ?? null) === targetParentFeatureId &&
+          (feature.parentGroupId ?? null) === targetGroupId &&
+          feature.id !== input.id,
+      )
+      .sort(
+        (left, right) =>
+          (left.orderIndex ?? 0) - (right.orderIndex ?? 0) ||
+          left.createdAt.localeCompare(right.createdAt) ||
+          left.id.localeCompare(right.id),
+      );
+    const index = Math.max(0, Math.min(input.targetIndex, siblings.length));
+    const ordered = [
+      ...siblings.slice(0, index),
+      { id: input.id },
+      ...siblings.slice(index),
+    ];
+    ordered.forEach((feature, position) => {
+      deps.repo.updatePlacement(feature.id, {
+        repoId: targetRepoId,
+        parentFeatureId: targetParentFeatureId,
+        parentGroupId: targetGroupId,
+        orderIndex: position,
+      });
+    });
+  };
+
   return {
     create(input) {
       return persist(input);
@@ -90,92 +218,12 @@ export function createFeatureService(deps: FeatureServiceDeps): FeatureService {
       return requireFeature(id);
     },
     moveFeature(input) {
-      requireFeature(input.id);
-      const all = deps.repo.list();
-      const byId = new Map(all.map((feature) => [feature.id, feature]));
-      const targetParentGroupId = input.targetParentGroupId ?? null;
-      let targetParentFeatureId = input.targetParentFeatureId ?? null;
-      let targetGroupId: string | null = null;
-      let targetRepoId = input.targetRepoId ?? null;
-      if (targetParentGroupId !== null) {
-        // Placing a feature inside a subcategory group takes precedence over a
-        // parent-feature target and clears it (the two are mutually exclusive).
-        const group = deps.groups.get(targetParentGroupId);
-        if (!group) {
-          throw new NotFoundError(`Unknown group: ${targetParentGroupId}`);
-        }
-        const owner = requireFeature(group.featureId);
-        // Reject placing a feature inside a group owned by itself or one of its
-        // descendants. Walk up from the group's owning feature following the
-        // effective parent (a group's owning feature, else the parent feature);
-        // reaching the moved feature means the owner is a descendant of it.
-        let cursor: string | null = owner.id;
-        while (cursor !== null) {
-          if (cursor === input.id) {
-            throw new ValidationError(
-              'Cannot place a feature inside one of its own subcategories.',
-            );
-          }
-          const current = byId.get(cursor);
-          if (!current) {
-            break;
-          }
-          cursor =
-            (current.parentGroupId ?? null) !== null
-              ? (deps.groups.get(current.parentGroupId!)?.featureId ?? null)
-              : (current.parentFeatureId ?? null);
-        }
-        targetGroupId = targetParentGroupId;
-        targetParentFeatureId = null;
-        targetRepoId = owner.repoId ?? null;
-      } else if (targetParentFeatureId !== null) {
-        const parent = requireFeature(targetParentFeatureId);
-        // Reject nesting a feature under itself or one of its own descendants,
-        // which would orphan a cycle. Walk up from the intended parent: if we
-        // reach the feature being moved, the parent is a descendant of it.
-        let cursor: string | null = targetParentFeatureId;
-        while (cursor !== null) {
-          if (cursor === input.id) {
-            throw new ValidationError(
-              'Cannot nest a feature inside itself or one of its descendants.',
-            );
-          }
-          cursor = byId.get(cursor)!.parentFeatureId ?? null;
-        }
-        // Nested features live in their parent's repository group.
-        targetRepoId = parent.repoId ?? null;
-      } else if (targetRepoId !== null) {
-        deps.repos.get(targetRepoId);
-      }
-      const siblings = all
-        .filter(
-          (feature) =>
-            (feature.repoId ?? null) === targetRepoId &&
-            (feature.parentFeatureId ?? null) === targetParentFeatureId &&
-            (feature.parentGroupId ?? null) === targetGroupId &&
-            feature.id !== input.id,
-        )
-        .sort(
-          (left, right) =>
-            (left.orderIndex ?? 0) - (right.orderIndex ?? 0) ||
-            left.createdAt.localeCompare(right.createdAt) ||
-            left.id.localeCompare(right.id),
-        );
-      const index = Math.max(0, Math.min(input.targetIndex, siblings.length));
-      const ordered = [
-        ...siblings.slice(0, index),
-        { id: input.id },
-        ...siblings.slice(index),
-      ];
-      ordered.forEach((feature, position) => {
-        deps.repo.updatePlacement(feature.id, {
-          repoId: targetRepoId,
-          parentFeatureId: targetParentFeatureId,
-          parentGroupId: targetGroupId,
-          orderIndex: position,
-        });
+      (deps.unitOfWork ?? passthroughUnitOfWork).run(() => {
+        moveFeature(input);
+        syncDescendantRepos(input.id);
       });
     },
+    syncDescendantRepos,
     remove(id) {
       requireFeature(id);
       deps.repo.delete(id);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createApiClient, inLongRequestLane, LONG_REQUEST_METHODS, type FetchLike } from './api.js';
-import { MAX_PARALLEL_META_TURNS } from './meta-concurrency.js';
+import { ApiError, createApiClient, inLongRequestLane, LONG_REQUEST_METHODS, USAGE_EVENTS_PAGE_SIZE, type FetchLike } from './api.js';
+import { MAX_PARALLEL_META_TURNS, MAX_PARALLEL_READS } from './meta-concurrency.js';
 import type { RequestLane } from './request-lane.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -21,7 +21,49 @@ function mockFetch(response: Response): { fetchImpl: FetchLike; calls: Array<[st
 }
 
 describe('createApiClient', () => {
-  it('reads live job status with cancellation, sends only explicit actions, and encodes review console feature IDs', async () => {
+  it('never lets a read issued after a write join a read that started before it', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({ ok: true }));
+    const api = createApiClient({ fetchImpl });
+    const before = api.getGithubStatus();
+    await api.backgroundJobAction('system/maintenance', 'pause');
+    const after = api.getGithubStatus();
+    await Promise.all([before, after]);
+    expect(calls.filter(([url]) => url === '/api/github/status')).toHaveLength(2);
+  });
+  it('shares one in-flight plain read between identical callers, then fetches afresh', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({ ok: true }));
+    const api = createApiClient({ fetchImpl });
+    const [first, second] = await Promise.all([api.getGithubStatus(), api.getGithubStatus()]);
+    expect(calls).toHaveLength(1);
+    expect(second).toBe(first);
+    await api.getGithubStatus();
+    expect(calls).toHaveLength(2);
+  });
+  it('sends at most the read-lane limit of reads at once and starts each timeout when it is sent', async () => {
+    vi.useFakeTimers();
+    try {
+      const pending: Array<() => void> = [];
+      let started = 0;
+      const fetchImpl: FetchLike = (_input, init) => new Promise((resolve, reject) => {
+        started += 1;
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        pending.push(() => resolve(jsonResponse([])));
+      });
+      const api = createApiClient({ fetchImpl, getTimeoutMs: 1_000 });
+      const reads = ['a', 'b', 'c', 'd', 'e'].map((id) => api.listGroups(id));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(started).toBe(MAX_PARALLEL_READS);
+      await vi.advanceTimersByTimeAsync(900);
+      for (const finish of pending.splice(0)) finish();
+      await vi.advanceTimersByTimeAsync(900);
+      // The queued reads were sent only now, so 900 ms in they have not timed out.
+      expect(started).toBe(5);
+      for (const finish of pending.splice(0)) finish();
+      await expect(Promise.all(reads)).resolves.toHaveLength(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });  it('reads live job status with cancellation, sends only explicit actions, and encodes review console feature IDs', async () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse({ measuredAt: 1, jobs: [] }));
     const api = createApiClient({ fetchImpl });
     const signal = new AbortController().signal;
@@ -571,14 +613,27 @@ describe('createApiClient', () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse([]));
     const client = createApiClient({ fetchImpl });
     await client.getFeatureUsageEvents('f1');
-    expect(calls[0][0]).toBe('/api/features/f1/usage/events');
+    expect(calls[0][0]).toBe('/api/features/f1/usage/events?limit=1000');
   });
 
   it('reads per-turn repository usage events', async () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse([]));
     const client = createApiClient({ fetchImpl });
     await client.getRepoUsageEvents('r1');
-    expect(calls[0][0]).toBe('/api/repos/r1/usage/events');
+    expect(calls[0][0]).toBe('/api/repos/r1/usage/events?limit=1000');
+  });
+
+  it('follows usage-event cursors until a short page', async () => {
+    const row = (turnIndex: number) => ({ sessionId: 's1', turnIndex, startedAt: 't' });
+    const pages = [Array.from({ length: USAGE_EVENTS_PAGE_SIZE }, (_, i) => row(i)), [row(USAGE_EVENTS_PAGE_SIZE)]];
+    const calls: string[] = [];
+    const client = createApiClient({ fetchImpl: async (input) => { calls.push(input); return jsonResponse(pages[calls.length - 1]); } });
+    const events = await client.getFeatureUsageEvents('f1');
+    expect(events).toHaveLength(USAGE_EVENTS_PAGE_SIZE + 1);
+    expect(calls).toEqual([
+      '/api/features/f1/usage/events?limit=1000',
+      `/api/features/f1/usage/events?limit=1000&cursor=${encodeURIComponent(JSON.stringify(['t', 's1', USAGE_EVENTS_PAGE_SIZE - 1]))}`,
+    ]);
   });
 
   it('reads workspace totals', async () => {

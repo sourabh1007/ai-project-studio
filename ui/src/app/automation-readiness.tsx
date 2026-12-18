@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApi } from './api-context.js';
+import { loadProviderBootstrap } from '../hooks/use-provider-bootstrap.js';
 import type { ProviderSelectionInfo } from '../lib/api.js';
 import type { ProviderAutomationReadiness } from '../lib/types.js';
 import { PROVIDER_CHANGED } from '../lib/provider-selection.js';
@@ -40,7 +41,7 @@ export function AutomationReadinessProvider({ children }: { children: ReactNode 
       setLoading(false);
       setError('Automation readiness could not be confirmed in time. Refresh readiness or choose another CLI.');
     }, 20_000);
-    void api.getProviderBootstrap().then((result) => {
+    void loadProviderBootstrap(api, { force: attempt > 0 }).then((result) => {
       if (active) { setInfo(result); setLoading(false); clearTimeout(timer); }
     }).catch((failure: unknown) => {
       if (active) {
@@ -59,22 +60,26 @@ export function AutomationReadinessProvider({ children }: { children: ReactNode 
     window.addEventListener(PROVIDER_CHANGED, changed);
     return () => { active = false; clearTimeout(timer); window.removeEventListener(PROVIDER_CHANGED, changed); };
   }, [api, attempt]);
-  const provider = info?.providers.find((entry) => entry.id === info.defaultProvider);
-  const capability: ProviderAutomationReadiness = loading
-    ? { supported: false, state: 'checking', reason: 'Checking automation readiness. Interactive CLI sessions remain available.' }
-    : error ? { supported: false, reason: error }
-      : !provider || info?.selectionRequired || !provider.installed
-        ? { supported: false, reason: 'Choose an installed active CLI before starting automated AI work.' }
-        : typeof provider.automation?.supported === 'boolean'
-          ? { ...provider.automation, supported: provider.automation.supported, reason: typeof provider.automation.reason === 'string' ? provider.automation.reason : null }
-          : { supported: false, reason: 'This backend did not report valid automation readiness. Refresh readiness or update the backend before starting automated AI work.' };
-  return <ReadinessContext.Provider value={{
-    ...capability, showUnavailableFeatures, canAttempt: capability.supported || showUnavailableFeatures,
-    provider: !loading && !error && provider
-      ? { installed: provider.installed === true, automation: capability, features: provider.features }
-      : null,
-    refresh: () => setAttempt((value) => value + 1), choose: () => setPicker(true),
-  }}>
+  // Memoized so every readiness consumer does not re-render whenever the shell does.
+  const value = useMemo(() => {
+    const provider = info?.providers.find((entry) => entry.id === info.defaultProvider);
+    const capability: ProviderAutomationReadiness = loading
+      ? { supported: false, state: 'checking', reason: 'Checking automation readiness. Interactive CLI sessions remain available.' }
+      : error ? { supported: false, reason: error }
+        : !provider || info?.selectionRequired || !provider.installed
+          ? { supported: false, reason: 'Choose an installed active CLI before starting automated AI work.' }
+          : typeof provider.automation?.supported === 'boolean'
+            ? { ...provider.automation, supported: provider.automation.supported, reason: typeof provider.automation.reason === 'string' ? provider.automation.reason : null }
+            : { supported: false, reason: 'This backend did not report valid automation readiness. Refresh readiness or update the backend before starting automated AI work.' };
+    return {
+      ...capability, showUnavailableFeatures, canAttempt: capability.supported || showUnavailableFeatures,
+      provider: !loading && !error && provider
+        ? { installed: provider.installed === true, automation: capability, features: provider.features }
+        : null,
+      refresh: () => setAttempt((count) => count + 1), choose: () => setPicker(true),
+    };
+  }, [info, loading, error, showUnavailableFeatures]);
+  return <ReadinessContext.Provider value={value}>
     {children}
     {picker && <CliSelector onClose={() => { setPicker(false); setAttempt((value) => value + 1); }} />}
   </ReadinessContext.Provider>;

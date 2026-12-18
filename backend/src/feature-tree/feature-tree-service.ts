@@ -12,6 +12,7 @@ import type {
 } from './feature-tree-contract.js';
 import type { FeatureGroupsRepo } from './feature-groups-repo-port.js';
 import type { UsageAttributionRepo } from '../persistence/usage-attribution-repo.js';
+import { passthroughUnitOfWork, type UnitOfWork } from '../persistence/unit-of-work.js';
 
 /** The session operations the tree needs: read placement and re-home. */
 export type TreeSessionRepo = Pick<
@@ -22,10 +23,16 @@ export type TreeSessionRepo = Pick<
 export interface FeatureTreeServiceDeps {
   groups: FeatureGroupsRepo;
   sessions: TreeSessionRepo;
-  /** Validates a feature exists (throws NotFoundError otherwise). */
-  features: { get(id: string): unknown };
+  /**
+   * Validates a feature exists (throws NotFoundError otherwise) and, when a
+   * group moves across features, re-homes features nested in it into the
+   * target feature's repository.
+   */
+  features: { get(id: string): unknown; syncDescendantRepos?(id: string): void };
   /** Optional: keeps denormalized usage attribution in sync with moves. */
   usage?: UsageAttributionRepo;
+  /** Makes a move's placement and usage re-attribution one atomic step. */
+  unitOfWork?: UnitOfWork;
   ids: IdGenerator;
   clock: Clock;
   config: FeatureTreeConfig;
@@ -53,6 +60,7 @@ export function createFeatureTreeService(
   deps: FeatureTreeServiceDeps,
 ): FeatureTreeService {
   const { groups, sessions, features, usage, ids, clock, config } = deps;
+  const unitOfWork = deps.unitOfWork ?? passthroughUnitOfWork;
 
   const sessionGroupId = (session: Session): string | null =>
     session.groupId ?? null;
@@ -245,48 +253,53 @@ export function createFeatureTreeService(
     },
 
     moveNode(input) {
-      const { type, id, targetFeatureId, targetIndex } = input;
-      features.get(targetFeatureId);
-      const targetParentGroupId = input.targetParentGroupId ?? null;
-      if (targetParentGroupId !== null) {
-        const parent = requireGroup(targetParentGroupId);
-        if (parent.featureId !== targetFeatureId) {
-          throw new ValidationError('Target group belongs to another feature');
-        }
-      }
-
-      if (type === 'group') {
-        const moving = requireGroup(id);
-        if (
-          targetParentGroupId !== null &&
-          targetFeatureId === moving.featureId &&
-          isSelfOrDescendant(moving.featureId, id, targetParentGroupId)
-        ) {
-          throw new ValidationError('Cannot move a group into its own subtree');
-        }
-        if (targetFeatureId !== moving.featureId) {
-          reassignSubtreeFeature(moving, targetFeatureId);
-        }
-      } else {
-        const session = sessions.get(id);
-        if (!session) {
-          throw new NotFoundError(`Unknown session: ${id}`);
-        }
-        if (session.featureId !== targetFeatureId) {
-          usage?.reassignSessionFeature(id, targetFeatureId);
-        }
-      }
-
-      const siblings = childrenOf(targetFeatureId, targetParentGroupId).filter(
-        (child) => child.id !== id,
-      );
-      const index = Math.max(0, Math.min(targetIndex, siblings.length));
-      const ordered = [
-        ...siblings.slice(0, index),
-        { type, id, orderIndex: index },
-        ...siblings.slice(index),
-      ];
-      renumber(ordered, targetFeatureId, targetParentGroupId);
+      unitOfWork.run(() => moveNode(input));
     },
   };
+
+  function moveNode(input: MoveNodeInput): void {
+    const { type, id, targetFeatureId, targetIndex } = input;
+    features.get(targetFeatureId);
+    const targetParentGroupId = input.targetParentGroupId ?? null;
+    if (targetParentGroupId !== null) {
+      const parent = requireGroup(targetParentGroupId);
+      if (parent.featureId !== targetFeatureId) {
+        throw new ValidationError('Target group belongs to another feature');
+      }
+    }
+
+    if (type === 'group') {
+      const moving = requireGroup(id);
+      if (
+        targetParentGroupId !== null &&
+        targetFeatureId === moving.featureId &&
+        isSelfOrDescendant(moving.featureId, id, targetParentGroupId)
+      ) {
+        throw new ValidationError('Cannot move a group into its own subtree');
+      }
+      if (targetFeatureId !== moving.featureId) {
+        reassignSubtreeFeature(moving, targetFeatureId);
+        features.syncDescendantRepos?.(targetFeatureId);
+      }
+    } else {
+      const session = sessions.get(id);
+      if (!session) {
+        throw new NotFoundError(`Unknown session: ${id}`);
+      }
+      if (session.featureId !== targetFeatureId) {
+        usage?.reassignSessionFeature(id, targetFeatureId);
+      }
+    }
+
+    const siblings = childrenOf(targetFeatureId, targetParentGroupId).filter(
+      (child) => child.id !== id,
+    );
+    const index = Math.max(0, Math.min(targetIndex, siblings.length));
+    const ordered = [
+      ...siblings.slice(0, index),
+      { type, id, orderIndex: index },
+      ...siblings.slice(index),
+    ];
+    renumber(ordered, targetFeatureId, targetParentGroupId);
+  }
 }

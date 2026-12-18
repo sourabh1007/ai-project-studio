@@ -4,6 +4,7 @@ import { ApiProvider } from '../../app/api-context.js';
 import { ApiError, createApiClient, type ProviderSelectionInfo as ProviderBootstrapInfo } from '../../lib/api.js';
 import { ProviderInstallGate } from './provider-install-gate.js';
 import { PROVIDER_CHANGED } from '../../lib/provider-selection.js';
+import { resetProviderBootstrapStore } from '../../hooks/use-provider-bootstrap.js';
 
 class InstallerStream {
   static instances: InstallerStream[] = [];
@@ -453,6 +454,8 @@ describe('ProviderInstallGate', () => {
     expect(stop).toHaveBeenCalledOnce();
     expect(screen.queryByText(/Stop model probe/)).toBeNull();
     view.unmount();
+    // A remount within the freshness window would reuse the shared bootstrap.
+    resetProviderBootstrapStore();
 
     status.mockResolvedValue(info);
     stop.mockRejectedValueOnce(new Error('Workers busy')).mockRejectedValueOnce('still busy');

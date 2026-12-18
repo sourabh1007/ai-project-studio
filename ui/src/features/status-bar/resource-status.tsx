@@ -3,6 +3,7 @@ import type { MeasuredConnectionStatus } from '../../hooks/use-connection-status
 import { resourceStatus } from '../../lib/resource-status.js';
 import { OverviewIcon } from '../../components/icons.js';
 import { useResourceMonitor } from '../resources/use-resource-monitor.js';
+import { startVisibleInterval } from '../../lib/visible-interval.js';
 import { ResourcePanel, resourceBytes, resourcePercent } from '../resources/resource-panel.js';
 
 export function ResourceStatus({ connection, onManageWorktrees }: {
@@ -13,10 +14,8 @@ export function ResourceStatus({ connection, onManageWorktrees }: {
   const [now, setNow] = useState(Date.now);
   const monitor = useResourceMonitor(open);
   const measuredNow = Math.max(now, Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  // Staleness only needs second precision while the panel is open.
+  useEffect(() => startVisibleInterval(() => setNow(Date.now()), open ? 1_000 : 5_000), [open]);
   const view = resourceStatus(connection.resources, connection.state, connection.probeFailed, measuredNow);
   const snapshot = monitor.snapshot;
   const processes = snapshot?.processes;

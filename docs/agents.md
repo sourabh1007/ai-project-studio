@@ -77,7 +77,9 @@ Unknown AIC is not zero, a partly captured total is marked partial, and charged
 retries are counted once per operation.
 
 UI consumers can call `useAgentUsage(featureIdOrIds, usageLabel, perspectiveId,
-live)` with their existing `LiveState`. This opens no additional SSE connection.
+live)` with their existing `LiveState`, or `'shared'` to follow the shared live
+store; inside the monitoring host it follows that store automatically. This
+opens no additional SSE connection.
 The hook returns the measured total, `byFeature` totals, operation `snapshots`,
 loading/error flags, and counts of unknown usage. A bulk tracker passes its
 feature IDs once and renders `byFeature` for PR rows and the combined result for
