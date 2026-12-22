@@ -40,7 +40,7 @@ export interface AcpTurnPool {
   ): Promise<AcpTurnResult>;
 }
 
-export interface AcpMetaRunnerDeps {
+interface AcpMetaRunnerDeps {
   pool: AcpTurnPool;
   /**
    * Reports a failure the CLI returned as its reply (`Error: Execution failed: …`)

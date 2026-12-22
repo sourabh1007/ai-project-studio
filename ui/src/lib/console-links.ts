@@ -1,5 +1,5 @@
 /** Something clickable in console output. */
-export type ConsoleLink =
+type ConsoleLink =
   | { kind: 'url'; target: string; start: number; end: number }
   | { kind: 'file'; target: string; line: number | null; start: number; end: number };
 

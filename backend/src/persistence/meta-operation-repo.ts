@@ -78,7 +78,7 @@ function pageLimit(limit: number): void {
 }
 
 /** Operation rows for usage-by-service aggregation (meta/meta-usage-by-service.ts). */
-export interface MetaUsageSource {
+interface MetaUsageSource {
   /** Operations created at or after `fromIso`, newest first, capped at `limit`. */
   usageRowsSince(fromIso: string, limit: number): MetaUsageRow[];
 }

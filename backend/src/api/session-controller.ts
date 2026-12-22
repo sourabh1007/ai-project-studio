@@ -27,7 +27,7 @@ const renameSessionSchema = z.object({
   name: z.string().max(120).nullable(),
 });
 
-export interface SessionControllerDeps {
+interface SessionControllerDeps {
   launcher: SessionLauncher;
   sessions: SessionRepo;
   admin: WorkspaceAdmin;

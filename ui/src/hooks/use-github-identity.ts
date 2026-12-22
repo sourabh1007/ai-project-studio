@@ -6,7 +6,7 @@ import type { ApiClient } from '../lib/api.js';
 /** Dispatched after an in-app GitHub sign-in/out so identity views refresh now. */
 export const GITHUB_AUTH_CHANGED_EVENT = 'github-auth-changed';
 
-export interface GithubIdentity {
+interface GithubIdentity {
   /** False until the first status check completes. */
   checked: boolean;
   login: string | null;

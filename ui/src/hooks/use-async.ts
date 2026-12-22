@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState, type SetStateActi
 import { useStartupPending } from '../app/desktop-lifecycle.js';
 import { PageVisibility, usePageSnapshot } from '../app/page-cache.js';
 
-export interface AsyncState<T> {
+interface AsyncState<T> {
   data: T | null;
   loading: boolean;
   error: string | null;

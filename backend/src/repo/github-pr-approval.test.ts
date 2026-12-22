@@ -56,10 +56,19 @@ describe('createGithubApprovalGateway', () => {
     const calls: string[][] = [];
     const replies = [{ state: 'open', head: { sha: 'head' }, base: { ref: 'release/v1', sha: 'stale' } }, { object: { sha: 'live-base' } }];
     const gateway = createGithubApprovalGateway(async (args) => { calls.push(args); return ok(JSON.stringify(replies.shift())); }, TARGET);
-    expect(await gateway.getRevisions!()).toEqual({ headSha: 'head', baseSha: 'live-base', targetBranch: 'release/v1' });
+    expect(await gateway.getRevisions!()).toEqual({ headSha: 'head', baseSha: 'live-base', targetBranch: 'release/v1', active: true });
     expect(calls.at(-1)).toEqual(['api', '/repos/acme/widgets/git/ref/heads/release%2Fv1']);
   });
+  it('reviews a merged pull request at its final head against its recorded base', async () => {
+    const { gw, calls } = guarded([{ state: 'closed', merged: true, head: { sha: 'final' }, base: { ref: 'main', sha: 'base-at-merge' } }]);
+    expect(await gw.getRevisions!()).toEqual({ headSha: 'final', baseSha: 'base-at-merge', targetBranch: 'main', active: false });
+    expect(calls).toHaveLength(1);
+  });
   it.each([null, {}, { state: 'closed' }, { state: 'open', head: { sha: '' }, base: { ref: 'main' } },
+    { state: 'closed', merged: false, head: { sha: 'h' }, base: { ref: 'main', sha: 'b' } },
+    { state: 'closed', merged: true, head: { sha: '' }, base: { ref: 'main', sha: 'b' } },
+    { state: 'closed', merged: true, head: { sha: 'h' }, base: { ref: '', sha: 'b' } },
+    { state: 'closed', merged: true, head: { sha: 'h' }, base: { ref: 'main', sha: '' } },
     { state: 'open', head: { sha: 'head' }, base: {} }, { state: 'open', head: { sha: 'head' }, base: { ref: '' } }])(
     'rejects unverifiable live revisions %j', async (detail) => {
       const { gw } = guarded([detail]);

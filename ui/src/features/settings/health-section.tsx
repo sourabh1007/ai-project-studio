@@ -27,10 +27,12 @@ import type {
 } from '../../lib/types.js';
 import { useMicrosoftSignedIn } from '../../hooks/use-microsoft-identity.js';
 import { isProviderExposed } from '../../lib/microsoft-identity.js';
+import { requestForceRestart } from '../../lib/force-restart.js';
 
 /** The Electron preload bridge, present only in the desktop app. */
 interface HealthBridge {
   relaunch?(): Promise<boolean>;
+  forceRestart?(): Promise<boolean>;
   revealFile?(path: string): void;
 }
 
@@ -316,6 +318,15 @@ export function HealthSection({
           {!embedded && bridge?.relaunch && (
             <Button variant="ghost" onClick={() => void bridge.relaunch?.()}>
               <RestartIcon size={15} /> Restart app
+            </Button>
+          )}
+          {bridge?.forceRestart && (
+            <Button
+              variant="danger"
+              title="End the backend and every CLI, terminal, metasession and MCP process the app started — including hung ones — then start fresh"
+              onClick={() => void requestForceRestart(bridge)}
+            >
+              <RestartIcon size={15} /> Force restart
             </Button>
           )}
         </span>

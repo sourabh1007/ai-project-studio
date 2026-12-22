@@ -20,14 +20,14 @@ export type StreamEventMap = SessionEventMap &
   SubagentEventMap &
   ReviewBoardEventMap & MetaUsageEventMap & IdeControlEventMap;
 
-export type StreamEventName = keyof StreamEventMap;
+type StreamEventName = keyof StreamEventMap;
 
 /** Transport-agnostic sink for server-sent events. */
 export interface SseSink {
   send(event: string, data: unknown): void;
 }
 
-export interface StreamOptions {
+interface StreamOptions {
   /** Terminal clients already receive output through their dedicated WebSocket. */
   includeSessionOutput?: boolean;
 }

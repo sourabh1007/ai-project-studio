@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import type { UsageRollup, StoredUsage } from '../../lib/types.js';
 import { formatAic } from '../../lib/format.js';
-import { HistoryChart, InsightMatrix, Insights, useInsightVisibility, type MatrixRow } from '../monitoring/insights.js';
+import { InsightMatrix, Insights, useInsightVisibility, type MatrixRow } from '../monitoring/insights.js';
 import { OperationInsights } from '../meta-operations/operation-insights.js';
 import { sharedRead } from '../monitoring/shared-read.js';
 import type { UsageWindow } from '../../lib/usage-window.js';
 import { useMonitoringHost } from '../monitoring/monitoring-host.js';
+import { TrendChart } from './usage-charts.js';
 
 export function WorkspaceDaySessions({ date }: { date: string }) {
   const api = useApi();
@@ -61,7 +62,7 @@ export function RecordedUsageInsights({ events }: { events: StoredUsage[] }) {
   }
   return <section aria-label="Scoped usage trends">
     <label>Metric <select className="input" value={metric} onChange={(event) => setMetric(event.target.value)}><option value="aic">AIC</option><option value="tokens">Tokens</option></select></label>
-    <HistoryChart title="Recorded daily usage" unit={metric === 'aic' ? 'AIC' : 'tokens'} maxGapMs={86400000}
+    <TrendChart title="Recorded daily usage" unit={metric === 'aic' ? 'AIC' : 'tokens'} maxGapMs={86400000}
       explain={`UTC totals from ${samples.length} already-loaded records (maximum 5,000). This is not a retained-billing rollup; missing dates or billing stay unavailable. No additional event history is fetched.`}
       points={[...days].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({
         id: date, label: date, at: Date.parse(date), value,
@@ -130,7 +131,7 @@ export function UsageInsights({ scope, signal, window: suppliedWindow }: {
     {!data && valid && !state.error && <p role="status">Loading usage insights...</p>}
     {data && (view === 'calendar' ? <InsightMatrix title={`${scope} daily activity`} columns={['Day 1', 'Day 2', 'Day 3', 'Day 4', 'Day 5', 'Day 6', 'Day 7']}
       explanation={`Daily ${metric === 'aic' ? 'AIC' : 'tokens'}, aligned to the selected start date. Select a measured day for its recorded totals.`} rows={weeks} />
-      : <HistoryChart title={`${scope} usage trend`} unit={metric === 'aic' ? 'AIC' : 'tokens'} maxGapMs={86400000}
+      : <TrendChart title={`${scope} usage trend`} unit={metric === 'aic' ? 'AIC' : 'tokens'} maxGapMs={86400000}
         explain="UTC day totals. Lines break at missing days; incomplete billing remains unavailable."
         points={periods.map((period) => ({ id: period.key, label: period.start, at: Date.parse(period.start), value: value(period), select: () => setSelected(period.start) }))} />)}
     {detail && <div role="status"><h4>{selected} recorded totals</h4>

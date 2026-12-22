@@ -152,7 +152,7 @@ function DetectedList({ title, items }: { title: string; items: DetectedItem[] }
 }
 
 /** Where an evidence link should open the Code Review — optionally a file. */
-export interface CodeReviewTarget {
+interface CodeReviewTarget {
   path?: string;
 }
 

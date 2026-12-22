@@ -7,7 +7,7 @@ import type { ActiveSessionEntry, ActiveSessionsApi } from '../active-sessions/a
 import { useActiveSessions } from '../active-sessions/use-active-sessions.js';
 import '../active-sessions/active-sessions.css';
 
-export interface ActiveSessionsStatusProps {
+interface ActiveSessionsStatusProps {
   api: ActiveSessionsApi;
   live?: Pick<LiveState, 'sessionRevision'>;
   onOpen(entry: ActiveSessionEntry): void;

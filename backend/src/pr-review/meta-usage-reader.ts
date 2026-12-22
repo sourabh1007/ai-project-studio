@@ -2,7 +2,7 @@ import type { MetaUsageRepo } from '../meta/meta-usage-contract.js';
 import type { UsageRepo } from '../usage/usage-repo-port.js';
 import type { MetaUsageReader } from './pr-review-contract.js';
 
-export interface MetaUsageReaderDeps {
+interface MetaUsageReaderDeps {
   usage: Pick<UsageRepo, 'listBySession'>;
   warmUsage?: MetaUsageRepo;
 }

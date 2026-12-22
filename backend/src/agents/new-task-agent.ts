@@ -1,7 +1,7 @@
 import type { AgentDefinition } from './agent-contract.js';
 
 /** Dependencies for the New Task agent definition. */
-export interface NewTaskAgentDeps {
+interface NewTaskAgentDeps {
   /**
    * True when the feature has a repository the agent can plan and implement a
    * change in. Wired in `main.ts` to the feature's repo lookup, so the

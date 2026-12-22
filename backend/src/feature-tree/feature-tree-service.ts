@@ -15,12 +15,12 @@ import type { UsageAttributionRepo } from '../persistence/usage-attribution-repo
 import { passthroughUnitOfWork, type UnitOfWork } from '../persistence/unit-of-work.js';
 
 /** The session operations the tree needs: read placement and re-home. */
-export type TreeSessionRepo = Pick<
+type TreeSessionRepo = Pick<
   SessionRepo,
   'get' | 'listByFeature' | 'updatePlacement'
 >;
 
-export interface FeatureTreeServiceDeps {
+interface FeatureTreeServiceDeps {
   groups: FeatureGroupsRepo;
   sessions: TreeSessionRepo;
   /**

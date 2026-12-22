@@ -72,10 +72,6 @@ export default defineConfig({
         'src/**/*.d.ts',
         'src/agent-host/agent-ui-contract.ts',
         'src/features/**/*-types.ts',
-        // Legacy, unmounted UI (see AGENTS.md); not part of the shipped app.
-        'src/features/feature-board/**',
-        'src/features/feature-detail/**',
-        'src/features/session-panel/**',
       ],
       thresholds: {
         lines: 100,

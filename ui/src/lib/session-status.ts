@@ -1,6 +1,6 @@
 import type { Session } from './types.js';
 
-export type SessionDotClass =
+type SessionDotClass =
   | 'dot-running'
   | 'dot-failed'
   | 'dot-completed'

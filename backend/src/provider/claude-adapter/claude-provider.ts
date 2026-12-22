@@ -8,7 +8,7 @@ import { buildClaudeArgs, buildClaudeEnv, type ClaudeSessionOptions } from './cl
 import { parseClaudeLine } from './claude-protocol.js';
 import { normalizeClaudeSession } from './claude-session.js';
 
-export interface ClaudeAdapterDeps {
+interface ClaudeAdapterDeps {
   spawner: ProcessSpawner;
   baseEnv: Record<string, string | undefined>;
   logger: Logger;
@@ -23,7 +23,7 @@ export interface ClaudeAdapterDeps {
   listImportableSessions?: () => ImportableSession[];
 }
 
-export const CLAUDE_AUTH_NOTICE =
+const CLAUDE_AUTH_NOTICE =
   'Native mode delegates sign-in to the unmodified Claude Code CLI. Isolated programmatic runs require your own Anthropic API key or supported cloud provider credentials. Studio never collects, stores or intermediates Claude.ai credentials or session tokens.';
 
 export function assertClaudeHeadlessAuth(
@@ -37,7 +37,7 @@ export function assertClaudeHeadlessAuth(
   throw new ProviderError(`Unsupported Claude Code headless authentication. ${CLAUDE_AUTH_NOTICE}`);
 }
 
-export interface ClaudeVersionCapabilities {
+interface ClaudeVersionCapabilities {
   version: string | null;
   status: 'supported' | 'unsupported' | 'unknown';
   nativeInteractive: boolean;

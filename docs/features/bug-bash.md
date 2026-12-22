@@ -5,15 +5,14 @@ repository: it **generates** test scenarios grounded in your description and the
 repo code for you to review, then — on your approval — **runs** them across a
 team of parallel tester agents and compiles a **findings report**.
 
-> Bug Bash is an [agent](../agents.md). Attach it from a feature that has a
-> linked repository; several can run on one feature. Unlike
-> [New Task](new-task.md), Bug Bash **only reads** the repo — no worktree, no
-> code edits, no pull request.
+> Bug Bash is an [agent](../agents.md). Attach it with **Add agent** in the
+> `⋯` menu of a feature that has a linked repository; several can run on one
+> feature. Unlike [New Task](new-task.md), Bug Bash **only reads** the repo — no
+> worktree, no code edits, no pull request.
 
-Bug Bash requires a safely isolated **metasession-capable** active CLI: Copilot,
-or Claude with safe/nonmanaged configuration and supported API/cloud
-credentials. Agency interactive sessions remain available, but IDE-launched
-AI automation is currently blocked by unverifiable native MCP overlays.
+Bug Bash runs as **metasessions** on the active CLI (Copilot, Agency or Claude
+Code) and follows its
+[headless execution policy](../adding-a-provider.md#headless-tool-isolation).
 
 ## The flow
 
@@ -79,7 +78,7 @@ wide scenario set finish quickly instead of one at a time.
 
 ## Cancel & reset
 
-An in-flight pass can be **cancelled** from the page: it aborts the background
+**Cancel & reset** on an in-flight pass aborts the background
 metasessions (terminating any attached process) and resets the run. The
 **accepted scenarios are preserved**, so you can re-run without regenerating.
 Switching windows does **not** stop generation or a run — they continue in the
@@ -92,10 +91,10 @@ Every scenario, verdict, and agent snapshot is persisted per attachment
 [backend-modules.md](../backend-modules.md) (`bug-bash/`) and
 [metasessions.md](../metasessions.md) for the internals.
 
-**Run and evidence insights** also offers immutable completed-run scenario
-snapshots. Later edits, resets and reruns do not rewrite older verdict metadata.
-By default the last ten completed runs retain up to 200 scenario identities,
-titles, reported verdicts, execution flags and evidence availability; truncation
-is disclosed. These are not full evidence archives or independently verified
-passes. Legacy snapshots cannot be reconstructed. Failed/cancelled attempts are
-visible in operation history rather than invented completed scenario snapshots.
+**Run and evidence insights** shows immutable snapshots of completed runs;
+later edits, resets and reruns don't rewrite them. The last
+`bugBash.historyLimit` (10) completed runs are kept, each with up to
+`bugBash.historyScenarioLimit` (200) scenario IDs, titles, verdicts, ran flags and
+evidence availability; truncation is disclosed. Snapshots are not full evidence
+archives or verified passes. Failed/cancelled attempts appear in operation
+history, not as completed snapshots.

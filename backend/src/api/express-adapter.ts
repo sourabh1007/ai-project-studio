@@ -4,11 +4,13 @@ import type { HttpHandler, Route } from './http-contract.js';
 import { causeChain, describeUnexpectedError, toErrorResult } from './http-error-mapper.js';
 
 /** Reports faults the client is not told about, so a 500 is never silent. */
-export interface HttpFaultLogger {
+interface HttpFaultLogger {
   /** `warn`/`info`/`debug` enable request activity logging when present. */
   logger: Pick<Logger, 'error'> & Partial<Pick<Logger, 'warn' | 'info' | 'debug'>>;
   method: string;
   path: string;
+  /** Records request starts and ends for the event-loop watchdog's activity trail. */
+  trail?: (text: string) => void;
 }
 
 /** Requests slower than this are logged at info even when they are routine reads. */
@@ -23,6 +25,7 @@ function logActivity(
 ): void {
   if (!fault) return;
   const method = (req.method ?? fault.method).toUpperCase();
+  fault.trail?.(`end ${entry.status ?? 'abandoned'} ${method} ${fault.path} ${entry.requestId} ${entry.durationMs}ms`);
   const data = { ...entry, method, route: fault.path, url: req.originalUrl ?? req.url };
   const { logger } = fault;
   if (entry.status === null) logger.info?.('Request abandoned by the caller', data);
@@ -42,6 +45,7 @@ export function toExpressHandler(handler: HttpHandler, fault?: HttpFaultLogger) 
     const incoming = req.headers?.['x-request-id'];
     const requestId = typeof incoming === 'string' && incoming ? incoming.slice(0, 64) : `r${++requestSequence}`;
     res.setHeader?.('x-request-id', requestId);
+    fault?.trail?.(`start ${(req.method ?? fault.method).toUpperCase()} ${fault.path} ${requestId}`);
     // Long AI routes must stop doing physical work when the caller goes away,
     // so the request lifecycle is published to handlers as an AbortSignal.
     // `close` fires for a normal end too, hence the writableEnded guard: only
@@ -105,13 +109,14 @@ export function mountRoutes(
   router: Router,
   routes: Route[],
   logger?: HttpFaultLogger['logger'],
+  trail?: HttpFaultLogger['trail'],
 ): void {
   for (const route of routes) {
     router[route.method](
       route.path,
       toExpressHandler(
         route.handler,
-        logger && { logger, method: route.method, path: route.path },
+        logger && { logger, method: route.method, path: route.path, ...(trail ? { trail } : {}) },
       ),
     );
   }

@@ -1,12 +1,12 @@
 import type { Session } from '../session/session-contract.js';
 import type { SessionSummarizer } from './session-summary-contract.js';
 
-export interface SessionSummaryAutoDeps {
+interface SessionSummaryAutoDeps {
   summarizer: SessionSummarizer;
   logger: { error: (message: string, data?: unknown) => void };
 }
 
-export interface SessionSummaryAutoTrigger {
+interface SessionSummaryAutoTrigger {
   /** Handler for the `session.ended` event. */
   onSessionEnded(session: Session, signal?: AbortSignal): Promise<void>;
 }

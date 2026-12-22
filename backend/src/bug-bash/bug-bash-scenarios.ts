@@ -25,7 +25,7 @@ export interface ParsedScenario {
 }
 
 /** A per-scenario result as parsed from a tester. */
-export interface ParsedResult {
+interface ParsedResult {
   id: string;
   status: BugBashScenarioStatus;
   observations: string;
@@ -48,7 +48,7 @@ export interface ParsedArea {
 }
 
 /** A prerequisite question as parsed from the analyst, before an id is assigned. */
-export interface ParsedPrerequisite {
+interface ParsedPrerequisite {
   question: string;
   detail: string;
   options: string[];

@@ -63,7 +63,7 @@ const CLEARED_SCENARIO_RESULT = {
 >;
 
 /** Dependencies for {@link createBugBashService}. */
-export interface BugBashServiceDeps {
+interface BugBashServiceDeps {
   repo: BugBashRunRepo;
   workspace: BugBashWorkspaceResolver;
   config: BugBashConfig;

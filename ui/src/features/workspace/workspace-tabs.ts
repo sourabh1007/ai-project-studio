@@ -88,7 +88,7 @@ export function groupWorkspaceTabs(tabs: readonly WorkspaceTab[]): Array<{
   return [...groups.values()];
 }
 
-export interface WorkspaceTabReconcileSources {
+interface WorkspaceTabReconcileSources {
   features?: Map<string, Feature> | null;
   repos?: Map<string, Repository> | null;
   sessionsByFeature?: Map<string, Map<string, Session> | null>;

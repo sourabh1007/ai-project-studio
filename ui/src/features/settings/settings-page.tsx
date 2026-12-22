@@ -22,7 +22,7 @@ export function sectionMatches(query: string, haystack: string): boolean {
   return query === '' || haystack.includes(query);
 }
 
-export interface SettingsPageProps {
+interface SettingsPageProps {
   /** Placeholder/aria label for the page search box. */
   searchLabel?: string;
   children: ReactNode;
@@ -67,7 +67,7 @@ export function SettingsPage({ searchLabel, children }: SettingsPageProps) {
   );
 }
 
-export interface CollapsibleCardProps {
+interface CollapsibleCardProps {
   /** Stable id; remembers the open/closed state across launches. */
   id: string;
   title: string;

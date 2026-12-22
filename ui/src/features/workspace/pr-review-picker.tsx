@@ -91,7 +91,7 @@ function parsePositiveInteger(value: string): number | null {
 }
 
 /** The maximum number of pull requests reviewable together in one batch. */
-export const MAX_BULK_PRS = 10;
+const MAX_BULK_PRS = 10;
 
 /** A pull request the reviewer has staged for the batch. */
 export interface SelectedPull {

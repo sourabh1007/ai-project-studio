@@ -22,7 +22,7 @@ export interface RefineChatMessage {
 }
 
 /** The parsed outcome of one refine turn. */
-export interface ParsedRefine {
+interface ParsedRefine {
   /** The assistant's markdown reply to show in the chat. */
   reply: string;
   /**

@@ -14,20 +14,20 @@ export interface AzureBranchFavoriteDeps {
   httpPost: AzureHttpPoster;
 }
 
-export interface FavouriteBranchInput {
+interface FavouriteBranchInput {
   /** The repository's HTTPS clone URL (org/project/repo are parsed from it). */
   remoteUrl: string;
   /** The branch to favourite, with or without a `refs/heads/` prefix. */
   branch: string;
 }
 
-export type FavouriteBranchStatus =
+type FavouriteBranchStatus =
   | 'favourited'
   | 'already'
   | 'skipped'
   | 'failed';
 
-export interface FavouriteBranchResult {
+interface FavouriteBranchResult {
   status: FavouriteBranchStatus;
   message: string;
 }

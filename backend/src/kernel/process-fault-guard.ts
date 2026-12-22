@@ -21,7 +21,7 @@ export interface FaultProcess {
   ): unknown;
 }
 
-export interface ProcessFaultGuardDeps {
+interface ProcessFaultGuardDeps {
   process: FaultProcess;
   logger: Pick<Logger, 'error'>;
   /** Notified after logging, e.g. to surface a degraded state to the desktop. */

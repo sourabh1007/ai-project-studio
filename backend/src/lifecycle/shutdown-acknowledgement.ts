@@ -1,11 +1,11 @@
 import { ConfigError } from '../kernel/error-types.js';
 
-export interface ShutdownCompleteMessage {
+interface ShutdownCompleteMessage {
   type: 'shutdown-complete';
   nonce: string;
 }
 
-export type ShutdownMessageSender = (
+type ShutdownMessageSender = (
   message: ShutdownCompleteMessage,
   callback: (error: Error | null) => void,
 ) => void;

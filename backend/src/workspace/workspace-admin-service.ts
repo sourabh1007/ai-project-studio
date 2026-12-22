@@ -22,12 +22,12 @@ import type {
 } from '../usage-retention/usage-retention-contract.js';
 
 /** Closes a live interactive terminal for a session, if one is running. */
-export interface TerminalCloser {
+interface TerminalCloser {
   close(sessionId: string): void;
 }
 
 /** Removes any PR review artifact tied to a feature being deleted. */
-export interface PrReviewRemover {
+interface PrReviewRemover {
   removeForFeature(featureId: string): void;
 }
 
@@ -39,23 +39,23 @@ export interface PrReviewRemover {
  * in the live view (forcing a second delete). Releasing the tailer up front,
  * before purging usage, closes that race.
  */
-export interface LiveUsageReleaser {
+interface LiveUsageReleaser {
   release(sessionId: string): void;
 }
 
 /** Removes the on-disk git worktree a feature's PR review checked out into. */
-export interface WorktreeRemover {
+interface WorktreeRemover {
   removeForFeature(featureId: string): Promise<void>;
   pathForFeature?(featureId: string): string | null;
 }
 
 /** Removes an individual session's dedicated git worktree by its path. */
-export interface SessionWorktreeRemover {
+interface SessionWorktreeRemover {
   remove(worktreePath: string): Promise<void>;
 }
 
 /** Removes owned monitor work before deleting its feature/session anchor. */
-export interface OwnedAutomationRemover {
+interface OwnedAutomationRemover {
   deleteByFeature(featureId: string): void | Promise<void>;
   deleteBySession(sessionId: string): void | Promise<void>;
 }
@@ -67,13 +67,13 @@ export interface WorkspaceQuiescence {
 }
 
 /** Removes detached/external subagent artifacts bound to a feature/session. */
-export interface OwnedSubagentRemover {
+interface OwnedSubagentRemover {
   deleteByFeature(featureId: string): void;
   deleteBySession(sessionId: string): void;
 }
 
 /** Removes agent attachments bound to a feature when the feature is deleted. */
-export interface OwnedAgentRemover {
+interface OwnedAgentRemover {
   deleteByFeature(featureId: string): void;
 }
 
@@ -84,12 +84,12 @@ export interface OwnedAgentRemover {
  * the user can recreate a fresh session/review/task from it. The task itself is
  * never removed — only its stale pointer into the now-deleted workspace surface.
  */
-export interface PlannerLinkRemover {
+interface PlannerLinkRemover {
   clearLaunchByFeature(featureId: string): void;
   clearLaunchBySession(sessionId: string): void;
 }
 
-export interface WorkspaceAdminDeps {
+interface WorkspaceAdminDeps {
   features: Pick<FeatureService, 'get' | 'list' | 'rename' | 'remove'>;
   sessions: Pick<SessionRepo, 'get' | 'listByFeatureAll' | 'delete' | 'deleteByFeature' | 'rename'>;
   quiescence: WorkspaceQuiescence;

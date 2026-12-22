@@ -6,7 +6,7 @@ import type {
 } from './meta-operation-contract.js';
 import type { PersistedMetaUsage } from './meta-usage-contract.js';
 
-export interface RecordingMetaRunnerDeps {
+interface RecordingMetaRunnerDeps {
   base: MetaRunner;
   operations: MetaOperationRepo;
   ownership: MetaOperationOwnership;

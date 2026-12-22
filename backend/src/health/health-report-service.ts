@@ -8,7 +8,7 @@ import type {
   SystemHealthReport,
 } from './health-contract.js';
 
-export interface HealthReportServiceDeps {
+interface HealthReportServiceDeps {
   /** The subsystem probes to run on every report. */
   probes: readonly HealthProbe[];
   /** Snapshot of each configured AI provider's install/version health. */

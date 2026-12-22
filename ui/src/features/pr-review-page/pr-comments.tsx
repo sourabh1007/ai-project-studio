@@ -694,7 +694,7 @@ export function CommentableDiffLines({
  * happened to include. Existing threads render inline beneath their line and
  * file-level threads render above.
  */
-export function CommentableFullFile({
+function CommentableFullFile({
   comments,
   path,
   content,

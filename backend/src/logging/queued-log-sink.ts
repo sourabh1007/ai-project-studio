@@ -33,7 +33,7 @@ export interface LogQueueConfig {
 }
 
 /** quarantined: an old writer may still be alive, so nothing is written to its file until its exit is confirmed. */
-export type LogQueueState = 'running' | 'restarting' | 'quarantined' | 'failed' | 'closed';
+type LogQueueState = 'running' | 'restarting' | 'quarantined' | 'failed' | 'closed';
 
 export interface LogQueueStats {
   state: LogQueueState;

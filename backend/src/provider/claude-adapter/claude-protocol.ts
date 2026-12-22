@@ -83,7 +83,7 @@ function contentText(content: unknown): string {
   return parts.join('\n');
 }
 
-export interface ClaudeParseLimits {
+interface ClaudeParseLimits {
   maxBytes: number;
   maxRecords: number;
 }

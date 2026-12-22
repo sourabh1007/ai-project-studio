@@ -315,4 +315,20 @@ describe('Planner tracking details', () => {
     expect(await screen.findByText(/Requested or ongoing work\./)).toBeInTheDocument();
     expect(screen.getByText('Time unavailable')).toBeInTheDocument();
   });
+  it('explains measured and estimated meeting evidence instead of completion claims', async () => {
+    const client = api();
+    client.plannerTaskEvidence.mockResolvedValue({
+      featureId: 'internal-meetings', updatedAt: '', completion: 'reported-complete',
+      evidence: [{ id: 'm', kind: 'meeting', label: 'Calendar event', text: 'Design sync', at: '2026-12-18T09:00:00Z', sessionId: null, completed: true }],
+    });
+    const view = render(<ApiProvider value={client as unknown as ApiClient}><PlannerTaskEvidence taskId="task" /></ApiProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Show tracked work evidence' }));
+    expect(await screen.findByText(/Teams meeting involvement\. Measured values come from attendance reports/)).toBeInTheDocument();
+    expect(screen.queryByText(/Reported complete/)).toBeNull();
+    view.unmount();
+    client.plannerTaskEvidence.mockResolvedValue({ featureId: 'f', updatedAt: '', completion: 'reported-complete', evidence: [] });
+    render(<ApiProvider value={client as unknown as ApiClient}><PlannerTaskEvidence taskId="task" /></ApiProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Show tracked work evidence' }));
+    expect(await screen.findByText(/Reported complete, not independently verified\./)).toBeInTheDocument();
+  });
 });

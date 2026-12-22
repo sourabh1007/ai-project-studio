@@ -1,6 +1,6 @@
 import { createAnsiParser, type AnsiParser, type AnsiParserState } from './ansi.js';
 
-export interface TerminalLocalBuffer {
+interface TerminalLocalBuffer {
   append(chunk: string): void;
   text(): string;
   finalize(): void;
@@ -182,7 +182,7 @@ export function createUtf8TailBuffer(maxBytes: number): TerminalLocalBuffer {
   return createBlockBuffer(maxBytes);
 }
 
-export const DEFAULT_MAX_GEOMETRY_BOUNDARIES = 128;
+const DEFAULT_MAX_GEOMETRY_BOUNDARIES = 128;
 
 /** Retained output that was produced at one terminal grid size. */
 export interface GeometrySegment {

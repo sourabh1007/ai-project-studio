@@ -28,6 +28,8 @@ files:
   - backend-control.cjs
   - backend-identity.cjs
   - backend-failure-log.cjs
+  - process-ledger.cjs
+  - force-restart.cjs
   - renderer-recovery.cjs
   - startup-splash.cjs
   - node-provision.cjs
@@ -88,6 +90,8 @@ nsis:
 mac:
   target:
     - dmg
+    # The zipped bundle is what the in-app updater swaps in place (desktop/update-manager.cjs).
+    - zip
   category: public.app-category.developer-tools
   artifactName: AI-Project-Studio-${version}-mac-${arch}.${ext}
   # These prereleases have no Apple Developer ID, so they can't be notarized.

@@ -8,7 +8,7 @@ const addTaskSchema = z.object({
   detail: z.string().optional(),
 });
 
-export interface FeatureTasksControllerDeps {
+interface FeatureTasksControllerDeps {
   tasks: FeatureTasksService;
 }
 

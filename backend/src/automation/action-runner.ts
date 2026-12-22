@@ -16,7 +16,7 @@ function truncate(text: string): string {
     : trimmed;
 }
 
-export interface ActionRunnerDeps {
+interface ActionRunnerDeps {
   ai: AiInvoker;
   shell: ShellExecutor;
   subagents: SubagentService;

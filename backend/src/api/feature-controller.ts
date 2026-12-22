@@ -24,7 +24,7 @@ const moveFeatureSchema = z.object({
   targetParentGroupId: z.string().nullish(),
 });
 
-export interface FeatureControllerDeps {
+interface FeatureControllerDeps {
   features: FeatureService;
   admin: WorkspaceAdmin;
   operations: ClientOperations;

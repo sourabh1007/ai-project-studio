@@ -4,13 +4,13 @@
  * Auto-update manager for the AI Project Studio desktop shell.
  *
  * Design goals (see docs/development.md ▸ "Auto-update"):
- *  - Windows (NSIS): exact qualified release provenance, SHA-256 and a locally
- *    pinned Authenticode signer gate installation, followed by backend shutdown
- *    and an awaited installer spawn receipt. Missing trust fails closed.
- *  - macOS (currently unsigned, DMG-only): `electron-updater`'s mac path needs a
- *    signed `zip` artifact, so instead we do a lightweight GitHub Releases check
- *    (detect + release notes) and a *guided* install (open the release page).
- *    `canAutoInstall=false` is surfaced so the UI communicates this honestly.
+ *  - In-place updates on Windows (NSIS installer, run silently) and macOS
+ *    (zipped `.app` bundle, swapped after the app quits). Each requires the
+ *    release's exact candidate manifest with `qualification: "passed"` and a
+ *    downloaded artifact matching its SHA-256 and size. Windows additionally
+ *    requires a pinned Authenticode signer when the packaged `updateTrust`
+ *    policy demands one. Installation always follows backend shutdown and an
+ *    explicit user action; anything missing falls back to the release page.
  *
  * Everything here is defensive: no update failure is ever allowed to break the
  * app. Errors become a non-fatal state pushed to the renderer. Automatic checks
@@ -146,6 +146,10 @@ function init(options) {
     log('not packaged and CW_UPDATE_SIM unset — auto-update disabled');
     return;
   }
+
+  // Downloads from an earlier, completed (or abandoned) update are no longer needed.
+  void fs.promises.rm(path.join(app.getPath('userData'), 'updates'), { recursive: true, force: true })
+    .catch(() => undefined);
 
   if (isWindows()) {
     initWindows();
@@ -346,7 +350,7 @@ function checkGitHubLatest(useFeed = false) {
             const best = newestRelease(useFeed ? parseReleaseFeed(body) : JSON.parse(body));
             if (best && isNewer(best.version, safeVersion())) {
               const json = best.release;
-              const next = pickWindowsInstaller(json.assets, best.version, process.arch);
+              const next = pickInstaller(json.assets, best.version, process.platform, process.arch);
               const autoInstallBlockReason = useFeed
                 ? 'GitHub API is rate-limited. Release discovered via the public feed; open the release page for guided installation.'
                 : await automaticInstallBlockReason(next);
@@ -448,23 +452,57 @@ function parseVersion(v) {
 
 /** Chooses the Windows NSIS installer (.exe) asset from a release's assets. */
 function pickWindowsInstaller(assets, version, arch = process.arch) {
+  return pickInstaller(assets, version, 'win32', arch);
+}
+
+/**
+ * Chooses the in-place update artifact for a platform from a release's assets:
+ * the NSIS installer on Windows, the zipped app bundle on macOS, together with
+ * the release's exact candidate manifest for that platform and architecture.
+ */
+function pickInstaller(assets, version, platform = process.platform, arch = process.arch) {
   if (!Array.isArray(assets)) {
     return null;
   }
   if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version ?? '') ||
-      !['x64', 'arm64'].includes(arch)) return null;
-  const name = `AI-Project-Studio-${version}-win-${arch}.exe`;
+      !['x64', 'arm64'].includes(arch) || !['win32', 'darwin'].includes(platform)) return null;
+  const name = platform === 'win32'
+    ? `AI-Project-Studio-${version}-win-${arch}.exe`
+    : `AI-Project-Studio-${version}-mac-${arch}.zip`;
   const expectedUrl = (file) =>
     `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/v${version}/${file}`;
   const matches = assets.filter((asset) => asset?.name === name);
   if (matches.length !== 1 || matches[0].browser_download_url !== expectedUrl(name)) return null;
-  const candidateName = `candidate-win32-${arch}.json`;
+  const candidateName = `candidate-${platform}-${arch}.json`;
   const candidates = assets.filter((asset) => asset?.name === candidateName);
   return {
-    url: expectedUrl(name), name, version, platform: 'win32', arch,
+    url: expectedUrl(name), name, version, platform, arch,
     candidateUrl: candidates.length === 1 && candidates[0].browser_download_url === expectedUrl(candidateName)
       ? expectedUrl(candidateName) : null,
   };
+}
+
+/** True when this platform can update in place (Windows installer, macOS bundle swap). */
+function supportsInPlace() {
+  return process.platform === 'win32' || process.platform === 'darwin';
+}
+
+/** The running `.app` bundle on macOS (…/X.app/Contents/MacOS/X), or null. */
+function macAppBundle() {
+  const bundle = path.resolve(process.execPath, '..', '..', '..');
+  return bundle.endsWith('.app') ? bundle : null;
+}
+
+/** Why the running macOS bundle cannot be replaced in place, or null. */
+function macBundleBlockReason() {
+  const bundle = (deps?.macAppBundle || macAppBundle)();
+  if (!bundle) return 'The app is not running from an application bundle. Open the release page for guided installation.';
+  try {
+    (deps?.fsImpl || fs).accessSync(path.dirname(bundle), fs.constants.W_OK);
+    return null;
+  } catch {
+    return 'The app folder is not writable, so it cannot update itself in place. Move AI Project Studio to Applications (or another folder you own), or use the release page.';
+  }
 }
 
 function trustPolicy() {
@@ -484,10 +522,14 @@ function hasSignerPolicy() {
 
 async function automaticInstallBlockReason(asset) {
   if (!active()) return 'Source builds use guided updates. Open the release page or update your checkout; no installer will be started automatically.';
-  if (!isWindows()) return 'This platform uses guided installation. Open the release page; the app will remain open.';
+  if (!supportsInPlace()) return 'This platform uses guided installation. Open the release page; the app will remain open.';
   if (!asset) return 'No exact installer is available for this version and architecture. Open the release page for supported downloads.';
   if (!hasSignerPolicy()) return 'Trusted Authenticode signer pins are not configured in this app. Contact the release maintainer; use the release page for guided installation.';
   if (!asset.candidateUrl) return 'The exact release qualification manifest is missing. Contact the release maintainer; use the release page for guided installation.';
+  if (asset.platform === 'darwin') {
+    const blocked = macBundleBlockReason();
+    if (blocked) return blocked;
+  }
   try {
     validateCandidate(await (deps?.fetchCandidate || fetchCandidate)(asset.candidateUrl), asset, trustPolicy());
     return null;
@@ -518,7 +560,8 @@ function validateCandidate(candidate, asset, policy) {
     throw new Error('Release candidate has no exact bounded installer checksum.');
   }
   if (!policy || typeof policy.requireAuthenticode !== 'boolean') throw new Error('Packaged update trust policy is missing.');
-  const signed = policy.requireAuthenticode || candidate.authenticode?.required === true;
+  // Authenticode is a Windows signature; macOS bundles are verified by their exact SHA-256 and size.
+  const signed = asset.platform === 'win32' && (policy.requireAuthenticode || candidate.authenticode?.required === true);
   if (signed && (candidate.signatureVerification !== 'passed' || !hasTrustedSigner(policy))) {
     throw new Error('Trusted Authenticode signer pins or qualified signature evidence are missing. Contact the release maintainer.');
   }
@@ -609,7 +652,7 @@ async function downloadUpdate() {
   if ((!active() && !state?.availableVersion) || checking) {
     return getState();
   }
-  if (active() && isWindows() && state?.canAutoInstall && installerAsset && installerAsset.url) {
+  if (active() && supportsInPlace() && state?.canAutoInstall && installerAsset && installerAsset.url) {
     return downloadAndInstallWindows();
   }
   try {
@@ -758,27 +801,36 @@ function runSilentInstall() {
 }
 
 async function performSilentInstall() {
-  if (!isWindows() || !installerPath || !installerCandidate) {
+  if (!supportsInPlace() || !installerPath || !installerCandidate) {
     return false;
   }
   const file = installerPath;
   const candidate = installerCandidate;
   try {
     await verifyInstaller(file, candidate);
+    // macOS: unpack before stopping anything, so a bad archive leaves the app untouched.
+    const mac = process.platform === 'darwin';
+    const bundle = mac ? (deps?.macAppBundle || macAppBundle)() : null;
+    if (mac && !bundle) throw new Error('The running application bundle could not be located.');
+    const nextApp = mac ? await (deps?.extractMacUpdate || extractMacUpdate)(file) : null;
     if (typeof deps?.beforeInstall !== 'function' || await deps.beforeInstall() !== true) {
       throw new Error('Backend shutdown was not confirmed.');
     }
     // Surface the install phase so the banner animates an honest "Installing…"
-    // state instead of a frozen 100% bar while NSIS swaps the binaries.
+    // state instead of a frozen 100% bar while the update is applied.
     setState({ status: Status.INSTALLING, percent: 100, error: null });
-    await (deps?.launchInstaller || ((file) => new Promise((resolve, reject) => {
-      const child = spawn(file, ['/S', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true });
-      child.once('error', reject);
-      child.once('spawn', () => {
-        child.unref();
-        resolve();
-      });
-    })))(file);
+    if (mac) {
+      await (deps?.launchMacSwap || launchMacSwap)(nextApp, bundle);
+    } else {
+      await (deps?.launchInstaller || ((file) => new Promise((resolve, reject) => {
+        const child = spawn(file, ['/S', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true });
+        child.once('error', reject);
+        child.once('spawn', () => {
+          child.unref();
+          resolve();
+        });
+      })))(file);
+    }
     // The installer is attaching; tell the UI we're about to relaunch so it can
     // show a calm "Restarting…" message with a spinner right up to the quit.
     setState({ status: Status.RESTARTING, percent: 100, error: null });
@@ -803,6 +855,54 @@ async function performSilentInstall() {
 }
 
 /**
+ * Unpacks a verified macOS update archive next to it with `ditto` (which keeps
+ * the bundle's symlinks, permissions and signatures) and returns the `.app`.
+ */
+function extractMacUpdate(zipFile) {
+  const target = path.join(path.dirname(zipFile), 'app');
+  return new Promise((resolve, reject) => {
+    execFile('/usr/bin/ditto', ['-x', '-k', zipFile, target], { timeout: 300000 }, (error) => {
+      if (error) { reject(new Error('The update archive could not be unpacked.')); return; }
+      const bundles = fs.readdirSync(target).filter((name) => name.endsWith('.app'));
+      if (bundles.length !== 1) { reject(new Error('The update archive does not contain exactly one application bundle.')); return; }
+      resolve(path.join(target, bundles[0]));
+    });
+  });
+}
+
+/**
+ * Hands the bundle swap to a detached shell that waits for this process to
+ * exit, moves the current bundle aside, moves the new one into place, clears
+ * the download quarantine and relaunches. If the move fails the previous
+ * bundle is restored and relaunched, so a failed update never leaves the user
+ * without an app.
+ */
+function launchMacSwap(nextApp, bundle) {
+  const script = [
+    `pid=${process.pid}`,
+    'while kill -0 "$pid" 2>/dev/null; do sleep 0.5; done',
+    'target="$1"; next="$2"; backup="$target.previous-update"',
+    'rm -rf "$backup"',
+    'if mv "$target" "$backup" && mv "$next" "$target"; then',
+    '  xattr -dr com.apple.quarantine "$target" 2>/dev/null',
+    '  rm -rf "$backup"',
+    'else',
+    '  [ -d "$backup" ] && [ ! -d "$target" ] && mv "$backup" "$target"',
+    'fi',
+    'open "$target"',
+  ].join('\n');
+  return new Promise((resolve, reject) => {
+    const child = spawn('/bin/sh', ['-c', script, 'ai-project-studio-update', bundle, nextApp],
+      { detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+/**
  * Install action.
  *  - Windows: run the silent installer if the update is already downloaded, or
  *    download-then-install if the user reached here first.
@@ -813,7 +913,7 @@ function installNow() {
   if ((!active() && !state?.availableVersion) || checking) {
     return Promise.resolve(false);
   }
-  if (active() && isWindows() && state?.canAutoInstall && installerAsset) {
+  if (active() && supportsInPlace() && state?.canAutoInstall && installerAsset) {
     if (installerPath) {
       return runSilentInstall();
     }
@@ -869,6 +969,7 @@ module.exports = {
   isNewer,
   newestRelease,
   pickWindowsInstaller,
+  pickInstaller,
   validateCandidate,
   verifyInstaller,
   downloadFile,

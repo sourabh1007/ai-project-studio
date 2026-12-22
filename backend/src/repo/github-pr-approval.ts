@@ -62,15 +62,20 @@ export function createGithubApprovalGateway(
     getHeadSha,
     async getRevisions() {
       const detail = await read(['api', `/repos/${target.repo}/pulls/${target.number}`]) as {
-        state?: unknown; head?: { sha?: unknown }; base?: { ref?: unknown };
+        state?: unknown; merged?: unknown; head?: { sha?: unknown }; base?: { ref?: unknown; sha?: unknown };
       };
+      if (detail?.state === 'closed' && detail.merged === true && typeof detail.head?.sha === 'string' && detail.head.sha &&
+          typeof detail.base?.ref === 'string' && detail.base.ref && typeof detail.base.sha === 'string' && detail.base.sha) {
+        // A merged PR is reviewed at its final head against the base it was last compared with.
+        return { headSha: detail.head.sha, baseSha: detail.base.sha, targetBranch: detail.base.ref, active: false };
+      }
       if (detail?.state !== 'open' || typeof detail.head?.sha !== 'string' || !detail.head.sha ||
           typeof detail.base?.ref !== 'string' || !detail.base.ref) {
         throw new ProviderError('Cannot verify the live GitHub pull request head and target branch.');
       }
       const ref = await read(['api', `/repos/${target.repo}/git/ref/heads/${encodeURIComponent(detail.base.ref)}`]) as { object?: { sha?: unknown } };
       if (typeof ref?.object?.sha !== 'string' || !ref.object.sha) throw new ProviderError('Could not verify the live GitHub target commit.');
-      return { headSha: detail.head.sha, baseSha: ref.object.sha, targetBranch: detail.base.ref };
+      return { headSha: detail.head.sha, baseSha: ref.object.sha, targetBranch: detail.base.ref, active: true };
     },
     async approve(expectedHeadSha) {
       if (expectedHeadSha) {

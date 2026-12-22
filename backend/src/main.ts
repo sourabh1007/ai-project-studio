@@ -441,7 +441,7 @@ import {
   META_OPERATIONS_NAMESPACE, metaOperationsConfigSchema, metaOperationsDefaults,
   type MetaOperationsConfig,
 } from './meta/meta-operations-config.js';
-import { MetaSessionPool, type MetaPoolLane, type MetaSessionPoolConfig } from './meta/acp/acp-pool.js';
+import { MetaSessionBusyError, MetaSessionPool, type MetaPoolLane, type MetaSessionPoolConfig } from './meta/acp/acp-pool.js';
 import type { MetaPoolLimits } from './api/meta-pools-controller.js';
 import { evaluateAgentGrowth } from './meta/agent-capacity.js';
 import { PoolDemandTracker } from './meta/pool-demand.js';
@@ -549,6 +549,13 @@ import { PLANNER_TRACKING_NAMESPACE, plannerTrackingConfigSchema, plannerTrackin
 import { createWorkTracker as createPlannerWorkTracker } from './planner-tracking/work-tracker.js';
 import { createWorkTrackingSource } from './planner-tracking/tracking-source.js';
 import { createPlannerTrackingContext, createPlannerTrackingStore } from './persistence/planner-tracking-repo.js';
+import { MEETINGS_NAMESPACE, meetingsConfigSchema, meetingsDefaults } from './meetings/config.js';
+import { createMeetingsTracker } from './meetings/meetings-tracker.js';
+import { createMeetingsQuery } from './meetings/meetings-query.js';
+import { meetingAvailability } from './meetings/meeting-support.js';
+import type { MeetingSource } from './meetings/meetings-contract.js';
+import { createMeetingsStore } from './persistence/meetings-repo.js';
+import { withMcpToolSession } from './mcp/mcp-tool-session-adapter.js';
 import { createFeatureTreeService } from './feature-tree/feature-tree-service.js';
 import { createFeatureGroupsRepo } from './persistence/feature-groups-repo.js';
 import {
@@ -707,6 +714,9 @@ import { createProcessSampler, resourceFileSystem, startResourceSampling } from 
 import type { StorageRoot } from './resources/resources-contract.js';
 import { defaultWorkspaceDataDir } from './workspace/workspace-paths.js';
 import { BACKGROUND_WORK_NAMESPACE, backgroundWorkConfigSchema, backgroundWorkDefaults, type BackgroundWorkConfig } from './kernel/background-work-config.js';
+import { LOOP_WATCHDOG_NAMESPACE, loopWatchdogConfigSchema, loopWatchdogDefaults, type LoopWatchdogConfig } from './kernel/loop-watchdog-config.js';
+import { startLoopWatchdog, type LoopWatchdogHandle } from './kernel/loop-watchdog-worker-adapter.js';
+import { url as inspectorUrl } from 'node:inspector';
 import { spawnChangeGraphWorker, type ChangeGraphWorkInput } from './pr-review/change-graph-worker-adapter.js';
 import type { BuiltChangeGraph } from './pr-review/change-graph-builder.js';
 import { nodeChangeGraphFs } from './pr-review/change-graph-fs.js';
@@ -767,6 +777,7 @@ async function main(): Promise<void> {
   registry.register({ namespace: API_NAMESPACE, schema: apiConfigSchema, defaults: apiDefaults });
   registry.register({ namespace: SSE_NAMESPACE, schema: sseConfigSchema, defaults: sseDefaults });
   registry.register({ namespace: BACKGROUND_WORK_NAMESPACE, schema: backgroundWorkConfigSchema, defaults: backgroundWorkDefaults });
+  registry.register({ namespace: LOOP_WATCHDOG_NAMESPACE, schema: loopWatchdogConfigSchema, defaults: loopWatchdogDefaults });
   registry.register({ namespace: RESOURCES_NAMESPACE, schema: resourcesConfigSchema, defaults: resourcesDefaults });
   registry.register({ namespace: ACTIVE_SESSIONS_NAMESPACE, schema: activeSessionsConfigSchema, defaults: activeSessionsDefaults });
   registry.register({
@@ -791,6 +802,7 @@ async function main(): Promise<void> {
   registry.register({ namespace: FEATURE_TASKS_NAMESPACE, schema: featureTasksConfigSchema, defaults: featureTasksDefaults });
   registry.register({ namespace: PLANNER_NAMESPACE, schema: plannerConfigSchema, defaults: plannerDefaults });
   registry.register({ namespace: PLANNER_TRACKING_NAMESPACE, schema: plannerTrackingConfigSchema, defaults: plannerTrackingDefaults });
+  registry.register({ namespace: MEETINGS_NAMESPACE, schema: meetingsConfigSchema, defaults: meetingsDefaults });
   registry.register({ namespace: PLANNER_SUMMARY_NAMESPACE, schema: plannerSummaryConfigSchema, defaults: plannerSummaryDefaults });
   registry.register({ namespace: FEATURE_TREE_NAMESPACE, schema: featureTreeConfigSchema, defaults: featureTreeDefaults });
   registry.register({ namespace: IDE_USAGE_NAMESPACE, schema: ideUsageConfigSchema, defaults: ideUsageDefaults });
@@ -1050,13 +1062,34 @@ async function main(): Promise<void> {
       onEvent: (event) => stderrReport({ component: 'log-queue', ...event }),
     })
     : undefined;
+  // Reports (and past a hard limit ends) a main thread that stops running, from
+  // a worker, because a blocked loop can log nothing itself. Off while a
+  // debugger is attached: sitting at a breakpoint is not a hang.
+  const watchdogConfig = config[LOOP_WATCHDOG_NAMESPACE] as LoopWatchdogConfig;
+  let loopWatchdog: LoopWatchdogHandle | null = null;
+  if (watchdogConfig.enabled && !inspectorUrl()) {
+    try {
+      loopWatchdog = startLoopWatchdog({
+        reportAfterMs: watchdogConfig.reportAfterMs,
+        terminateAfterMs: watchdogConfig.terminateAfterMs,
+        logFile: effectiveLogging.toFile ? { directory: effectiveLogging.directory, filePrefix: effectiveLogging.filePrefix } : null,
+        onError: (error) => stderrReport({ component: 'loop-watchdog', errorName: failureErrorName(error) }),
+      });
+    } catch (error) {
+      stderrReport({ component: 'loop-watchdog', state: 'not_started', errorName: failureErrorName(error) });
+    }
+  }
+  const watchdogTrailSink = (record: { level: string; message: string }): void => loopWatchdog?.trail(`${record.level} ${record.message}`);
   logger = createLogger(
     (process.env.CW_LOG_LEVEL as LogLevel | undefined) ?? effectiveLogging.level,
-    effectiveLogging.toFile
-      ? combineSinks(guardedConsoleSink, guardSink(
-        queuedFileLogging?.sink ?? createFileLogSink(fileLogDeps), 'file', onSinkFailure,
-      ))
-      : guardedConsoleSink,
+    combineSinks(
+      effectiveLogging.toFile
+        ? combineSinks(guardedConsoleSink, guardSink(
+          queuedFileLogging?.sink ?? createFileLogSink(fileLogDeps), 'file', onSinkFailure,
+        ))
+        : guardedConsoleSink,
+      watchdogTrailSink,
+    ),
     { onSinkFailure },
   );
   const configOverrideService = createConfigOverrideService({
@@ -4928,7 +4961,7 @@ async function main(): Promise<void> {
     },
   });
   backgroundJobs.register({
-    id: 'planner-tracking', label: 'Planner work tracker', category: 'tracker', pausable: true,
+    id: 'planner-tracking', label: 'Task Tracker work tracker', category: 'tracker', pausable: true,
     description: 'Tracks session evidence and updates planner work without overlapping passes.',
     intervalMs: plannerTrackingConfig.pollMs, run: () => applicationWork.own((signal) => workTracker.tick(signal)),
     read: () => {
@@ -4950,6 +4983,49 @@ async function main(): Promise<void> {
   });
   bus.on('meta.usage.updated', ({ featureId }) => {
     if (featureRepo.get(featureId)) workTracker.notify(featureId);
+  });
+  const meetingsConfig = meetingsConfigSchema.parse(config[MEETINGS_NAMESPACE]);
+  const meetingRuntime = createAgencyMcpBuiltinRuntime({
+    command: () => resolveAgencyExecutable(currentAgencyPaths(), cliExists) ?? resolveCliExecutable(agencyConfig.executable),
+    cwd: terminalCwd,
+  });
+  const meetingSource: MeetingSource = {
+    availability: () => meetingAvailability({
+      eligible: isProviderEligible(AGENCY_NAMESPACE), executable: resolveAgencyExecutable(currentAgencyPaths(), cliExists),
+      mcpEnabled: mcpConfig.enabled, policy: headlessMcpPolicy(AGENCY_NAMESPACE),
+    }),
+    session: async (server, signal, run) => {
+      const resolved = meetingRuntime.resolve(server, {});
+      if (!resolved.supported) throw new Error(resolved.reason);
+      const launch = resolved.launch as { command: string; args: string[]; cwd: string };
+      // Same cold-process admission and ownership as other headless CLI work.
+      const admission = await processAdmission.acquireCold(signal);
+      try {
+        return await withMcpToolSession({
+          launch, signal, connectTimeoutMs: meetingsConfig.callTimeoutMs,
+          maxBufferSize: Math.min(meetingsConfig.maxTranscriptChars * 4, 16_777_216), onStart: trackProviderProbe,
+        }, run);
+      } finally { admission.release(); }
+    },
+  };
+  const meetingsStore = createMeetingsStore(db, meetingsConfig.enabled);
+  const meetingsTracker = createMeetingsTracker({
+    source: meetingSource, store: meetingsStore, tasks: plannerTrackingStore, planner: plannerRepo, meta: metaAi,
+    clock, ids, config: meetingsConfig, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  const meetingsQuery = createMeetingsQuery({
+    store: meetingsStore, planner: plannerRepo, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  backgroundJobs.register({
+    id: 'meetings', label: 'Meeting tracker', category: 'tracker', pausable: true,
+    description: 'Reads Teams meeting involvement through Agency and adds attended meetings to the Task Tracker.',
+    intervalMs: meetingsConfig.pollMs, run: () => applicationWork.own((signal) => meetingsTracker.tick(signal)),
+    read: () => {
+      const status = meetingsTracker.status();
+      return { active: status.running ? 1 : 0, queued: status.progress.probesPending + status.progress.daysPending,
+        ...(status.lastError ? { state: 'error' as const, lastError: status.lastError } : {}),
+        ...(!status.enabled || !status.available ? { state: 'disabled' as const } : {}) };
+    },
   });
   const plannerService = createPlannerService({
     repo: plannerRepo,
@@ -5578,6 +5654,7 @@ async function main(): Promise<void> {
       tasks: featureTasksService,
       planner: plannerService,
       plannerTracking: { tracker: workTracker, store: plannerTrackingStore },
+      meetings: { tracker: meetingsTracker, query: meetingsQuery, runNow: () => backgroundJobs.action('meetings', 'run') },
       plannerSummarizer,
       taskLookup: featureTasksRepo,
       tree: featureTreeService,
@@ -5626,6 +5703,19 @@ async function main(): Promise<void> {
         },
         recycleSession: (sessionId) => findMetaSession(sessionId, (pool) => pool.recycleSession(sessionId), 'recycled'),
         stopSession: (sessionId) => findMetaSession(sessionId, (pool) => pool.stopSession(sessionId), 'stopped'),
+        promptSession: async (sessionId, prompt) => {
+          const owner = [...allWarmPools].find((pool) => pool.hasSession(sessionId));
+          if (!owner) throw new NotFoundError(`Unknown metasession: ${sessionId}`);
+          logger.info('Metasession console prompt sent by the user', { sessionId });
+          try {
+            const result = await owner.run({ prompt, cwd: process.cwd(), timeoutMs: 10 * 60_000 },
+              { purpose: 'console', label: 'Console prompt' }, { sessionId });
+            return { text: result.text };
+          } catch (error) {
+            if (error instanceof MetaSessionBusyError) throw new ConflictError(error.message);
+            throw error;
+          }
+        },
         setCredentialSource: (source) => {
           metaRecoveryCfg.credentialSource = source;
           metaCredentialActive.clear();
@@ -5764,6 +5854,7 @@ async function main(): Promise<void> {
       info: (message, data) => logger.info(message, data),
       debug: (message, data) => logger.debug(message, data),
     },
+    (text) => loopWatchdog?.trail(text),
   );
   app.use(apiConfig.basePath, router);
 
@@ -6654,6 +6745,7 @@ async function main(): Promise<void> {
       yield stoppedCaptureRecovery;
       yield { stop: () => backgroundJobs.close() };
       yield { stop: () => workTracker.stop() };
+    yield { stop: () => meetingsTracker.stop() };
       yield { stop: () => microsoftNetworkAbort.abort() };
       yield { stop: () => mcpLogCapture.stop() };
       yield* tailers.values();

@@ -8,7 +8,7 @@
 /** The three ways a task can be launched into the workspace. */
 export type PlannerIntent = 'review' | 'agent' | 'session';
 
-export interface DetectedIntent {
+interface DetectedIntent {
   /** The best-guess launch action for the typed text. */
   primary: PlannerIntent;
   /** A resolved pull-request number when the text clearly names one. */

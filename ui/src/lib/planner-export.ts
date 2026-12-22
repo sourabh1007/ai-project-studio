@@ -35,7 +35,7 @@ export function trackedWorkForExport(
   };
 }
 
-export interface PlannerExport {
+interface PlannerExport {
   content: string;
   mime: string;
   filename: string;
@@ -72,7 +72,7 @@ function checkbox(task: PlannerTask): string {
 }
 
 function toMarkdown(tasks: readonly PlannerTask[], label: string): string {
-  const lines = [`# Planner — ${label}`, ''];
+  const lines = [`# Task Tracker — ${label}`, ''];
   if (tasks.length === 0) {
     lines.push('_No tasks._');
     return lines.join('\n');
@@ -125,24 +125,24 @@ export function exportPlannerTasks(
     label
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'planner';
+      .replace(/^-+|-+$/g, '') || 'tasks';
   if (format === 'json') {
     return {
       content: JSON.stringify(tasks, null, 2),
       mime: 'application/json',
-      filename: `planner-${slug}.json`,
+      filename: `task-tracker-${slug}.json`,
     };
   }
   if (format === 'csv') {
     return {
       content: toCsv(tasks),
       mime: 'text/csv',
-      filename: `planner-${slug}.csv`,
+      filename: `task-tracker-${slug}.csv`,
     };
   }
   return {
     content: toMarkdown(tasks, label),
     mime: 'text/markdown',
-    filename: `planner-${slug}.md`,
+    filename: `task-tracker-${slug}.md`,
   };
 }

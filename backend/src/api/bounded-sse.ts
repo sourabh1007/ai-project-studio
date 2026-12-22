@@ -10,7 +10,7 @@ export interface SseTransport {
   off(event: 'drain' | 'close' | 'error', listener: () => void): unknown;
 }
 
-export interface SseConnection {
+interface SseConnection {
   send(event: string | null, data: unknown): void;
   comment(text: string): void;
   end(): void;

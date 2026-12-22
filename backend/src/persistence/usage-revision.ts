@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
  * transaction is open: uncommitted rows may still roll back, so callers must not
  * cache what they read then.
  */
-export interface UsageRevision {
+interface UsageRevision {
   current(): number | null;
 }
 

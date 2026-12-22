@@ -127,6 +127,7 @@ import { createFeatureTasksRoutes } from './feature-tasks-controller.js';
 import { createPlannerRoutes } from './planner-controller.js';
 import { createPlannerTrackingRoutes, type PlannerTrackingRoutesDeps } from './planner-tracking-controller.js';
 import { createPlannerSummaryRoutes } from './planner-summary-controller.js';
+import { createMeetingsRoutes, type MeetingsRoutesDeps } from './meetings-controller.js';
 import { createFeatureTreeRoutes } from './feature-tree-controller.js';
 import { createPrReviewRoutes } from './pr-review-controller.js';
 import { createReviewBoardRoutes } from './review-board-controller.js';
@@ -227,6 +228,7 @@ export interface ApiRoutesDeps {
   tasks: FeatureTasksService;
   planner: PlannerService;
   plannerTracking?: PlannerTrackingRoutesDeps;
+  meetings?: MeetingsRoutesDeps;
   plannerSummarizer: PlannerSummarizer;
   taskLookup: Pick<FeatureTasksRepo, 'get'>;
   tree: FeatureTreeService;
@@ -438,6 +440,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
     ...createFeatureTasksRoutes({ tasks: deps.tasks }),
     ...createPlannerRoutes({ planner: deps.planner }),
     ...(deps.plannerTracking ? createPlannerTrackingRoutes(deps.plannerTracking) : []),
+    ...(deps.meetings ? createMeetingsRoutes(deps.meetings) : []),
     ...createPlannerSummaryRoutes({ plannerSummarizer: deps.plannerSummarizer }),
     ...createFeatureTreeRoutes({ tree: deps.tree }),
     ...createPrReviewRoutes({

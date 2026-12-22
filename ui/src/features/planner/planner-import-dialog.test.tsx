@@ -102,13 +102,13 @@ describe('PlannerImportDialog', () => {
     fireEvent.click(await screen.findByText('Issue title'));
     fireEvent.click(screen.getByText('Second issue'));
     fireEvent.click(screen.getByText('Third issue'));
-    fireEvent.click(screen.getByRole('button', { name: /Add 3 to Planner/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add 3 to Task Tracker/ }));
     await screen.findByText(/1 task\(s\) added\./);
     expect(onProgress).toHaveBeenCalledWith(1);
     expect(onImported).not.toHaveBeenCalled();
     expect(screen.queryByText('Issue title')).not.toBeInTheDocument();
     if (uncertain) expect(screen.queryByText('Second issue')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(`Add ${uncertain ? 1 : 2} to Planner`) }));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`Add ${uncertain ? 1 : 2} to Task Tracker`) }));
     await waitFor(() => expect(createPlannerTask).toHaveBeenCalledTimes(uncertain ? 3 : 4));
     if (uncertain) {
       expect(onImported).not.toHaveBeenCalled();
@@ -161,7 +161,7 @@ describe('PlannerImportDialog', () => {
     );
 
     fireEvent.click(screen.getByText('Work item title'));
-    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Planner/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Task Tracker/ }));
 
     await waitFor(() => expect(onImported).toHaveBeenCalledWith(1));
     expect(client.createPlannerTask).toHaveBeenCalledTimes(1);
@@ -181,7 +181,7 @@ describe('PlannerImportDialog', () => {
       listRepoWorkItemComments: vi.fn().mockRejectedValue(new Error('offline')),
     });
     fireEvent.click(await screen.findByText('Work item title'));
-    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Planner/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Task Tracker/ }));
     await waitFor(() => expect(onImported).toHaveBeenCalledWith(1));
     expect(client.createPlannerTask).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -241,7 +241,7 @@ describe('PlannerImportDialog', () => {
     expect(client.listRepoPulls).toHaveBeenCalledWith('r1', 'all');
 
     fireEvent.click(screen.getByLabelText('Select all'));
-    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Planner/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Task Tracker/ }));
     await waitFor(() => expect(onImported).toHaveBeenCalledWith(1));
     expect(client.createPlannerTask).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'pr', prUrl: 'https://gh/pull/9' }),
@@ -275,7 +275,7 @@ describe('PlannerImportDialog', () => {
       createPlannerTask: vi.fn().mockRejectedValue(new Error('nope')),
     });
     fireEvent.click(await screen.findByText('Work item title'));
-    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Planner/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Task Tracker/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('nope');
     expect(onImported).not.toHaveBeenCalled();
   });
@@ -296,9 +296,9 @@ describe('PlannerImportDialog', () => {
     await screen.findByText('Second');
     const selectAll = screen.getByLabelText('Select all');
     fireEvent.click(selectAll);
-    expect(screen.getByRole('button', { name: /Add 2 to Planner/ })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Add 2 to Task Tracker/ })).toBeEnabled();
     fireEvent.click(selectAll);
-    expect(screen.getByRole('button', { name: /Add to Planner/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Add to Task Tracker/ })).toBeDisabled();
     expect(client.listRepoWorkItems).toHaveBeenCalled();
   });
 
@@ -322,7 +322,7 @@ describe('PlannerImportDialog', () => {
     }));
     fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
     expect(client.listRepoWorkItems).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole('button', { name: 'Add to Planner' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add to Task Tracker' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     await waitFor(() => expect(client.listRepoWorkItems).toHaveBeenLastCalledWith('r1', defaultWorkItemFilter));
     expect(screen.getByLabelText('Tag')).toHaveValue('');
@@ -337,7 +337,7 @@ describe('PlannerImportDialog', () => {
     expect(screen.getByText('Work item title')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
     expect(screen.queryByText('Work item title')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add to Planner' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add to Task Tracker' })).toBeDisabled();
     expect(client.listRepoWorkItems).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/provider may limit/)).toHaveTextContent('0 shown / 1 loaded');
     fireEvent.change(screen.getByLabelText('Search loaded work items'), { target: { value: '#12' } });
@@ -456,7 +456,7 @@ describe('PlannerImportDialog', () => {
     fireEvent.change(screen.getByLabelText('Repository'), { target: { value: 'r3' } });
     await waitFor(() => expect(client.listRepoWorkItems).toHaveBeenLastCalledWith('r3', defaultWorkItemFilter));
     expect(screen.getByLabelText('Search loaded work items')).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Add to Planner' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add to Task Tracker' })).toBeDisabled();
   });
 
   it('restores saved provider scopes on mount', async () => {
@@ -532,7 +532,7 @@ describe('PlannerImportDialog fallbacks', () => {
     expect(await screen.findByText('Failed to load items.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'GitHub Issues' }));
     fireEvent.click(await screen.findByText('Issue title'));
-    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Planner/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add 1 to Task Tracker/ }));
     expect(await screen.findByText(/0 task\(s\) added\. Failed to add tasks\./)).toBeInTheDocument();
   });
 
@@ -549,8 +549,8 @@ describe('PlannerImportDialog fallbacks', () => {
   it('deselects an item when it is toggled again', async () => {
     renderDialog();
     fireEvent.click(await screen.findByText('Work item title'));
-    expect(screen.getByRole('button', { name: 'Add 1 to Planner' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Add 1 to Task Tracker' })).toBeEnabled();
     fireEvent.click(screen.getByText('Work item title'));
-    expect(screen.getByRole('button', { name: 'Add to Planner' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add to Task Tracker' })).toBeDisabled();
   });
 });

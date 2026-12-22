@@ -9,7 +9,7 @@ const summarySchema = z.object({
   prompt: z.string().optional(),
 });
 
-export interface PlannerSummaryControllerDeps {
+interface PlannerSummaryControllerDeps {
   plannerSummarizer: PlannerSummarizer;
 }
 

@@ -87,7 +87,7 @@ function providerFailure(transcript: Transcript | null, exitCode: number | null,
   return new Error(`Provider failed${code}${detail ? `: ${detail}` : ''}`);
 }
 
-export interface MetaRunnerDeps {
+interface MetaRunnerDeps {
   physicalOwnership?: MetaOperationPhysicalRegistration;
   launcher: SessionLauncher;
   transcripts: TranscriptStore;
@@ -101,8 +101,8 @@ export interface MetaRunnerDeps {
   settings?: Pick<MetaSettings, 'get'>;
 }
 
-export type MetaStopKind = 'aborted' | 'timed_out';
-export type MetaTerminationState = 'not-started' | 'confirmed' | 'unconfirmed';
+type MetaStopKind = 'aborted' | 'timed_out';
+type MetaTerminationState = 'not-started' | 'confirmed' | 'unconfirmed';
 
 export class MetaAbortError extends Error {
   readonly kind: MetaStopKind;

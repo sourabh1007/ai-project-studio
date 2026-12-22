@@ -11,13 +11,13 @@ describe('safe automatic resource optimization', () => {
       now: () => 100, idleWorkerMs: 1, resources: () => ({ status: 'pressure', reasons: ['low-memory'] }) as ResourceSnapshot,
       pools: () => present ? [pool] : [], clearUnusedCaches: vi.fn(),
     });
-    optimizer.run(); expect(size).toBe(0);
+    optimizer.run(); expect(size).toBe(1);
     size = 4;
     optimizer.demand(); expect(size).toBe(4);
-    optimizer.run(); expect(size).toBe(0);
-    present = false; optimizer.demand(); expect(size).toBe(0);
-    present = true; size = 2; optimizer.run(); size = 7; optimizer.run(); expect(size).toBe(0);
-    optimizer.forget(pool); optimizer.demand(); expect(size).toBe(0);
+    optimizer.run(); expect(size).toBe(1);
+    present = false; optimizer.demand(); expect(size).toBe(1);
+    present = true; size = 2; optimizer.run(); size = 7; optimizer.run(); expect(size).toBe(1);
+    optimizer.forget(pool); optimizer.demand(); expect(size).toBe(1);
   });
   it('only retires stale idle workers, never busy, warming or retiring workers, and restores capacity on demand', () => {
     let now = 0;
@@ -73,7 +73,7 @@ describe('safe automatic resource optimization', () => {
       now: () => 0, idleWorkerMs: 100, resources: () => ({ status: state, reasons: ['low-memory'] }) as ResourceSnapshot,
       pools: () => [pool], clearUnusedCaches: vi.fn(),
     });
-    optimizer.run(); expect(size).toBe(0);
+    optimizer.run(); expect(size).toBe(1);
     sessions.length = 0;
     optimizer.demand(); expect(size).toBe(1);
     state = 'unknown'; sessions.push({ state: 'idle', startedAt: 0, lastActiveAt: null });
@@ -127,9 +127,9 @@ describe('safe automatic resource optimization', () => {
     });
     now = 1_000;
     optimizer.run();
-    expect([agent.size, unlabeled.size]).toEqual([0, 0]);
+    expect([agent.size, unlabeled.size]).toEqual([1, 1]);
     optimizer.demand('ide');
-    expect([agent.size, unlabeled.size]).toEqual([0, 0]);
+    expect([agent.size, unlabeled.size]).toEqual([1, 1]);
     optimizer.demand('agent');
     expect([agent.size, unlabeled.size]).toEqual([2, 2]);
   });
@@ -153,7 +153,7 @@ describe('safe automatic resource optimization', () => {
     now = 1_000;
     optimizer.run();
     expect(ide.resize).not.toHaveBeenCalled();
-    expect(agent.size).toBe(0);
+    expect(agent.size).toBe(1);
     agent.size = 3;
     optimizer.shed();
     expect([ide.size, agent.size]).toEqual([2, 2]);

@@ -234,6 +234,29 @@ describe('mountRoutes', () => {
     expect(typeof calls[0].fn).toBe('function');
   });
 
+  it('records request starts and ends in the watchdog trail when one is given', async () => {
+    const mounted: Array<(req: Request, res: Response) => Promise<void>> = [];
+    const router = { get: (_path: string, fn: (req: Request, res: Response) => Promise<void>) => { mounted.push(fn); } } as unknown as Router;
+    const trail: string[] = [];
+    mountRoutes(router, [{ method: 'get', path: '/health', handler: () => ({ status: 200, body: 'ok' }) }],
+      { error: vi.fn() }, (text) => trail.push(text));
+    mountRoutes(router, [{ method: 'get', path: '/quiet', handler: () => ({ status: 200, body: 'ok' }) }], { error: vi.fn() });
+    await mounted[0](fakeReq(), fakeRes() as unknown as Response);
+    await mounted[1](fakeReq(), fakeRes() as unknown as Response);
+    expect(trail).toHaveLength(2);
+    expect(trail[0]).toMatch(/^start GET \/health r\d+$/);
+    expect(trail[1]).toMatch(/^end 200 GET \/health r\d+ \d+ms$/);
+    let finish!: () => void;
+    mountRoutes(router, [{ method: 'get', path: '/slow', handler: () => new Promise((resolve) => { finish = () => resolve({ status: 200, body: 1 }); }) }],
+      { error: vi.fn() }, (text) => trail.push(text));
+    const req = fakeReq();
+    const pending = mounted[2](req, fakeRes() as unknown as Response);
+    (req as unknown as EventEmitter).emit('aborted');
+    finish();
+    await pending;
+    expect(trail[3]).toMatch(/^end abandoned GET \/slow r\d+ \d+ms$/);
+  });
+
   it('gives every mounted route a fault reporter identifying it', async () => {
     const mounted: Array<(req: Request, res: Response) => Promise<void>> = [];
     const router = {

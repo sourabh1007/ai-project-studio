@@ -1,7 +1,7 @@
 import type { PlanUsageService } from '../plan-usage/plan-usage-service.js';
 import type { Route } from './http-contract.js';
 
-export interface PlanUsageControllerDeps {
+interface PlanUsageControllerDeps {
   planUsage: PlanUsageService;
 }
 

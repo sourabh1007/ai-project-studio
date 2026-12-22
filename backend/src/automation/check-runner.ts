@@ -11,7 +11,7 @@ import type {
   ShellExecutor,
 } from './automation-ports.js';
 
-export interface CheckRunnerDeps {
+interface CheckRunnerDeps {
   shell: ShellExecutor;
   http: HttpProbe;
   ai: AiInvoker;

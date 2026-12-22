@@ -5,7 +5,7 @@
  */
 
 /** Parsed frontmatter fields plus the body that follows the closing fence. */
-export interface ParsedDefinition {
+interface ParsedDefinition {
   frontmatter: Record<string, string>;
   body: string;
 }

@@ -35,10 +35,10 @@ import type {
 export const LEAD_AGENT_ID = 'lead';
 
 /** The id the evidence auditor always uses. */
-export const AUDITOR_AGENT_ID = 'auditor';
+const AUDITOR_AGENT_ID = 'auditor';
 
 /** Target batch size for scaling tester sub-agents to the workload. */
-export const SCENARIOS_PER_TESTER = 4;
+const SCENARIOS_PER_TESTER = 4;
 
 /** Sink the team streams its per-agent activity and metrics to. */
 export interface BugBashTeamSink {
@@ -67,7 +67,7 @@ export interface BugBashTeamResult {
 }
 
 /** Dependencies for {@link createBugBashTeam}. */
-export interface BugBashTeamDeps {
+interface BugBashTeamDeps {
   ai: Pick<MetaRunner, 'runDetailed'>;
   clock: Clock;
   config: BugBashConfig;

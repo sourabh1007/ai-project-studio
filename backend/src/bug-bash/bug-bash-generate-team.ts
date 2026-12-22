@@ -49,7 +49,7 @@ export interface BugBashGenerateResult {
 }
 
 /** Dependencies for {@link createBugBashGenerateTeam}. */
-export interface BugBashGenerateTeamDeps {
+interface BugBashGenerateTeamDeps {
   ai: Pick<MetaRunner, 'runDetailed'>;
   clock: Clock;
   config: BugBashConfig;

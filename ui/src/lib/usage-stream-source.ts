@@ -5,7 +5,7 @@
  * extra EventSource permanently held one of the browser's 6 connections and
  * starved Settings and metasession reads into timeouts.
  */
-export interface SharedStreamLease {
+interface SharedStreamLease {
   source: EventSource;
   /** Detach this consumer; the connection closes when the last one leaves. */
   release(): void;

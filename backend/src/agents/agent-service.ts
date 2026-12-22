@@ -13,7 +13,7 @@ import type { AgentRegistry } from './agent-registry.js';
 import type { AgentUsageReader } from './agent-usage-reader-port.js';
 
 /** Dependencies for {@link createAgentService}. */
-export interface AgentServiceDeps {
+interface AgentServiceDeps {
   registry: AgentRegistry;
   attachments: AgentAttachmentRepo;
   usage: AgentUsageReader;

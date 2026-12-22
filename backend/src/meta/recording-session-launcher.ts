@@ -6,7 +6,7 @@ import type {
 import type { Session, StartSessionRequest } from '../session/session-contract.js';
 import type { MetaOperation, MetaOperationRepo } from './meta-operation-contract.js';
 
-export interface RecordingSessionLauncherDeps {
+interface RecordingSessionLauncherDeps {
   base: SessionLauncher;
   operations: Pick<MetaOperationRepo, 'create' | 'update' | 'complete'>;
   clock: Clock;

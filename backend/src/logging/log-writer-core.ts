@@ -10,7 +10,7 @@ export type LogWriterResponse =
   | { type: 'failure'; failure: FileLogSinkFailure }
   | { type: 'closed' };
 
-export interface LogWriterCoreDeps {
+interface LogWriterCoreDeps {
   /** Returns false when the line was not durably appended (failure reports are de-duplicated, so this is the proof). */
   writeLine(line: string, at: Date): boolean | void;
   reply(response: LogWriterResponse): void;

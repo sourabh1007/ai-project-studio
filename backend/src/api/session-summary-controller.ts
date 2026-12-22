@@ -1,7 +1,7 @@
 import type { SessionSummarizer } from '../session-summary/session-summary-contract.js';
 import type { Route } from './http-contract.js';
 
-export interface SessionSummaryControllerDeps {
+interface SessionSummaryControllerDeps {
   sessionSummaries: SessionSummarizer;
 }
 

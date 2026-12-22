@@ -1,7 +1,7 @@
 import type { FeatureWorkSummaryService } from '../feature/feature-work-summary-contract.js';
 import type { Route } from './http-contract.js';
 
-export interface WorkSummaryControllerDeps {
+interface WorkSummaryControllerDeps {
   workSummaries: FeatureWorkSummaryService;
 }
 

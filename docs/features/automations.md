@@ -1,172 +1,96 @@
 # Monitors & Automations — background checks and actions
 
-**Monitors & Automations** lets AI Project Studio run background work from the
-app. A monitor periodically runs a **check**, evaluates the result against a
-**condition**, and fires an **action** when the condition matches.
+A **monitor** periodically runs a **check**, evaluates the result against a
+**condition**, and fires an **action** when it matches. **Subagents** are
+tracked background AI tasks.
 
-AI checks, metasession/report actions and AI subagents require a safely isolated
-metasession-capable CLI: Copilot, or Claude with safe/nonmanaged configuration
-and supported API/cloud credentials. Agency is currently interactive-only for
-IDE-launched AI automation. This restriction does not itself disable plain
-shell/HTTP checks that do not launch an AI turn.
+AI checks, metasession/report actions and subagents run as metasessions on the
+active CLI and follow its [headless execution policy](../adding-a-provider.md#headless-tool-isolation).
+Shell, HTTP and CI checks with command actions need no AI turn.
 
 ## Where to find it
 
-Open **Automations** from the activity bar. The page is split into categorized
-lists:
+Click **Monitors** in the activity bar. Monitors are grouped into **Watching**,
+**Needs sign-in**, **Paused** and **Finished**, followed by **Subagents**.
 
-- **Monitors**, grouped by mode and status.
-- **Subagents**, the tracked background AI tasks spawned by automations or
-  registered through the MCP bridge.
+Each card shows name, mode, status, origin, progress and ETA (when reported),
+planned steps, last check result, next-run countdown and run count.
 
-Each card shows the name, mode badge, status, origin, progress, planned next
-steps, last check result/time, next-run countdown, and run count. Open a card to
-see run history and the planned-steps timeline.
-Live cards can show **progress**, **ETA**, and the current **active step** when
-reported; missing progress is not invented.
+## Create a monitor
 
-## Create an automation
+Monitors are created from a session: ask the in-session AI (for example
+"monitor my CI pipeline and report when it finishes"). The app's built-in
+`ai-project-studio` MCP server gives the CLI these tools:
 
-There are two creation paths:
+| Tool | Purpose |
+| --- | --- |
+| `create_monitor` | Register a monitor (check, condition, action, mode, interval). |
+| `set_planned_steps` / `update_monitor_progress` | Report plan and progress. |
+| `register_subagent` / `update_subagent_progress` | Track a background AI task. |
+| `list_automations` | List existing monitors and subagents. |
 
-1. **From an in-session AI turn.** The app exposes a local MCP server to the
-   session. The AI can register and update automation work through tools such as
-   `create_monitor`, `set_planned_steps`, `update_monitor_progress`,
-   `register_subagent`, `update_subagent_progress`, and `list_automations`.
-2. **From the Automations page.** Enter a prompt describing what should be
-   watched and what should happen. The page starts a metasession that sets up
-   and runs the automation.
+Monitors are workspace-global but keep the originating session/feature.
 
-Automations are workspace-global, but each record keeps the originating
-session/feature when one exists.
-
-## Monitor modes
+## Modes
 
 - **Short** — fires once when its condition matches, then completes.
-- **Long** — keeps polling until cancelled or an optional `maxRuns` cap is
-  reached. Long monitors are edge-triggered: they fire only on the transition
-  into the matching state, not on every tick while the state remains matching.
+- **Long** — keeps polling until stopped or an optional `maxRuns` cap. Long
+  monitors are edge-triggered: they fire on the transition into a matching
+  state, not on every tick while it stays matching.
 
-## Checks, conditions, and actions
+## Checks, conditions and actions
 
-Checks collect the current state:
+| Checks | Conditions | Actions |
+| --- | --- | --- |
+| `shell` — command exit code/output | `always` | `metasession` — headless AI turn |
+| `http` — URL status/body | `exit-code` (equals) | `subagent` — tracked background AI task |
+| `ai` — yes/no question via metasession | `status-equals` | `report` — metasession output kept on the run |
+| `ci-pipeline` — GitHub Actions run (Azure Pipelines not supported) | `conclusion-equals`, `text-contains`, `ai-verdict` | `command` — shell command |
 
-- `shell` — run a command and read its exit code/output.
-- `http` — poll a URL and read the response status/body.
-- `ai` — ask the AI a yes/no question through a metasession.
-- `ci-pipeline` — poll a GitHub Actions run. Azure returns `null`/unsupported
-  for now.
+To watch an Azure DevOps pipeline or release, use an `http` check against its
+REST API or a `shell` check running the `az` CLI.
 
-Conditions decide whether the state matches:
+## Sign-in handling
 
-- `always`
-- `exit-code` — equals a configured numeric exit code.
-- `status-equals`
-- `conclusion-equals`
-- `text-contains`
-- `ai-verdict`
+Monitors run with the app's environment, so they reuse existing logins (`az
+login`, `gh auth login`, IDE-provided tokens). When a check can't authenticate
+(HTTP 401/403, a sign-in redirect, or "not logged in" output), the monitor moves
+to **Sign-in required** (`needs-auth`) and stops scheduling. Then either:
 
-Actions run when the condition matches:
+- **Sign in** on the card (GitHub or Microsoft identity, in a browser window),
+  which resumes the monitor; or
+- **Already signed in — resume** if you signed in elsewhere.
 
-- `metasession` — run a headless AI turn.
-- `subagent` — spawn a tracked background AI task with an assigned task and
-  progress.
-- `report` — run a metasession and keep its output on the run record.
-- `command` — run a shell command.
+## Manage monitors
 
-## Authentication handling
+On each card:
 
-Checks often hit resources that require sign-in — for example an Azure DevOps
-release URL that redirects to a Microsoft sign-in page, or a `gh`/`az` CLI that
-is not logged in. Monitors run with the app's full environment, so they **reuse
-the logins already present on your machine** — a prior `az login` /
-`gh auth login`, or an IDE-provided token. In most cases no extra sign-in is
-needed.
+- **Poll frequency** selector — change the interval.
+- **Pause** / **Resume** — stop or continue scheduling.
+- **Run now** — an immediate check/action cycle. If an earlier action's outcome
+  is uncertain, you are asked before retrying a possibly duplicated action.
+- **Stop** — cancel a running or scheduled monitor.
+- **Logs** — run history and execution insights.
+- Trash icon — delete the monitor.
 
-If a check still can't authenticate (an HTTP `401`/`403`, a sign-in/OAuth
-redirect, or messages such as "please run az login" / "not logged in"), the
-monitor is **not** left to fail silently on every tick. It is parked in the
-**Sign-in required** (`needs-auth`) state: scheduling stops and the card shows a
-prompt.
+## Persistence and cost
 
-To recover:
+Monitors persist in the attached `automations.db` (`automations`,
+`automation_runs`, `subagents`) and the scheduler resumes them after restart.
+AI runs go through the shared meta runner: usage is attributed to the origin
+feature when present, otherwise to an `automation:<id>` key under **IDE AI**.
 
-- If you are already signed in on this machine (in the IDE, or via
-  `az login` / `gh auth login`), just click **Resume** — the monitor reuses
-  that login.
-- Otherwise use the provider-aware **Sign in** recovery offered on the card
-  (GitHub or Azure/Microsoft). Complete the supported browser/native flow,
-  then resume as prompted. Sign-in success is not a guarantee of resource access.
+## API and events
 
-> Tip: `ci-pipeline` with `provider: "azure"` expects an Azure Pipelines repo,
-> not a classic release URL. To watch an Azure DevOps release, use an `http`
-> check against the release REST API (with a `text-contains`/`ai-verdict`
-> condition) or a `shell` check running the `az` CLI.
-
-## Subagents
-
-A **subagent** is a tracked background AI task. It has a task, status
-(`queued`, `running`, `done`, or `failed`), progress, and result. Subagents can be
-spawned by an automation action or registered by the in-session AI through the
-local MCP bridge.
-
-## Manage automations
-
-From the Automations page:
-
-1. Find the monitor or subagent card in its category.
-2. Use **Pause** to stop scheduling without deleting the record.
-3. Use **Resume** to continue a paused or sign-in-required monitor.
-4. Use **Run now** to trigger an immediate check/action cycle; a custom prompt
-   override applies to that run rather than silently replacing the monitor.
-5. Use **Cancel** to stop a running or scheduled automation.
-6. Use **Delete** to remove the automation.
-7. Open the detail view to inspect run history, report output, and the
-   planned-steps timeline.
-
-## Persistence and resume
-
-Automations are stored in the attached SQLite database `automations.db`, using
-the `automations`, `automation_runs`, and `subagents` tables. The scheduler
-resumes persisted automations across app restarts.
-
-## Cost attribution
-
-Check, action, and subagent AI runs go through the shared meta runner, so their
-usage folds into the existing cost accounting. Usage is attributed to the origin
-feature when one is present; otherwise it uses a stable `automation:<id>` key and
-is credited under **IDE AI**. See [Usage & cost](usage-and-cost.md).
-
-## API and MCP bridge
-
-The REST API under `/api` exposes:
-
-- `GET /automations`
-- `GET /automations/:id`
-- `POST /automations`
-- `POST /automations/:id/pause`
-- `POST /automations/:id/resume`
-- `POST /automations/:id/cancel`
-- `POST /automations/:id/run`
-- `DELETE /automations/:id`
-
-The local MCP server exposes automation tools to in-session AI:
-
-- `create_monitor`
-- `update_monitor_progress`
-- `set_planned_steps`
-- `register_subagent`
-- `update_subagent_progress`
-- `list_automations`
-
-Live updates are streamed to the UI as `automation.updated`,
-`automation.removed`, and `subagent.updated` events.
+REST under `/api`: `GET|POST /automations`, `GET|DELETE /automations/:id`, and
+`POST /automations/:id/{pause,resume,cancel,run,interval,progress,planned-steps,subagents}`,
+and `POST /subagents/:id/{progress,complete,fail}`.
+Live updates stream as `automation.updated`, `automation.removed` and
+`subagent.updated` events.
 
 ## Related
 
-- [Sessions](sessions.md) — in-session AI can create monitors through the MCP
-  bridge.
-- [MCP servers](mcp-servers.md) — how MCP tools are managed in the app.
+- [Console control](console-control.md) — the same MCP server's IDE tools.
 - [Usage & cost](usage-and-cost.md) — how automation AI usage is attributed.
 - [Architecture](../architecture.md#monitors--automations) — scheduler,
-  persistence, and data-flow internals.
+  persistence and data-flow internals.

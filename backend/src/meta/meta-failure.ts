@@ -6,7 +6,7 @@
 
 export type MetaFailureKind = 'auth' | 'access' | 'quota' | 'model' | 'network' | 'timeout' | 'process' | 'unknown';
 
-export interface MetaFailure {
+interface MetaFailure {
   kind: MetaFailureKind;
   /** The meaningful error line, without CLI banners and housekeeping noise. */
   summary: string;

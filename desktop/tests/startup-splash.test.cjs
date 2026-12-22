@@ -139,6 +139,9 @@ function bootstrapFixture({ dev = false, exists = true, port = Promise.resolve(4
     IS_DEV: dev, DEV_URL: 'http://localhost:5173', HOST: '127.0.0.1', BACKEND_ENTRY: 'backend/dist/main.js',
     fs: { existsSync: () => exists }, isBackendShutdownConfirmed: () => true,
     ensureBackendDependencies: () => calls.push('provision'),
+    reapPreviousRun: async (actualSplash) => { assert.equal(actualSplash, splash); calls.push('reap'); },
+    snapshotOwnedProcesses: () => calls.push('snapshot'),
+    startOwnedProcessMonitor: () => calls.push('monitor'),
     stablePort: { resolve: () => port }, startBackend: () => calls.push('spawn'),
     waitForBackend: () => backendReady, setAppOrigin: (url) => calls.push(url),
     releaseFailedUpdateGate() {},
@@ -163,10 +166,11 @@ test('production shows the splash before starting services and waits for actual 
   assert.deepEqual(f.calls, ['splash']);
   f.ready();
   await tick();
-  assert.deepEqual(f.calls, ['splash', 'initialize', 'starting', 'provision', 'spawn', 'connecting']);
+  // Leftovers of an earlier run are reaped before the port is claimed or a backend spawned.
+  assert.deepEqual(f.calls, ['splash', 'initialize', 'starting', 'provision', 'reap', 'spawn', 'snapshot', 'connecting']);
   backendReady();
   await boot;
-  assert.deepEqual(f.calls.slice(-4), ['interface', 'http://127.0.0.1:4319/', 'window', 'updater']);
+  assert.deepEqual(f.calls.slice(-5), ['monitor', 'interface', 'http://127.0.0.1:4319/', 'window', 'updater']);
 });
 
 test('development startup reuses services without creating a second backend', async () => {
@@ -175,6 +179,7 @@ test('development startup reuses services without creating a second backend', as
   f.ready();
   await boot;
   assert.equal(f.calls.includes('spawn'), false);
+  assert.equal(f.calls.includes('reap'), false);
   assert.equal(f.calls.includes('development'), true);
   assert.equal(f.calls.includes('http://localhost:5173'), true);
   const next = f.start();

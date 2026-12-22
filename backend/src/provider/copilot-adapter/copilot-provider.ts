@@ -29,7 +29,7 @@ import { createCopilotRestartScanner } from './copilot-restart-scanner.js';
 import { ValidationError } from '../../kernel/error-types.js';
 import { createCopilotMcpSupport } from './copilot-mcp-support.js';
 
-export interface CopilotAdapterDeps {
+interface CopilotAdapterDeps {
   spawner: ProcessSpawner;
   baseEnv: Record<string, string | undefined>;
   /**

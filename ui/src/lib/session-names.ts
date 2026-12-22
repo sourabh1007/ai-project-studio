@@ -15,7 +15,7 @@ export interface SessionNameStorage {
 /** Default key under which the id → custom-name map is persisted. */
 export const SESSION_NAMES_KEY = 'cw.session-names';
 
-export interface SessionNameStore {
+interface SessionNameStore {
   /** Returns the full map of session id → custom name. */
   all(): Record<string, string>;
   /** Sets a custom name; a blank/whitespace value clears it (reverts to default). */

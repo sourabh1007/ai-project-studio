@@ -29,8 +29,6 @@ const readinessCheckSchema = z.object({
   test: readinessRequirementSchema,
 });
 
-export type ReadinessCheckDefinition = z.infer<typeof readinessCheckSchema>;
-
 export const repoInsightsConfigSchema = z.object({
   /** Directories holding custom-agent definition files (scanned in order). */
   agentsDirectories: z.array(z.string().min(1)).min(1),

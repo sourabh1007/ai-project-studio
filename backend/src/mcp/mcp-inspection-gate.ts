@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ProcessAdmission } from '../kernel/process-admission.js';
 import type { McpToolInspection, McpToolInspector } from './mcp-contract.js';
 
-export interface McpInspectionGateDeps {
+interface McpInspectionGateDeps {
   inner: McpToolInspector;
   /** Shared AI-process admission: inspections count against the process cap and free-memory reserve. */
   admission: Pick<ProcessAdmission, 'acquireCold'>;

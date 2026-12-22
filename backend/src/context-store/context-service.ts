@@ -8,7 +8,7 @@ import type {
 } from './context-contract.js';
 import type { ContextStore } from './context-store-port.js';
 
-export interface ContextServiceDeps {
+interface ContextServiceDeps {
   store: ContextStore;
   clock: Clock;
   config: ContextConfig;

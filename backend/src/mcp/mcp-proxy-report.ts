@@ -6,7 +6,7 @@ import type { McpMeterSnapshot } from './mcp-proxy-meter.js';
  * estimates. Attribution (`featureId`/`sessionId`) is inherited from the CLI
  * process env, which the CLI forwards to MCP children.
  */
-export interface McpUsageReport {
+interface McpUsageReport {
   provider: string;
   server: string;
   featureId: string;

@@ -65,7 +65,7 @@ export type SessionEventMap = {
   };
 };
 
-export interface SessionLauncherDeps {
+interface SessionLauncherDeps {
   executionPolicy?: ProviderExecutionPolicy;
   physicalOwnership?: MetaOperationPhysicalRegistration;
   processAdmission?: ProcessAdmission;
@@ -96,7 +96,7 @@ export interface SessionLauncher {
   start(request: StartSessionRequest): Promise<LaunchedSession>;
 }
 
-export interface ManagedSessionLauncher extends SessionLauncher {
+interface ManagedSessionLauncher extends SessionLauncher {
   shutdown(): void;
   waitForIdle(timeoutMs: number): Promise<boolean>;
   quiesceSession(sessionId: string, timeoutMs: number): Promise<boolean>;

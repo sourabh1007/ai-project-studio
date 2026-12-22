@@ -1,240 +1,85 @@
-# Self-healing & future-proofing (design plan)
+# Self-healing
 
-> Status: **approved plan, not yet implemented.** This document captures the
-> agreed design for making AI Project Studio survive future GitHub Copilot /
-> Agency CLI changes without breaking. Build in the phases at the end.
+The IDE repairs environment problems and recoverable session failures itself
+where that is safe, and explains them when it is not. These mechanisms are
+separate and each is bounded; none replays uncertain work.
 
-## Goal
-
-Make the IDE resilient to *future* provider changes — a new usage command, a
-changed OTel/DB format, renamed columns, new CLI flags. When a format drifts the
-IDE must **detect it, repair itself via a metasession, persist the repair until
-the next failure, and show a Self-Healing history in Settings**. Any IDE-level
-error routes into the same diagnose → repair → persist loop (safe/idempotent
-actions only).
-
-### Locked decisions
-- **Heal autonomy:** automatic, but surface a non-blocking notice + history entry
-  (`auto_with_notice`).
-- **Hot-apply:** a validated heal takes effect immediately, no restart.
-- **Discovery metasession:** allowed (counts as IDE AI credits).
-- **IDE-error healing scope:** safe/idempotent allowlist only.
-- **Circuit breaker K = 3** consecutive failed heals → quarantine.
-- **Probe cadence:** on relevant events (session end, app start) + slow idle
-  backstop; lazy-escalate on an empty-where-rows-exist read.
-
-## What already exists (build on, don't duplicate)
-
-| Primitive | Location | Reused for |
+| Mechanism | Where | What it does |
 | --- | --- | --- |
-| Healer catalog (verify→heal→re-verify, streaming) | `backend/src/self-heal/`, `api/self-heal-controller.ts` | UI live-status pattern and controller-owned SSE route |
-| Session recovery ladder (analyze via metasession, restart) | `backend/src/self-recovery/` | coordinator shape, error matcher style |
-| Metasessions (headless AI turns, recorded + credited) | `backend/src/meta/`, `docs/metasessions.md` | discovery + remediation driver |
-| Health probes + report | `backend/src/health/` | capability-probe service shape, metrics surface |
-| **Persisted config overrides (SQLite)** | `backend/src/config/config-override-*`, `persistence/config-override-repo.ts` | durable descriptor storage ("permanent till next failure") |
-| Typed event bus | `backend/src/kernel/event-bus.ts` | `adaptation.*` events, hot-apply |
-| Cancellable background runner | `backend/src/kernel/background-work-runner.ts` | run heals off the HTTP path (AGENTS.md rule 8) |
-| MCP source/capability discovery | `mcp/mcp-category-service.ts`, `mcp/mcp-categories.ts`, `provider-contract.ts` (`McpSupport`) | source provenance and capability boundaries; do not infer native live reload |
+| **Healer catalog** | `backend/src/self-heal/` (`selfHeal` config) | Verify → heal → re-verify registered healers, streaming progress. |
+| **Session self-recovery** | `terminal/session-auto-retry.ts`, `self-recovery/` (`selfRecovery` config) | Escalates recoverable failures in live interactive sessions. |
+| **Terminal launch heal** | `terminal/terminal-launch-heal.ts` | Narrates and repairs failed PTY launches. |
+| **MCP connection heal** | `mcp/mcp-connection-heal.ts` | Retries, remediates and diagnoses failing MCP server connections. |
+| **Metasession recovery** | `meta/meta-recovery.ts` | Heals the warm pool; see [backend-modules.md](backend-modules.md#metasession-recovery). |
 
-## Core idea: descriptor-driven parsing, heal the descriptor
+## Healer catalog
 
-The format-fragile surfaces are hardcoded today and fail silently. Replace the
-literals with a small declarative **descriptor** (column/field map, command
-template). Defaults = today's literals (zero behavior change when healthy).
-Self-healing = regenerate a descriptor, **validate it against live data**, and
-persist it as a config override.
+`self-heal/self-heal-service.ts` runs a `Healer` (`self-heal-contract.ts`):
+`verify()` first (skip when already resolved), then `heal(log)`, then
+`verify()` again. It never throws; failures are `error` events. Phases are
+`idle`, `checking`, `healing`, `done`, `error`; strategies are `install`,
+`config` or `metasession`.
 
-### Three capabilities (not many)
+Healers registered in `main.ts`:
 
-| Capability | Backs | Today's code | Current failure mode |
-| --- | --- | --- | --- |
-| `cli-store` | usage **and** history (same `session-store.db`) | `cli-usage-store`, `cli-session-store`, `copilot-history-db.ts` | silent `[]` on schema drift → **data loss, no alarm** |
-| `cli-otel` | proposed fallback OTel JSONL capability | provider-owned telemetry readers (not `usage/cli-usage-tailer.ts`, which consumes normalized provider usage pages) | format drift can leave telemetry unavailable |
-| `provider-cmd` | launch command, flags, model list | `provider/copilot-adapter/` | wrong flags → launch/usage break |
+| Id | Strategy | Fix |
+| --- | --- | --- |
+| `github-cli` | `install` | Installs GitHub CLI with the platform plan from `self-heal/gh-install.ts` (`selfHeal.wingetExecutable` `winget`, `selfHeal.brewExecutable` `brew`). |
+| `assistant-model` | `config` | Auto-selects an available model when no AI model is configured. |
 
-`cli-store` is the dominant target: usage *and* history read the **same DB**, so
-**one descriptor heals both**. Descriptors key on `providerId` (Copilot/Agency
-independent).
+API: `GET /self-heal` (catalog, `api/self-heal-controller.ts`) and
+`GET /self-heal/:target/run` (SSE stream, wired in `main.ts`, bounded by the
+`sse` namespace).
 
-### Descriptor (validated value object)
+To add a healer: implement `Healer` with an idempotent `verify`, keep the fix
+in a pure plan/helper with tests, and add it to `createSelfHealService({ healers })`.
 
-```
-CliStoreDescriptor {
-  version; providerId; schemaHash;      // schemaHash = live schema it validated against
-  tables:  { usage; turns; checkpoints; sessions };
-  columns: { sessionId; turnIndex; totalNanoAiu; model; createdAt;
-             userMessage; assistantResponse; ... };
-}
-```
+## Session self-recovery
 
-Queries are built from **fixed parameterized templates** using the column map —
-never model-emitted SQL. Stored as a `config-override` patch (SQLite-persisted).
+`terminal/session-auto-retry.ts` detects recoverable failures in interactive
+output (transient upstream errors; `self-recovery/recoverable-error.ts` adds
+corrupted-conversation `400 Bad Request` and slow MCP handshakes). When
+in-session retries are exhausted, `self-recovery-coordinator.ts` optionally asks
+a metasession for a diagnosis (`useMetaAnalysis`), then restarts the session as
+a last resort, and reports to the status bar only if the restart cannot run.
 
-### Hot-apply mechanism
+`selfRecovery` defaults: `enabled` true, `maxRestartCycles` 1 (0–5, reset by
+fresh user activity), `useMetaAnalysis` true.
 
-Config overrides are restart-gated, so descriptors flow through a live
-`DescriptorRegistry` (injected into the fragile adapters), not startup config.
-Heal path: persist override → `bus.emit('adaptation.descriptor.updated')` →
-registry reloads → adapters pick it up on their next query (they already re-open
-the DB read-only per call). No restart, no reconnect.
+Rule: automatic re-submission requires a provider-confirmed replay-safe
+request; current providers supply none, so the user gets manual retry guidance.
+`selfRecovery.enabled` never grants replay permission (see
+[terminal transport](backend-modules.md#terminal-transport-and-recovery)).
 
-## Drift detection (won't cry wolf)
+## Terminal launch heal
 
-Pure `capability-probe-service.ts` (bounded, never-throws; mirrors
-`health-report-service.ts`). Rules:
+When the CLI cannot spawn — usually because the session's working directory was
+deleted (Windows node-pty "error code: 267") — the terminal narrates
+"Self-healing…", recreates the missing directory when that is the cause, and
+otherwise asks a metasession to explain the failure before showing a clear
+final message. Logic is pure over injected filesystem/launch/diagnosis ports.
 
-1. **Structural check first:** every descriptor-referenced table/column must
-   exist (`PRAGMA table_info`, `sqlite_master`). A missing/renamed column is
-   deterministic drift — catches the most likely future break.
-2. **Positive source, empty parse = drift:** store has rows + tables exist, but
-   descriptor-mapped query returns 0 → drift, not idle.
-3. **Two-strike + debounce:** must reproduce across N consecutive probes before
-   acting. Kills transient WAL-lock races.
-4. **Never heal a legitimately empty store:** fresh install (structural pass,
-   0 rows) = healthy.
+## MCP connection heal
 
-## Heal loop (bounded, validated, reversible)
+`mcp-service.ts` probes a server through `healMcpConnection`: bounded retries,
+then optional agentic remediation (following the fix the error prescribes) with
+a re-probe, then a short AI diagnosis if it still fails. Probes go through the
+shared inspection gate and process admission.
 
-`adaptation-coordinator.ts` — pure orchestrator (shape of
-`self-recovery-coordinator.ts`):
+## Not implemented
 
-```
-drift confirmed
-  → DISCOVER   (metasession, noTools): ask the CLI where its store is + schema +
-               how it now reports usage. The IDE also reads live schema itself.
-  → SYNTHESIZE candidate descriptor: map LIVE schema → slots; model answer is a
-               hint, live PRAGMA is the authority.
-  → VALIDATE   against sampled live rows: must parse to plausible, non-zero,
-               type-correct values. CODE decides, not the model.
-  → PERSIST    override + emit descriptor.updated (hot-apply).
-  → VERIFY     re-run probe; stable success → done, else rollback to previous.
-```
+There is no automatic detection or repair of provider format drift (changed CLI
+usage/history database schemas, telemetry formats or flags). A schema change in
+a provider store can therefore leave usage or history unavailable. If you build
+this, follow these rules:
 
-**Trust boundary:** the metasession only *informs*; a candidate is adopted only
-if it passes code validation against live data. A hallucinated/injected column
-simply fails validation and is discarded — it can never corrupt reads.
-
-CLI output is **untrusted input** (prompt-injection containment: delimited,
-`noTools` discovery, never execute model-emitted SQL/commands).
-
-## Loop prevention (nine guards — the IDE must never thrash)
-
-Per-capability state machine:
-`HEALTHY → SUSPECTED → HEALING → VERIFYING → (HEALTHY | COOLDOWN) → QUARANTINED`.
-
-1. **Two-strike + debounce** before any heal.
-2. **Single-flight per capability** + global concurrency cap (serial heals);
-   probe skips while healing.
-3. **No-op gate:** candidate == current descriptor → abort.
-4. **Stable-success exit:** reverify must pass N consecutive probes before
-   HEALED / breaker reset; otherwise rollback.
-5. **Flap detection:** oscillating descriptor hashes (A→B→A) → QUARANTINED, keep
-   last-known-good.
-6. **Circuit breaker + backoff:** K=3 failures → QUARANTINED (manual only).
-7. **Reentrancy firewall:** all self-heal operations are tagged
-   (`purpose:'self-heal'`); the `adaptation.error.caught` hook **ignores
-   tagged-origin errors** — a failing discovery metasession or heal action can
-   never re-enter the loop. Structurally breaks "healing the healer."
-8. **Error-heal recursion depth 0 + signature dedup.**
-9. **Global kill switch:** one flag disables auto-healing; probes still report,
-   last-known-good stays in force.
-
-**Invariant:** always fall back to a persisted, validated, last-known-good
-descriptor; auto-healing only makes bounded, debounced, validated, single-flight
-forward attempts.
-
-## Generic IDE-error healing (safe/idempotent only)
-
-- New `adaptation.error.caught` bus event; thin forwarders in `api/` error
-  middleware and `background-work-runner` classify errors (extend
-  `self-recovery/recoverable-error.ts` matcher style).
-- Diagnose + remediate metasession (reuse MCP-heal template), but remediation is
-  gated by an **explicit allowlist**: verify a command resolves, create a missing
-  directory, re-point a discovered path, install a named missing package, reset a
-  corrupt cache file. **Denylist:** delete user data, mutate unrelated config,
-  destructive/long ops. Model output never runs a destructive op — code gates
-  which actions execute.
-- Every attempt (including diagnose-only) → `adaptation_event` row.
-
-## Default-vs-learned precedence (upgrade reconciliation)
-
-- Stamp each learned override with the CLI version / schema-hash it validated
-  against.
-- On startup, if live schema-hash ≠ stamp, **re-validate the override against
-  live data**; on failure, discard it and fall back to the (possibly newer)
-  shipped default, then let the probe/heal loop run.
-- A shipped default wins when a learned override no longer validates — an IDE
-  upgrade can "unstick" a bad learned state.
-
-## Graceful degradation
-
-Honor the "unknown AIC is not zero" convention (agents.md): if `cli-store` is
-drifted + unhealed, usage/credits render **"unavailable"**, never a misleading
-`0`. App stays usable on last-known-good; Settings flags "usage may be incomplete
-while adapting." No feature hard-breaks on drift.
-
-## Persistence · API · UI
-
-- **Schema** (`persistence/db/schema.ts`) + **`persistence/adaptation-repo.ts`**:
-  `adaptation_event(id, capability, providerId, trigger, phase, diagnosis,
-  before_descriptor, after_descriptor, validated, outcome, created_at)` — one row
-  per step = the Settings timeline feed. Mirror `ide-usage-repo.ts`.
-- **API** (`api/routes.ts` + controller): `GET /adaptation/status`,
-  `GET /adaptation/history` (paginated), `POST /adaptation/:capability/heal`
-  (manual, SSE — reuse `self-heal/:target/run` in `api/self-heal-controller.ts`).
-- **UI** `ui/src/features/settings/self-healing-section.tsx` in the existing
-  **System** tab (beside `HealthSection` in `settings-view.tsx`):
-  - per-capability chips: Healthy / Watching / Healing… / Needs attention
-    (reuse `HealthSection` visual language);
-  - live heal phases over SSE (Detecting → Discovering → Validating → Applying →
-    Verifying);
-  - `auto_with_notice`: non-blocking toast on auto-heal, linking to the timeline;
-  - timeline rows expand to trigger → diagnosis → **before/after descriptor
-    diff** → validation sample → outcome → credit cost;
-  - manual controls: "Check & heal now", "Roll back this heal", "Retry"/"Dismiss"
-    for quarantined;
-  - **redaction** via `config-redactor` so no secrets/paths leak;
-  - accessible timeline + healthy empty state.
-
-## Telemetry
-
-- **Source of truth:** `adaptation_event` table (also the UI feed) — one write
-  path.
-- **Metrics in the health report** (`GET /system-health`): per capability probe
-  pass/fail counts, consecutive-fail streak, last-heal outcome, time-since-heal,
-  circuit state.
-- **Credits, no new bucket:** discovery/remediation metasessions run
-  `scope:'internal'` → already credited under **IDE AI** (`metasessions.md`),
-  recorded in `usage.meta_operations`; timeline surfaces per-heal cost.
-- **Structured logs** via `kernel/logger.ts` at each transition.
-- **Live SSE** via `adaptation.*` events (consistent with `api/usage-stream.ts`).
-- **Never a failure source:** all recording best-effort/never-throws; a failed
-  `adaptation_event` write logs and drops, never aborts a heal or re-enters the
-  loop.
-
-## Config trio (`adaptation/config.ts`, `ADAPTATION_NAMESPACE`)
-
-`enabled` (kill switch), `autoApply` (true), `probeIdleIntervalMs` (1800000),
-`driftStrikes` (2), `circuitFailureThreshold` (**3**), `backoffMs`,
-`maxHealsPerDay`, `discoveryMetasession` (true), `stableSuccessProbes` (2),
-`errorHealAllowlist`. Registered in `main.ts` like every other trio.
-
-## Testing / coverage (100% backend gate)
-
-Pure & fully unit-testable with fake metasession + fake store, exercising every
-branch: drift, false-alarm debounce, validation-reject, rollback, flap→quarantine,
-circuit-breaker (K=3), no-op gate, reentrancy firewall, idempotent-allowlist deny,
-upgrade reconciliation. Only thin IO (raw PRAGMA/`sqlite_master` reader, SSE
-wiring) goes on the `vitest.config.ts` `exclude` list. UI keeps its `.test.tsx`
-suite (only `src/lib/**` is coverage-gated).
-
-## Phasing (each independently shippable; each ends green on `npm run build` +
-backend + UI coverage gates)
-
-1. **`cli-store` descriptor + registry + probe + heal loop + `adaptation_event`
-   + Settings timeline + hot-apply.** Highest value (kills silent usage/history
-   data-loss); proves the whole loop end-to-end.
-2. **`cli-otel` descriptor + probe + heal.**
-3. **`provider-cmd` generic `selfCheck()` capability on `IAIProvider`** (per
-   `docs/adding-a-provider.md`; no `if (tool === …)`).
-4. **Generic IDE-error → coordinator hook (safe/idempotent allowlist).**
+- Keep the core provider-agnostic: key any learned descriptor by provider and
+  expose checks through optional `IAIProvider` capabilities.
+- Model output is untrusted. Adopt a repair only after code validates it
+  against live data; never execute model-emitted SQL or commands.
+- Run probes and repairs in bounded background workers, single-flight per
+  capability, with debounce, a circuit breaker and a global off switch; tag
+  self-heal operations so their own failures never re-enter the loop.
+- Show unavailable usage as unavailable, never as `0`.
+- Persist through config overrides and record every attempt; keep 100% backend
+  coverage with IO-only adapters excluded.

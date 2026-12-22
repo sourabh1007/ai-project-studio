@@ -65,7 +65,7 @@ interface AdoRepository {
   isDisabled?: boolean | null;
 }
 
-export interface AzureRepoLocation {
+interface AzureRepoLocation {
   org: string | null;
   project: string | null;
   repo: string | null;

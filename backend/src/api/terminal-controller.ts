@@ -25,7 +25,7 @@ const createTerminalSessionSchema = z.object({
   prompt: z.string().min(1).optional(),
 });
 
-export interface TerminalControllerDeps {
+interface TerminalControllerDeps {
   resolver: ProviderResolver;
   factory: SessionFactory;
   sessions: SessionRepo;

@@ -124,6 +124,9 @@
   --motion-press: 120ms;
   --motion-hover: 150ms;
   --motion-side-panel: 250ms;
+  /* Usage charts: lines/areas wipe in; bars grow from their start edge. */
+  --motion-chart-reveal: 900ms;
+  --motion-bar-grow: 600ms;
 
   /* Floating surfaces (dialogs, menus, toasts) are a step rounder than dense
      controls and follow the corner-radius preference. */

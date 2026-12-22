@@ -2,7 +2,7 @@ import { ValidationError } from '../kernel/error-types.js';
 import type { BugBashService } from '../bug-bash/bug-bash-contract.js';
 import type { Route } from './http-contract.js';
 
-export interface BugBashControllerDeps {
+interface BugBashControllerDeps {
   bugBash: BugBashService;
 }
 

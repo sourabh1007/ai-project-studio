@@ -8,14 +8,14 @@
  * `/health`, timed out). Results are reused for `ttlMs`; PATH changes still take
  * effect immediately because resolution keys on the full candidate path.
  */
-export interface TtlMemoDeps {
+interface TtlMemoDeps {
   now: () => number;
   ttlMs: number;
   /** Oldest entries are dropped beyond this many keys. */
   maxEntries?: number;
 }
 
-export interface TtlMemo<T> {
+interface TtlMemo<T> {
   (key: string): T;
   /** Forget every result, e.g. right after a CLI was installed. */
   clear(): void;

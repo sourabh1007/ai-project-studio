@@ -6,10 +6,10 @@ import { copilotBootstrapConfigSchema, copilotBootstrapDefaults } from './config
 import { boundedProcess, boundedVersion } from '../tools/bounded-execution.js';
 
 /** Lifecycle of a background "keep Copilot up to date" upgrade run. */
-export type CopilotUpgradePhase = 'idle' | 'upgrading' | 'done' | 'error';
+type CopilotUpgradePhase = 'idle' | 'upgrading' | 'done' | 'error';
 
 /** Current state of the auto-upgrade, surfaced to the UI via Copilot status. */
-export interface CopilotUpgradeState {
+interface CopilotUpgradeState {
   phase: CopilotUpgradePhase;
   /** Populated on `error`; a short human-readable reason. */
   message?: string;
@@ -22,7 +22,7 @@ export interface CopilotUpgradeState {
 }
 
 /** Whether the Copilot CLI is currently installed (+ optional upgrade state). */
-export interface CopilotStatus {
+interface CopilotStatus {
   installed: boolean;
   upgrade?: CopilotUpgradeState;
 }
@@ -34,7 +34,7 @@ export type CopilotInstallEvent =
   | { kind: 'done' }
   | { kind: 'error'; message: string };
 
-export interface CopilotBootstrapDeps {
+interface CopilotBootstrapDeps {
   installConfig?: () => CopilotBootstrapConfig;
   platform: NodeJS.Platform;
   detect: CopilotDetector;
@@ -49,7 +49,7 @@ export interface CopilotBootstrapDeps {
   readVersion?: () => Promise<string | null>;
 }
 
-export interface CopilotBootstrapper {
+interface CopilotBootstrapper {
   /** Reports whether Copilot is installed right now. */
   status(): CopilotStatus;
   /** Current auto-upgrade phase, for status polling by the UI. */

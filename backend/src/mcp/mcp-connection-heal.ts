@@ -6,7 +6,7 @@ export type McpProbeOutcome =
   | { kind: 'auth-required'; authUrl: string | null; message: string | null }
   | { kind: 'error'; message: string | null; output: string[] };
 
-export interface McpHealDeps {
+interface McpHealDeps {
   /** Runs one live probe of the server. Re-invoked on each retry. */
   probe: () => Promise<McpProbeOutcome>;
   /**
@@ -29,7 +29,7 @@ export interface McpHealDeps {
   retries?: number;
 }
 
-export interface McpHealResult {
+interface McpHealResult {
   /** The final probe outcome after any self-heal retries. */
   outcome: McpProbeOutcome;
   /** The ordered steps that were attempted; empty when the first probe worked. */

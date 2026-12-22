@@ -1,6 +1,6 @@
 {
   "name": "@ai-project-studio/backend",
-  "version": "0.21.1",
+  "version": "0.22.0",
   "private": true,
   "type": "module",
   "main": "dist/main.js",
@@ -23,7 +23,6 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
-    "chokidar": "^4.0.3",
     "express": "^4.21.2",
     "mammoth": "^1.13.0",
     "node-pty": "^1.1.0",

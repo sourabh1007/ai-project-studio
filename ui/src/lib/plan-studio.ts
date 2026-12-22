@@ -24,7 +24,7 @@ export function consolePreview(transcript: string, maxLines = 60): string[] {
   return lines.slice(-maxLines);
 }
 
-export interface LivePlanTiming {
+interface LivePlanTiming {
   /** Console text length now and at the last plan update (null = never planned). */
   length: number;
   plannedLength: number | null;
@@ -50,7 +50,7 @@ export function shouldRefreshLivePlan(timing: LivePlanTiming): boolean {
   return timing.plannedLength === null || Math.abs(timing.length - timing.plannedLength) >= minDelta;
 }
 
-export type PlanSegment = { kind: 'markdown'; text: string } | { kind: 'mermaid'; code: string };
+type PlanSegment = { kind: 'markdown'; text: string } | { kind: 'mermaid'; code: string };
 
 /** Splits markdown into prose and ```mermaid blocks so diagrams render as SVG. */
 export function splitMermaid(markdown: string): PlanSegment[] {
@@ -71,7 +71,7 @@ export function splitMermaid(markdown: string): PlanSegment[] {
 
 const yamlString = (value: string): string => JSON.stringify(value.replace(/\s+/g, ' ').trim());
 
-export interface AgentReadyPlanInput {
+interface AgentReadyPlanInput {
   title: string;
   summary?: string | null;
   problem?: string | null;

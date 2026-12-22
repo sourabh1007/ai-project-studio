@@ -1,7 +1,7 @@
 import type { ConnectionState } from './connection-status.js';
 import type { ResourceSnapshot } from './types.js';
 
-export interface ResourceStatusView {
+interface ResourceStatusView {
   state: 'normal' | 'pressure' | 'unknown';
   label: string;
   detail: string;

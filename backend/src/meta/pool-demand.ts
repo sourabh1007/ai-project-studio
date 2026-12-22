@@ -10,7 +10,7 @@
  * that window (clamped to `[1, maxSize]`), i.e. the smallest warm size that
  * would have served every request warm during the busiest recent moment.
  */
-export interface DemandTrackerConfig {
+interface DemandTrackerConfig {
   /** Clock for sample timestamps. */
   now: () => number;
   /** Rolling window (ms) over which peak demand is measured. */

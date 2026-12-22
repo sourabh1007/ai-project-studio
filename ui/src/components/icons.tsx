@@ -38,7 +38,6 @@ import {
   FolderGit2,
   FolderInput,
   GitBranch,
-  GitCompareArrows,
   GitPullRequest,
   Workflow,
   Boxes,
@@ -97,7 +96,6 @@ import {
   Strikethrough,
   Sun,
   Tag,
-  Timer,
   Terminal,
   Trash2,
   Type,
@@ -167,7 +165,6 @@ export const CollapseRightPanelIcon = makeIcon(PanelRightClose);
 export const SplitViewIcon = makeIcon(Columns2);
 export const UnifiedViewIcon = makeIcon(Rows2);
 export const BranchIcon = makeIcon(GitBranch);
-export const CompareIcon = makeIcon(GitCompareArrows);
 export const ChangesIcon = makeIcon(FileDiff);
 export const UndoIcon = makeIcon(Undo2);
 export const ExternalLinkIcon = makeIcon(ExternalLink);
@@ -216,7 +213,6 @@ export const UsageIcon = makeIcon(Coins);
 export const ArrowUpIcon = makeIcon(ArrowUp);
 export const ArrowDownIcon = makeIcon(ArrowDown);
 export const ActivityIcon = makeIcon(Activity);
-export const TimeIcon = makeIcon(Timer);
 export const HistoryIcon = makeIcon(History);
 export const SummaryIcon = makeIcon(ScrollText);
 export const FileIcon = makeIcon(FileText);

@@ -103,7 +103,7 @@ export function PlannerTrackingControl({ onUpdated }: { onUpdated: () => void })
       <div ref={popover} className="planner-tracking-popover" data-state={state}>
       <header className="planner-tracking-heading">
         <span className="planner-tracking-emblem"><AutomationIcon size={20} /></span>
-        <div><strong>Work tracking</strong><span>Incremental Planner updates</span></div>
+        <div><strong>Work tracking</strong><span>Incremental Task Tracker updates</span></div>
         <span className="planner-tracking-badge">{state === 'running' ? 'Running' : state === 'error' ? 'Attention' : state === 'paused' ? 'Paused' : state === 'loading' ? 'Connecting' : 'Enabled'}</span>
       </header>
       <div className="planner-tracking-status" role="status">
@@ -137,7 +137,7 @@ export function PlannerTrackingControl({ onUpdated }: { onUpdated: () => void })
       <p className="planner-tracking-note">One workspace is checked per pass. Discovery may reorder the queue. Unchanged evidence skips AI.</p>
       <details className="planner-tracking-help">
         <summary>How tracking works</summary>
-        <p>Prompts and recorded agent activity become Planner tasks incrementally, using your configured background AI provider and model.</p>
+        <p>Prompts and recorded agent activity become Task Tracker tasks incrementally, using your configured background AI provider and model.</p>
         <p>Manual edits are preserved. Deleted tracked tasks stay deleted. Evidence is available from the AI icon beside each tracked task.</p>
         <p>Completion is reported by the assistant or agent, not independently verified. Prepared skills are distinguished from recorded invocations. Unavailable skill activity is not inferred.</p>
       </details>
@@ -212,8 +212,12 @@ function EvidenceDialog({ taskId, onClose }: { taskId: string; onClose: () => vo
     {evidence.loading && <p role="status">Loading evidence...</p>}
     {!evidence.loading && !evidence.error && !evidence.data && <p>No recorded tracking evidence.</p>}
     {evidence.data && <>
-      <p>{evidence.data.completion === 'reported-complete' ? 'Reported complete, not independently verified.' : 'Requested or ongoing work.'} Your task status may have been manually changed.</p>
-      <p>Skill preparation or injection is not proof of invocation. Only recorded activity is shown.</p>
+      {evidence.data.evidence.length > 0 && evidence.data.evidence.every((item) => item.kind === 'meeting')
+        ? <p>Teams meeting involvement. Measured values come from attendance reports or transcripts; estimated values come from M365 Copilot or the scheduled length.</p>
+        : <>
+          <p>{evidence.data.completion === 'reported-complete' ? 'Reported complete, not independently verified.' : 'Requested or ongoing work.'} Your task status may have been manually changed.</p>
+          <p>Skill preparation or injection is not proof of invocation. Only recorded activity is shown.</p>
+        </>}
       {evidence.data.evidence.map((item) => <details key={item.id}>
         <summary>{item.kind}: {item.label}</summary>
         <p>{item.at || 'Time unavailable'}{item.sessionId ? ` | Session ${item.sessionId}` : ''}{item.truncated ? ' | Excerpt only' : ''}</p>

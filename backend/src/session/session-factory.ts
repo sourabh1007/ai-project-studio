@@ -8,7 +8,7 @@ import type {
   SessionScope,
 } from './session-contract.js';
 
-export interface SessionFactoryDeps {
+interface SessionFactoryDeps {
   ids: IdGenerator;
   clock: Clock;
   config: SessionConfig;

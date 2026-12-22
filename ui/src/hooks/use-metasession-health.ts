@@ -6,7 +6,7 @@ import { notify } from '../lib/toasts.js';
 import type { MetaHealth } from '../lib/types.js';
 
 /** How often the shared metasession health is refreshed while anything shows it. */
-export const HEALTH_POLL_MS = 15_000;
+const HEALTH_POLL_MS = 15_000;
 
 interface Snapshot {
   health?: MetaHealth;

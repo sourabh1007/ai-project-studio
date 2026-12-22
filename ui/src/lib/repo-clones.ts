@@ -3,7 +3,7 @@ import type { ToastInput } from './toasts.js';
 
 /** localStorage key for the folder new clones are created under. */
 export const CLONE_PARENT_STORAGE_KEY = 'studio.cloneParentFolder';
-export const CLONE_POLL_MS = 2000;
+const CLONE_POLL_MS = 2000;
 /** Consecutive failed status checks before the tracker gives up. */
 const MAX_POLL_FAILURES = 5;
 

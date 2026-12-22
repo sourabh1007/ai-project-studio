@@ -9,7 +9,7 @@
  * callbacks so they can all be disposed at once — from the gesture's natural end
  * AND from an unmount effect — making double-dispose a safe no-op.
  */
-export interface Disposer {
+interface Disposer {
   /** Register a teardown callback to run on the next {@link Disposer.dispose}. */
   add(teardown: () => void): void;
   /**

@@ -2,7 +2,7 @@ import { ValidationError } from '../kernel/error-types.js';
 import type { WorktreeService } from '../worktrees/worktree-contract.js';
 import type { Route } from './http-contract.js';
 
-export interface WorktreeControllerDeps {
+interface WorktreeControllerDeps {
   worktrees: WorktreeService;
 }
 

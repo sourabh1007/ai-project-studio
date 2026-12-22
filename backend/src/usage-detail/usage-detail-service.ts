@@ -28,7 +28,7 @@ export interface UsageDetailReader {
   pageByRepo(repoId: string, query: UsageDetailPageQuery): StoredUsage[];
 }
 
-export interface UsageDetailDeps {
+interface UsageDetailDeps {
   usage: Pick<UsageRepo, 'listBySession'>;
   reader: UsageDetailReader;
   config: UsageDetailConfig;

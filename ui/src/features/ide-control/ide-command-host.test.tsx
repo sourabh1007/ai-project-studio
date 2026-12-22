@@ -113,7 +113,7 @@ it('shows notifications, and runs reviews, planner tasks and pool resizes', asyn
   expect(api.getFeature).toHaveBeenLastCalledWith('f3');
   expect((await outcome(send('start_review', {}, { origin: { sessionId: null, featureId: null } }))).status).toBe('failed');
   expect(await outcome(send('create_planner_task', { title: 'Ship it', description: 'Today' })))
-    .toEqual({ status: 'done', message: 'Added "Ship it" to the Planner.', data: { id: 't1' } });
+    .toEqual({ status: 'done', message: 'Added "Ship it" to the Task Tracker.', data: { id: 't1' } });
   expect(api.createPlannerTask).toHaveBeenLastCalledWith({ title: 'Ship it', notes: 'Today' });
   await outcome(send('create_planner_task', { title: 'Ship it' }));
   expect(api.createPlannerTask).toHaveBeenLastCalledWith({ title: 'Ship it' });
@@ -127,8 +127,8 @@ it('shows notifications, and runs reviews, planner tasks and pool resizes', asyn
 
 it('waits for the user before commands that need approval', async () => {
   const { api, outcome } = setup({ completeIdeCommand: vi.fn().mockRejectedValue(new Error('offline')) } as Partial<ApiClient>);
-  const review = send('create_planner_task', { title: 'Ship it' }, { requiresApproval: true, title: 'Create a Planner task' });
-  expect(screen.getByText('Create a Planner task (title: Ship it)')).toBeVisible();
+  const review = send('create_planner_task', { title: 'Ship it' }, { requiresApproval: true, title: 'Create a Task Tracker task' });
+  expect(screen.getByText('Create a Task Tracker task (title: Ship it)')).toBeVisible();
   expect(api.createPlannerTask).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: /Allow/ }));
   expect((await outcome(review)).status).toBe('done');

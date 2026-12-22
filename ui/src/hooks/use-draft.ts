@@ -8,7 +8,7 @@ import {
   type Draft,
 } from '../lib/draft-store.js';
 
-export interface DraftController {
+interface DraftController {
   /** The current editor text (draft if one was restored, else the base). */
   value: string;
   /** Update the working text; persists a draft locally unless it equals base. */

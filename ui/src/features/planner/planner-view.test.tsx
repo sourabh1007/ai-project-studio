@@ -91,6 +91,41 @@ beforeEach(() => {
 });
 
 describe('PlannerView', () => {
+  it('switches between tasks and meetings and opens a meeting task on its day', async () => {
+    const day = addDays(todayIso(), -3);
+    const meetingsApi = {
+      meetingsStatus: vi.fn().mockResolvedValue({
+        enabled: true, available: true, unavailableReason: null, running: false, phase: 'idle', syncRequested: false,
+        lastSyncAt: null, nextSyncAt: null, retryAt: null, lastError: null, importing: false,
+        progress: { meetings: 1, attended: 1, probesPending: 0, daysPending: 0, summariesPending: 0 }, lookbackDays: 30, workiqEnabled: true, summaryEnabled: true,
+      }),
+      meetingStats: vi.fn().mockResolvedValue({ from: day, to: day, granularity: 'day', buckets: [], topics: [], totals: {
+        meetingsAttended: 1, meetingsUnknown: 0, meetingsOrganized: 0, attendedMinutes: { measured: 0, estimated: 30 },
+        talkSeconds: { measured: 0, estimated: 0 }, talkMeetings: { measured: 0, estimated: 0 }, talkShare: null, talkShareMeetings: 0 } }),
+      listMeetings: vi.fn().mockResolvedValue([{ id: 'm', subject: 'Design sync', start: `${day}T09:00:00.000Z`, end: `${day}T09:30:00.000Z`, day,
+        scheduledMinutes: 30, isOrganizer: false, organizerName: null, attendance: 'attended', attendanceSource: 'workiq', attendanceConfidence: 'estimated',
+        attendedMinutes: { value: 30, confidence: 'estimated', source: 'calendar' }, talkSeconds: null, talkShare: null, turns: null, speakers: null,
+        meetingSpeechSeconds: null, speakerIdentified: null, topics: { items: [], source: null }, contributions: { items: [], source: null },
+        actionItems: { items: [], source: null }, evidence: ['calendar'], task: { id: 't1', date: day } }]),
+    };
+    const api = client(meetingsApi as unknown as Partial<ApiClient>);
+    renderView(api);
+    expect(await screen.findByText('Today')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Tasks' }));
+    expect(screen.getByRole('tab', { name: 'Tasks' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Meetings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open task' }));
+    expect(await screen.findByRole('tab', { name: 'Tasks', selected: true })).toBeVisible();
+    expect(screen.getByDisplayValue(day)).toBeInTheDocument();
+    expect(api.listPlannerTasks).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('tab', { name: 'Meetings' }));
+    expect(await screen.findByText('Design sync')).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Meetings' }));
+    expect(screen.getByRole('tab', { name: 'Meetings' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Tasks' }));
+    expect(await screen.findByRole('combobox', { name: 'New task' })).toBeVisible();
+  });
+
   it('hides unavailable AI planning and review while keeping task editing and sessions usable', async () => {
     const api = client({
       getProviderBootstrap: vi.fn().mockResolvedValue({
@@ -285,11 +320,11 @@ describe('PlannerView', () => {
       expect(within(dialog).getByRole('status')).toHaveTextContent('2023-12-25 through 2023-12-31 · 2 tracked tasks.');
       fireEvent.click(within(dialog).getByRole('button', { name: 'Download JSON' }));
       expect(JSON.parse(await read(blobs[0])).map((entry: PlannerTask) => entry.id)).toEqual(['monday', 'sunday']);
-      expect(filenames[0]).toBe('planner-tracked-work-2023-12-25-to-2023-12-31.json');
+      expect(filenames[0]).toBe('task-tracker-tracked-work-2023-12-25-to-2023-12-31.json');
       fireEvent.change(within(dialog).getByLabelText('Export period'), { target: { value: 'year' } });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Download Markdown' }));
       expect(await read(blobs[1])).toContain('  Implemented and checked.');
-      expect(filenames[1]).toBe('planner-tracked-work-2023.md');
+      expect(filenames[1]).toBe('task-tracker-tracked-work-2023.md');
       fireEvent.change(within(dialog).getByLabelText('Reference date'), { target: { value: '1999-01-01' } });
       expect(within(dialog).getByText(/No tracked work in this period/)).toBeInTheDocument();
       expect(within(dialog).getByRole('button', { name: 'Download CSV' })).toBeDisabled();
@@ -1130,7 +1165,7 @@ describe('PlannerView launch and import edge cases', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'GitHub Issues' }));
     fireEvent.click(await screen.findByText('Imported issue'));
     const loads = vi.mocked(api.listPlannerTasks).mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Add 1 to Planner' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 to Task Tracker' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Import tasks' })).toBeNull());
     expect(api.createPlannerTask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Imported issue' }));
     await waitFor(() => expect(vi.mocked(api.listPlannerTasks).mock.calls.length).toBeGreaterThan(loads));

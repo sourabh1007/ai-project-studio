@@ -60,7 +60,7 @@ export interface ProcessAdmission {
   recheckMemory(): void;
 }
 
-export interface ProcessAdmissionDeps {
+interface ProcessAdmissionDeps {
   /** Measured free system memory in MB; null when it cannot be read (admits). */
   freeMemoryMb?: () => number | null;
   now?: () => number;

@@ -1,7 +1,7 @@
 import type { SessionFilesStore } from '../session-files/session-files-contract.js';
 import type { Route } from './http-contract.js';
 
-export interface SessionFilesControllerDeps {
+interface SessionFilesControllerDeps {
   sessionFiles: Pick<SessionFilesStore, 'list'>;
 }
 

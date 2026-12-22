@@ -71,7 +71,6 @@ function isClipboardText(value) {
 }
 
 module.exports = {
-  MAX_STRING_LENGTH,
   MAX_CLIPBOARD_LENGTH,
   isBoundedString,
   isThemeMode,

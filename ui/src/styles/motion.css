@@ -742,3 +742,114 @@ textarea.input:focus {
     display: none;
   }
 }
+
+/* ── Usage charts ─────────────────────────────────────────────────────── */
+
+/* Bars grow from their start edge on mount and glide to new values. Only
+   transform animates; the static scale is the final value, so the global
+   reduced-motion rules simply show it. */
+.usage-bar-fill {
+  transition: transform var(--motion-bar-grow) var(--ease-enter);
+  animation: usage-bar-grow var(--motion-bar-grow) var(--ease-enter) backwards;
+}
+
+.usage-bar-row:nth-child(2) .usage-bar-fill { animation-delay: 40ms; }
+.usage-bar-row:nth-child(3) .usage-bar-fill { animation-delay: 80ms; }
+.usage-bar-row:nth-child(4) .usage-bar-fill { animation-delay: 120ms; }
+.usage-bar-row:nth-child(5) .usage-bar-fill { animation-delay: 160ms; }
+.usage-bar-row:nth-child(n + 6) .usage-bar-fill { animation-delay: 200ms; }
+
+@keyframes usage-bar-grow {
+  from { transform: scaleX(0); }
+}
+
+.usage-column-fill {
+  transition: transform var(--motion-bar-grow) var(--ease-enter);
+  animation: usage-column-grow var(--motion-bar-grow) var(--ease-enter) backwards;
+}
+
+.usage-column:nth-child(n + 2) .usage-column-fill { animation-delay: 30ms; }
+.usage-column:nth-child(n + 4) .usage-column-fill { animation-delay: 70ms; }
+.usage-column:nth-child(n + 8) .usage-column-fill { animation-delay: 120ms; }
+.usage-column:nth-child(n + 16) .usage-column-fill { animation-delay: 180ms; }
+
+@keyframes usage-column-grow {
+  from { transform: scaleY(0); }
+}
+
+/* Trend lines and sparklines wipe in left to right (re-keyed on new data). */
+.usage-trend-reveal,
+.usage-spark {
+  animation: usage-reveal var(--motion-chart-reveal) var(--ease-enter) backwards;
+}
+
+.usage-spark {
+  animation-delay: 220ms;
+}
+
+@keyframes usage-reveal {
+  from { clip-path: inset(-10% 100% -10% -10%); }
+  to { clip-path: inset(-10% -10% -10% -10%); }
+}
+
+.usage-trend-area {
+  animation: usage-fade-in var(--motion-chart-reveal) var(--ease-standard) backwards;
+}
+
+.usage-trend-tooltip,
+.usage-trend-guide,
+.usage-trend-dot.is-active {
+  animation: usage-fade-in var(--motion-tooltip) var(--ease-enter) backwards;
+}
+
+@keyframes usage-fade-in {
+  from { opacity: 0; }
+}
+
+/* KPI cards and prompt stats land one after another. */
+.usage-kpis .dash-kpi:nth-child(5) { animation-delay: 0.4s; }
+.usage-kpis .dash-kpi:nth-child(6) { animation-delay: 0.47s; }
+
+.usage-stat {
+  animation: dash-rise-in var(--motion-modal-enter) var(--ease-enter) backwards;
+}
+
+.usage-stat:nth-child(2) { animation-delay: 40ms; }
+.usage-stat:nth-child(3) { animation-delay: 80ms; }
+.usage-stat:nth-child(4) { animation-delay: 120ms; }
+.usage-stat:nth-child(5) { animation-delay: 160ms; }
+.usage-stat:nth-child(6) { animation-delay: 200ms; }
+
+.usage-kpi,
+.usage-stat,
+.usage-trend {
+  transition: border-color var(--motion-hover) var(--ease-standard);
+}
+
+.usage-kpi:hover,
+.usage-stat:hover,
+.usage-trend:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--dash-border));
+}
+
+/* While a new time frame loads, the previous figures stay visible but dim. */
+.usage-explorer :is(.usage-kpis, .usage-bars, .usage-split) {
+  transition: opacity var(--transition-med);
+}
+
+.usage-explorer.is-refreshing :is(.usage-kpis, .usage-bars, .usage-split) {
+  opacity: 0.6;
+}
+
+.usage-tab,
+.usage-seg {
+  transition:
+    background-color var(--motion-hover) var(--ease-standard),
+    color var(--motion-hover) var(--ease-standard),
+    transform var(--motion-press) var(--ease-standard);
+}
+
+.usage-tab:active,
+.usage-seg:active {
+  transform: scale(0.97);
+}

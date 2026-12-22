@@ -8,7 +8,7 @@
  * `credential-manager get`, wired in main.ts) so this stays a pure, testable
  * scheduler with no IO of its own.
  */
-export interface CredentialWarmerDeps {
+interface CredentialWarmerDeps {
   /**
    * Runs one background credential refresh across all providers. Must resolve
    * whether or not the refresh succeeds — warming is best-effort and a failure
@@ -21,7 +21,7 @@ export interface CredentialWarmerDeps {
   onError?: (error: unknown) => void;
 }
 
-export interface CredentialWarmer {
+interface CredentialWarmer {
   /** Runs a single warm now, reporting (never throwing) any error. */
   warm(): Promise<void>;
   /** Begins periodic warming. Idempotent — a second call is a no-op. */

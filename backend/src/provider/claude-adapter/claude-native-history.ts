@@ -90,14 +90,14 @@ export async function buildClaudeHistorySnapshot(input: ClaudeHistoryWorkInput, 
   return cache.snapshot();
 }
 
-export interface ClaudeHistoryWorkerHandle {
+interface ClaudeHistoryWorkerHandle {
   on(event: 'message', callback: (value: unknown) => void): void;
   once(event: 'error', callback: (error: Error) => void): void;
   once(event: 'exit', callback: (code: number) => void): void;
   terminate(): Promise<number>;
 }
 
-export type ClaudeHistoryWorkerFactory = (input: ClaudeHistoryWorkInput) => ClaudeHistoryWorkerHandle;
+type ClaudeHistoryWorkerFactory = (input: ClaudeHistoryWorkInput) => ClaudeHistoryWorkerHandle;
 
 export function spawnClaudeHistoryWorker(
   input: ClaudeHistoryWorkInput,
@@ -155,7 +155,7 @@ const claudeSnapshotSchema = z.object({
   }))])),
 });
 
-export interface ClaudeNativeHistoryDeps {
+interface ClaudeNativeHistoryDeps {
   baseEnv?: Record<string, string | undefined>;
   home?: string;
   spawnWorker?: (input: ClaudeHistoryWorkInput) => BackgroundWorker<ClaudeHistorySnapshot>;
@@ -185,7 +185,7 @@ export function createClaudeNativeHistoryStore(config: ClaudeConfig, deps: Claud
   };
 }
 
-export interface ClaudeHistoryWorkerPort {
+interface ClaudeHistoryWorkerPort {
   postMessage(value: unknown): void;
   close(): void;
 }

@@ -20,7 +20,7 @@ export interface GitRunResult {
 /** Runs a `git` command (args already include any `-C <path>`). */
 export type NewTaskGitRunner = (args: string[]) => Promise<GitRunResult>;
 
-export interface NewTaskGitDeps {
+interface NewTaskGitDeps {
   git: NewTaskGitRunner;
   /** Whether a directory already exists on disk. */
   pathExists: (path: string) => boolean;
@@ -39,7 +39,7 @@ export interface NewTaskGitDeps {
 }
 
 /** The most characters allowed in the human-readable branch-name segment. */
-export const BRANCH_NAME_MAX = 15;
+const BRANCH_NAME_MAX = 15;
 
 /** Normalise a value into a lowercase, hyphen-delimited git-ref-safe segment. */
 function sanitizeSegment(value: string): string {

@@ -23,7 +23,7 @@ import type { RefineChatMessage } from '../lib/types.js';
  * own `onSend` (bound to `api.refineBugBash` / `api.refineNewTask`) and their
  * own labels — so there is exactly one chat implementation to maintain.
  */
-export interface RefineChatPanelProps<TRun, TProposal = unknown> {
+interface RefineChatPanelProps<TRun, TProposal = unknown> {
   /** Heading shown at the top of the panel. */
   title: string;
   /** A short line describing what the user is refining (e.g. the feature). */

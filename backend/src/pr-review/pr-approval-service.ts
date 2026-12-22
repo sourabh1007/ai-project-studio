@@ -10,7 +10,7 @@ import type {
 import type { PrReview } from './pr-review-contract.js';
 import { reviewEvidenceRevision } from './pr-review-contract.js';
 
-export interface PrApprovalServiceDeps {
+interface PrApprovalServiceDeps {
   /** Resolves the review (repo id + pull) the approval belongs to. */
   reviews: { get(featureId: string): PrReview | null };
   /** Resolves the repository (for provider + slug) a review targets. */
@@ -80,7 +80,8 @@ export function createPrApprovalService(
       const { review, gateway } = resolve(featureId);
       const revisions = review.reviewBoardRun?.context.baseSha && gateway.getRevisions ? await gateway.getRevisions() : null;
       const currentHeadSha = revisions ? revisions.headSha : await gateway.getHeadSha();
-      const reason = targetError(review, revisions) ?? approvalError(review, currentHeadSha);
+      const reason = (revisions?.active === false ? 'This pull request is no longer active, so it cannot be approved.' : null)
+        ?? targetError(review, revisions) ?? approvalError(review, currentHeadSha);
       return { reviewedHeadSha: review.headSha, currentHeadSha, canApprove: reason === null, reason };
     },
     async approve(featureId, expectedHeadSha, expectedReviewUpdatedAt, expectedRunId, expectedAssessmentRevision) {

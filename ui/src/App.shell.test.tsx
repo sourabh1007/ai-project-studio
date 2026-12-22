@@ -152,14 +152,14 @@ describe('App shell', () => {
     const api = client();
     renderApp(api);
     expect(await screen.findByRole('button', { name: 'Launch from planner' })).toBeInTheDocument();
-    expect(statusLabel()).toBe('Planner');
+    expect(statusLabel()).toBe('Task Tracker');
     await waitFor(() => expect(reviewBoardRunStore.enqueueBulk).toHaveBeenCalledWith(['f1'], api));
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'Copy failed' }));
     expect(screen.getByText(/0\.00 IDE AI|0 IDE AI/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Launch from planner' }));
     expect(statusLabel()).toBe('Workspace');
     await waitFor(() => expect(h.workspaceProps?.launch).toMatchObject({ intent: { kind: 'task' }, nonce: 1 }));
-    fireEvent.click(screen.getByRole('button', { name: 'Planner' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Task Tracker' }));
     fireEvent.click(screen.getByRole('button', { name: 'Launch from planner' }));
     await waitFor(() => expect(h.workspaceProps?.launch).toMatchObject({ nonce: 2 }));
     fireEvent.click(screen.getByRole('button', { name: 'Consume launch' }));
@@ -181,8 +181,8 @@ describe('App shell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Agents' }));
     expect(await screen.findByText('Agents view')).toBeInTheDocument();
     expect(statusLabel()).toBe('Agents');
-    fireEvent.click(screen.getByRole('button', { name: 'Planner' }));
-    expect(statusLabel()).toBe('Planner');
+    fireEvent.click(screen.getByRole('button', { name: 'Task Tracker' }));
+    expect(statusLabel()).toBe('Task Tracker');
     ctrl('Tab', true);
     expect(statusLabel()).toBe('Workspace');
     ctrl('Tab', true);
@@ -190,7 +190,7 @@ describe('App shell', () => {
     ctrl('Tab');
     expect(statusLabel()).toBe('Workspace');
     ctrl('Tab');
-    expect(statusLabel()).toBe('Planner');
+    expect(statusLabel()).toBe('Task Tracker');
     ctrl(',');
     expect(statusLabel()).toBe('Settings');
 

@@ -13,7 +13,7 @@ export interface ResolvedSelection {
   model: string;
 }
 
-export interface ResolverConfig {
+interface ResolverConfig {
   executionPolicy?: ProviderExecutionPolicy;
   defaultProvider: string;
   /** Per-provider default model; falls back to 'auto' when absent. */

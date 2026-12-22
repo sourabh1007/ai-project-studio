@@ -11,7 +11,7 @@ import {
 } from './pr-description-export.js';
 import type { PrReview } from './pr-review-contract.js';
 
-export interface PrDescriptionServiceDeps {
+interface PrDescriptionServiceDeps {
   /** Resolves the review (repo id + pull) whose analysis is being exported. */
   reviews: { get(featureId: string): PrReview | null };
   /** Resolves the repository (for provider + slug) a review targets. */

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { BrandedLoader, LoadingStatus } from '../../components/loading.js';
@@ -83,6 +83,22 @@ const SUMMARY_SCOPES: Array<{ scope: PlannerSummaryScope; label: string }> = [
   { scope: 'year', label: 'Year' },
 ];
 
+const PlannerMeetings = lazy(() => import('./planner-meetings.js').then((module) => ({ default: module.PlannerMeetings })));
+
+/** Switches the Task Tracker between its task list and Teams meeting involvement. */
+function PlannerTabs({ value, onChange }: { value: 'tasks' | 'meetings'; onChange: (value: 'tasks' | 'meetings') => void }) {
+  return (
+    <div className="usage-tabs planner-tabs" role="tablist" aria-label="Task Tracker view">
+      {(['tasks', 'meetings'] as const).map((tab) => (
+        <button key={tab} type="button" role="tab" aria-selected={value === tab}
+          className={`usage-tab ${value === tab ? 'is-active' : ''}`.trim()} onClick={() => onChange(tab)}>
+          {tab === 'tasks' ? <><PlannerIcon size={13} /> Tasks</> : <><CalendarIcon size={13} /> Meetings</>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Local-storage keys for the quick-add draft, so it survives view switches. */
 const TITLE_DRAFT_KEY = 'cw-planner-draft:title';
 const NOTES_DRAFT_KEY = 'cw-planner-draft:notes';
@@ -142,7 +158,7 @@ function buildSummaryMarkdown(
   result: PlannerSummaryResult,
   tasks: readonly PlannerTask[],
 ): string {
-  const lines = [`# Planner summary — ${result.range}`, '', result.content.trim(), ''];
+  const lines = [`# Task Tracker summary — ${result.range}`, '', result.content.trim(), ''];
   if (tasks.length > 0) {
     lines.push(`## Tasks (${tasks.length})`, '');
     for (const task of tasks) {
@@ -162,7 +178,7 @@ function buildSummaryHtml(markdown: string, range: string): string {
     '<html lang="en">',
     '<head>',
     '<meta charset="utf-8" />',
-    `<title>Planner summary — ${range}</title>`,
+    `<title>Task Tracker summary — ${range}</title>`,
     '<style>body{font:15px/1.6 system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;color:#1f2328}code{background:#eff1f3;padding:1px 5px;border-radius:5px}h1,h2{line-height:1.25}</style>',
     '</head>',
     `<body>${body}</body>`,
@@ -220,7 +236,7 @@ export function PlannerView({
   const tasks = useAsync(() => api.listPlannerTasks(), [], 'planner:tasks');
   const repos = useAsync(() => api.listRepos(), [], 'repos');
 
-  const [mode, setMode] = useState<'planner' | 'backlog'>('planner');
+  const [mode, setMode] = useState<'planner' | 'backlog' | 'meetings'>('planner');
   const [day, setDay] = useState(() => todayIso());
   const previousDayRef = useRef(day);
   const titleDraft = useDraft(TITLE_DRAFT_KEY, '');
@@ -622,7 +638,7 @@ export function PlannerView({
     downloadTextFile(
       buildSummaryMarkdown(result, tasksForScope(allTasks, result.scope, result.date)),
       'text/markdown',
-      `planner-summary-${result.range}.md`,
+      `task-tracker-summary-${result.range}.md`,
     );
   }
 
@@ -635,7 +651,7 @@ export function PlannerView({
     downloadTextFile(
       buildSummaryHtml(markdown, result.range),
       'text/html',
-      `planner-summary-${result.range}.html`,
+      `task-tracker-summary-${result.range}.html`,
     );
   }
 
@@ -796,6 +812,29 @@ export function PlannerView({
     );
   }
 
+  if (mode === 'meetings') {
+    return (
+      <div className="planner planner-meetings-mode">
+        <header className="planner-masthead">
+          <div className="planner-brandbar">
+            <div className="page-header-main">
+              <IconBadge icon={<PlannerIcon size={22} />} tone="ai" size="md" glow />
+              <h1 className="page-title planner-brand-title">Task Tracker</h1>
+              <PlannerTabs value="meetings" onChange={(tab) => setMode(tab === 'meetings' ? 'meetings' : 'planner')} />
+            </div>
+          </div>
+        </header>
+        <Suspense fallback={<p role="status" className="muted">Loading meetings…</p>}>
+          <PlannerMeetings onOpenTask={(date) => {
+            setDay(date);
+            setMode('planner');
+            tasks.reload();
+          }} />
+        </Suspense>
+      </div>
+    );
+  }
+
   return (
     <div className="planner">
       <AutomationReadinessNotice />
@@ -803,7 +842,8 @@ export function PlannerView({
         <div className="planner-brandbar">
           <div className="page-header-main">
             <IconBadge icon={<PlannerIcon size={22} />} tone="ai" size="md" glow />
-            <h1 className="page-title planner-brand-title">Planner</h1>
+            <h1 className="page-title planner-brand-title">Task Tracker</h1>
+            <PlannerTabs value="tasks" onChange={(tab) => setMode(tab === 'meetings' ? 'meetings' : 'planner')} />
           </div>
           <div className="planner-toolbar-actions">
             <PlannerTrackingControl onUpdated={tasks.reload} />

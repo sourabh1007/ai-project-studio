@@ -26,7 +26,7 @@ export interface CliUsageTailerDeps {
   scheduler?: TailScheduler;
 }
 
-export interface CliUsageTailer {
+interface CliUsageTailer {
   start(): void;
   stop(): void;
   /** One bounded page. Failures leave the checkpoint retryable. */

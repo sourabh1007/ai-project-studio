@@ -1,7 +1,7 @@
 /** Shared DTO types mirroring the backend API contracts. */
 export interface PlannerWorkEvidence {
   id: string;
-  kind: 'prompt' | 'response' | 'agent' | 'skill' | 'pr';
+  kind: 'prompt' | 'response' | 'agent' | 'skill' | 'pr' | 'meeting';
   label: string;
   text: string;
   at: string;
@@ -42,6 +42,83 @@ export interface PlannerTrackingStatus {
   currentJob?: PlannerTrackingJob | null;
   lastRun?: PlannerTrackingResult | null;
   pollIntervalMs?: number;
+}
+
+export type MeetingConfidence = 'measured' | 'estimated';
+export type MeetingEvidenceSource = 'attendance-report' | 'transcript' | 'ai-insights' | 'workiq' | 'calendar' | 'transcript-summary';
+export interface MeetingMeasure { value: number; confidence: MeetingConfidence; source: MeetingEvidenceSource; note?: string }
+export interface MeetingHighlight { items: string[]; source: MeetingEvidenceSource | null }
+export interface MeetingView {
+  id: string;
+  subject: string;
+  start: string;
+  end: string;
+  day: string;
+  scheduledMinutes: number;
+  isOrganizer: boolean;
+  organizerName: string | null;
+  attendance: 'attended' | 'not-attended' | 'unknown';
+  attendanceSource: MeetingEvidenceSource | null;
+  attendanceConfidence: MeetingConfidence | null;
+  attendedMinutes: MeetingMeasure | null;
+  talkSeconds: MeetingMeasure | null;
+  talkShare: MeetingMeasure | null;
+  turns: MeetingMeasure | null;
+  speakers: number | null;
+  meetingSpeechSeconds: number | null;
+  speakerIdentified: boolean | null;
+  /** Attendance, transcript and insights have not been checked yet. */
+  detailsPending: boolean;
+  topics: MeetingHighlight;
+  contributions: MeetingHighlight;
+  actionItems: MeetingHighlight;
+  evidence: MeetingEvidenceSource[];
+  task: { id: string; date: string } | null;
+}
+export type MeetingGranularity = 'day' | 'week' | 'month';
+export interface MeetingSplit { measured: number; estimated: number }
+export interface MeetingBucket {
+  key: string;
+  label: string;
+  start: string;
+  end: string;
+  meetings: number;
+  attendedMinutes: MeetingSplit;
+  talkSeconds: MeetingSplit;
+}
+export interface MeetingStats {
+  from: string;
+  to: string;
+  granularity: MeetingGranularity;
+  totals: {
+    meetingsAttended: number;
+    meetingsUnknown: number;
+    meetingsOrganized: number;
+    attendedMinutes: MeetingSplit;
+    talkSeconds: MeetingSplit;
+    talkMeetings: MeetingSplit;
+    talkShare: number | null;
+    talkShareMeetings: number;
+  };
+  buckets: MeetingBucket[];
+  topics: { topic: string; meetings: number }[];
+}
+export interface MeetingsStatus {
+  enabled: boolean;
+  available: boolean;
+  unavailableReason: string | null;
+  running: boolean;
+  phase: 'idle' | 'identity' | 'listing' | 'probing' | 'asking' | 'summarizing' | 'tasks';
+  syncRequested: boolean;
+  lastSyncAt: string | null;
+  nextSyncAt: string | null;
+  retryAt: string | null;
+  lastError: string | null;
+  importing: boolean;
+  progress: { meetings: number; attended: number; probesPending: number; daysPending: number; summariesPending: number };
+  lookbackDays: number;
+  workiqEnabled: boolean;
+  summaryEnabled: boolean;
 }
 
 /** Whether the bundled Microsoft `agency` CLI is installed on this machine. */
@@ -2347,6 +2424,8 @@ export interface MetaSessionLiveTurn {
   prompt: string;
   /** Assistant text streamed back so far; grows as the turn runs (AI → IDE). */
   response: string;
+  /** Tool-call and thinking lines streamed so far (most recent last, bounded). */
+  activity?: string[];
   /** Epoch ms the turn began running. */
   startedAt: number;
 }

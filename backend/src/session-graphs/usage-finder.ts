@@ -3,7 +3,7 @@ import { utf8 } from '../working-changes/diff-parse.js';
 import { symbolLabel, type ChangedSymbol } from './change-symbols.js';
 
 /** A code file that uses one piece of the changed code. */
-export interface SymbolUsage {
+interface SymbolUsage {
   path: string;
   /** The changed symbol's label (`Type.Member`). */
   symbol: string;

@@ -11,7 +11,7 @@ export interface ProviderUsageSource {
   readUsagePage(sessionId: string, context: ProviderUsageContext, cursor: string | null, limit: number): UsageCaptureRead;
 }
 
-export interface ProviderUsageRouterDeps {
+interface ProviderUsageRouterDeps {
   sessions: { get(id: string): { provider: string } | null };
   sources: ReadonlyMap<string, ProviderUsageSource>;
 }

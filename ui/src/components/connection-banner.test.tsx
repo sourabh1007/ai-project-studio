@@ -71,6 +71,27 @@ describe('connection banner', () => {
     expect(screen.getByRole('status')).not.toHaveTextContent('Recent data stays visible');
     expect(screen.getByRole('status')).toHaveAttribute('title', expect.stringContaining('Recent data stays visible'));
   });
+
+  it('offers a force restart while the backend is down or stopped, only inside a capable shell', async () => {
+    const forceRestart = vi.fn().mockResolvedValue(true);
+    (window as unknown as { desktop: unknown }).desktop = { relaunch: vi.fn(), forceRestart };
+    probe.mockReturnValue(deriveConnectionStatus({ browserOnline: true, lastProbe: 'error' }));
+    const down = render(<ConnectionBanner />);
+    await act(async () => { screen.getByRole('button', { name: 'Force restart' }).click(); });
+    expect(forceRestart).toHaveBeenCalledTimes(1);
+    down.unmount();
+    probe.mockReturnValue(deriveConnectionStatus({
+      browserOnline: true, lastProbe: 'error', backendUnavailable: true,
+    }));
+    const stopped = render(<ConnectionBanner />);
+    expect(screen.getByRole('button', { name: 'Restart app' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Force restart' })).toBeInTheDocument();
+    stopped.unmount();
+    probe.mockReturnValue(deriveConnectionStatus({ browserOnline: false, lastProbe: 'error' }));
+    render(<ConnectionBanner />);
+    expect(screen.queryByRole('button', { name: 'Force restart' })).toBeNull();
+    delete (window as unknown as { desktop?: unknown }).desktop;
+  });
 });
 
 it('uses a status supplied by the host instead of probing again', () => {

@@ -4,7 +4,7 @@
  * (uncatchable). Runners therefore share one gate that caps live isolates and
  * refuses a spawn, with a retryable error, when measured free memory is low.
  */
-export interface WorkerAdmissionDeps {
+interface WorkerAdmissionDeps {
   maxConcurrent: number;
   /** The shared app-wide reserve (processAdmission.minFreeMemoryMb), read live. */
   minFreeMemoryMb: () => number;

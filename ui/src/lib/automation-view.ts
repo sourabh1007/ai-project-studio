@@ -71,7 +71,7 @@ export function subagentStatusLabel(status: Subagent['status']): string {
   }
 }
 
-export interface AutomationGroups {
+interface AutomationGroups {
   /** Actively polling monitors (status `active`). */
   running: Automation[];
   /** Manually paused monitors (status `paused`). */
@@ -307,7 +307,7 @@ export function activeStepLabel(automation: Automation): string | null {
 }
 
 /** A curated set of selectable poll frequencies for the frequency picker. */
-export interface IntervalOption {
+interface IntervalOption {
   label: string;
   ms: number;
 }

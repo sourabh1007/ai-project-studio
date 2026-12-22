@@ -5,7 +5,7 @@
  * do not and are skipped. Hunk headers (`@@ -a,b +c,d @@`) reset the running
  * new-side line counter.
  */
-export interface DiffRightLine {
+interface DiffRightLine {
   /** 1-based line number on the new (right) side of the diff. */
   line: number;
   /** Whether the PR added this line or it is unchanged context. */

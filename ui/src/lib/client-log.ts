@@ -1,5 +1,5 @@
 /** Something that went wrong in an IDE window, recorded in the app log. */
-export interface ClientLogEntry {
+interface ClientLogEntry {
   level: 'error' | 'warn';
   source: 'window' | 'promise' | 'render' | 'api' | 'activity';
   message: string;
@@ -8,7 +8,7 @@ export interface ClientLogEntry {
   view?: string;
 }
 
-export interface ClientLogReporterDeps {
+interface ClientLogReporterDeps {
   send: (entries: (ClientLogEntry & { at: string })[]) => Promise<unknown>;
   now: () => number;
   schedule: (flush: () => void, ms: number) => void;
@@ -16,7 +16,7 @@ export interface ClientLogReporterDeps {
   dedupeMs?: number;
 }
 
-export interface ClientLogReporter {
+interface ClientLogReporter {
   report(entry: ClientLogEntry): void;
 }
 

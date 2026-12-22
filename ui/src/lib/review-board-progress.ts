@@ -82,7 +82,7 @@ export function applyAgentRatingChange(
 }
 
 /** Options for {@link runWithRetry}. */
-export interface RetryOptions {
+interface RetryOptions {
   /** Total attempts before giving up (>= 1). */
   attempts: number;
   /** Sleeps `ms` between attempts; injected so tests stay fast. */
@@ -160,12 +160,12 @@ export async function mapWithConcurrency<T>(
 }
 
 /** Default cadence for re-checking desired concurrency while work is queued. */
-export const DYNAMIC_CONCURRENCY_POLL_MS = 2000;
+const DYNAMIC_CONCURRENCY_POLL_MS = 2000;
 
 /** Cancels a scheduled repeating poll. */
-export type CancelPoll = () => void;
+type CancelPoll = () => void;
 
-export interface DynamicConcurrencyOptions {
+interface DynamicConcurrencyOptions {
   /**
    * How often (ms) to re-read the desired limit while items are still queued,
    * so freshly added capacity is picked up mid-run.

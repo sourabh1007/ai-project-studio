@@ -21,7 +21,7 @@ import { detectAuthFromError, detectAuthFromResult } from './auth-detection.js';
 import { evaluateCondition, shouldFire } from './condition.js';
 import type { AutomationEventMap } from './automation-service.js';
 
-export interface AutomationSchedulerDeps {
+interface AutomationSchedulerDeps {
   repo: AutomationRepo;
   checks: CheckRunner;
   actions: ActionRunner;

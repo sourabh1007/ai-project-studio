@@ -41,7 +41,7 @@ function consoleContext(board: ReviewBoard): { context: string } {
   return { context: lines.join('\n').slice(0, 11500) };
 }
 
-export interface ReviewBoardControllerDeps {
+interface ReviewBoardControllerDeps {
   prComments?: import('../pr-review/pr-comments-contract.js').PrCommentsService;
   reviewBoard: ReviewBoardService;
   reviewQueue?: ReviewBoardQueue;

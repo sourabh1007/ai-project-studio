@@ -8,7 +8,7 @@ import type { McpServerEntry } from './types.js';
  */
 export type McpAuthTone = 'connected' | 'failed' | 'manual' | 'unchecked' | 'stale' | 'checking';
 
-export interface McpAuthView {
+interface McpAuthView {
   tone: McpAuthTone;
   /** Short visible status text. */
   label: string;
@@ -33,7 +33,7 @@ export function formatCheckAge(checkedAt: string | null | undefined, now: number
   return `${Math.floor(hours / 24)} d ago`;
 }
 
-export interface McpAuthViewInput {
+interface McpAuthViewInput {
   server: McpServerEntry;
   /** Whether the IDE can start this server to check it (tools capability). */
   checkable: boolean;

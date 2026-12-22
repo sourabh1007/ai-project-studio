@@ -1,6 +1,6 @@
 import type { Logger } from '../kernel/logger.js';
 
-export interface ResilientSessionSaveDeps<T extends { id: string }> {
+interface ResilientSessionSaveDeps<T extends { id: string }> {
   save: (session: T) => void;
   exists: (id: string) => boolean;
   logger: Pick<Logger, 'warn' | 'error'>;
@@ -9,7 +9,7 @@ export interface ResilientSessionSaveDeps<T extends { id: string }> {
   baseDelayMs?: number;
 }
 
-export interface ResilientSessionSave<T extends { id: string }> {
+interface ResilientSessionSave<T extends { id: string }> {
   /** Saves a session that just started, retrying with backoff if storage refuses. */
   started(session: T): boolean;
   /** True while a started session's first save has not landed yet. */

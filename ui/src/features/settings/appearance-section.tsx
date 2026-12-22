@@ -332,7 +332,7 @@ export function AppearanceSection({ embedded }: { embedded?: boolean } = {}) {
         </Field>
       </Group>
 
-      <Group icon={<PlannerIcon size={15} />} title="Planner quick-add">
+      <Group icon={<PlannerIcon size={15} />} title="Task Tracker quick-add">
         {([
           ['plannerAutocorrect', 'Autocorrect', 'Fix common typos and acronyms as you type'],
           ['plannerAutosuggest', 'Suggestions', 'Suggest previously used task titles'],

@@ -8,7 +8,7 @@ import {
   type HistoryUserMessageRow,
 } from './copilot-history-contract.js';
 
-export interface CopilotHistoryDbDeps {
+interface CopilotHistoryDbDeps {
   /** Absolute path to the CLI's session-store.db. */
   databasePath: string;
 }

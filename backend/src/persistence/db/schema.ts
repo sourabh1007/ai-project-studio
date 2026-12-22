@@ -10,7 +10,7 @@ import {
 import { basename, dirname, join } from 'node:path';
 
 /** A single table's name and idempotent `CREATE TABLE IF NOT EXISTS` DDL. */
-export interface TableSchema {
+interface TableSchema {
   readonly name: string;
   readonly ddl: string;
   /** Runs only for a new table, atomically with creation so interrupted backfills retry. */
@@ -25,7 +25,7 @@ export interface TableSchema {
  * every group is reachable through one connection and cross-group queries keep
  * working as long as table names stay globally unique.
  */
-export interface DatabaseGroup {
+interface DatabaseGroup {
   /** Attach alias / SQLite schema name. `main` is the primary file. */
   readonly schema: string;
   /** Sibling filename for non-primary groups; `null` for the primary file. */
@@ -722,6 +722,26 @@ const TASK_TABLES: readonly TableSchema[] = [
     )`,
   },
   {
+    // Teams meeting involvement; documents hold per-source facts, columns drive the bounded work queues.
+    name: 'meeting_records',
+    ddl: `CREATE TABLE IF NOT EXISTS meeting_records (
+      id TEXT PRIMARY KEY, start_at TEXT NOT NULL, end_at TEXT NOT NULL, is_excluded INTEGER NOT NULL,
+      probe_next_at INTEGER, summary_pending INTEGER NOT NULL, task_dirty INTEGER NOT NULL,
+      document TEXT NOT NULL, updated_at TEXT NOT NULL
+    )`,
+  },
+  {
+    name: 'meeting_settings',
+    ddl: 'CREATE TABLE IF NOT EXISTS meeting_settings (id INTEGER PRIMARY KEY CHECK(id = 1), enabled INTEGER NOT NULL, state TEXT NOT NULL)',
+  },
+  {
+    name: 'meeting_workiq_days',
+    ddl: `CREATE TABLE IF NOT EXISTS meeting_workiq_days (
+      day TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, status TEXT NOT NULL,
+      asked_at INTEGER NOT NULL, retry_after INTEGER NOT NULL, failures INTEGER NOT NULL
+    )`,
+  },
+  {
     name: 'feature_tasks',
     ddl: `CREATE TABLE IF NOT EXISTS feature_tasks (
     id TEXT PRIMARY KEY,
@@ -851,14 +871,6 @@ export const DATABASE_GROUPS: readonly DatabaseGroup[] = [
   { schema: 'automations', file: 'automations.db', tables: AUTOMATION_TABLES },
 ];
 
-/**
- * Flat DDL for every table, retained for callers/tests that want the raw
- * `CREATE TABLE` statements independent of the multi-file layout.
- */
-export const SCHEMA_STATEMENTS: readonly string[] = DATABASE_GROUPS.flatMap((group) =>
-  group.tables.map((table) => table.ddl),
-);
-
 /** An index and the schema (attached database) that owns its table. */
 interface IndexSchema {
   readonly schema: string;
@@ -877,6 +889,7 @@ const INDEXES: readonly IndexSchema[] = [
   { schema: 'usage', ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_prompt_context_time ON prompt_context_events (recorded_at DESC, event_id DESC)' },
   { schema: 'usage', ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_prompt_operations_time ON meta_operations (created_at DESC, operation_id DESC)' },
   { schema: 'tasks', ddl: 'CREATE INDEX IF NOT EXISTS tasks.idx_tracked_work_scope ON planner_tracked_work (repo_id, feature_id, updated_at DESC)' },
+  { schema: 'tasks', ddl: 'CREATE INDEX IF NOT EXISTS tasks.idx_meeting_records_start ON meeting_records (start_at)' },
   { schema: 'main', ddl: 'CREATE INDEX IF NOT EXISTS main.idx_sessions_tracking ON sessions (feature_id, created_at DESC, id)' },
   { schema: 'usage', ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_operations_tracking ON meta_operations (feature_id, updated_at DESC, operation_id)' },
   {
@@ -1040,9 +1053,6 @@ const INDEXES: readonly IndexSchema[] = [
     ddl: 'CREATE INDEX IF NOT EXISTS automations.idx_subagents_automation_id ON subagents (automation_id)',
   },
 ];
-
-/** Flat index DDL, retained for callers/tests that want the raw statements. */
-export const INDEX_STATEMENTS: readonly string[] = INDEXES.map((index) => index.ddl);
 
 /**
  * Columns added after a table's initial release. `CREATE TABLE IF NOT EXISTS`
@@ -1432,7 +1442,7 @@ interface MigrationJournalRow {
   readonly last_error: string | null;
 }
 
-export interface SchemaStageInfo {
+interface SchemaStageInfo {
   readonly migrationId: string;
   readonly stage: string;
 }

@@ -2,7 +2,7 @@ import type { ContextConfig } from './config.js';
 import type { ContextScope } from './context-contract.js';
 
 /** A resolved layer ready for injection, in cascade order. */
-export interface ResolvedLayer {
+interface ResolvedLayer {
   scope: ContextScope;
   content: string;
 }

@@ -9,7 +9,7 @@ import type { SubagentEventMap } from './subagent-service.js';
 export const INTERRUPTED_SUBAGENT_MESSAGE =
   'Interrupted by a restart before it finished.';
 
-export interface SubagentReconcilerDeps {
+interface SubagentReconcilerDeps {
   repo: SubagentRepo;
   clock: Clock;
   bus?: EventBus<SubagentEventMap>;

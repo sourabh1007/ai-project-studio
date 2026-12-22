@@ -1,19 +1,18 @@
 # Console control
 
-AI consoles (Copilot, Agency, Claude sessions) can drive the IDE. Every
-capability is a named hook with its own on/off switch, an optional "ask me
-first" approval, and a typed tool in the built-in **AI Project Studio** MCP
-server.
+AI consoles (Copilot, Agency and Claude sessions) can drive the IDE through the
+built-in **AI Project Studio** MCP server. Every capability has its own on/off
+switch, an optional "ask me first" approval, and a typed `ide_<id>` tool.
 
 ## Where to find it
 
-**Settings › Console control**
+**Settings › AI & tools › Console control**
 
 - **Let consoles control the IDE** turns the whole feature on or off.
 - Each capability has **Allowed** and **Ask me first** switches. Changes apply
-  at once; new consoles pick up the tool list.
-- **Setup questions** holds the answers the IDE types for you when a CLI asks a
-  startup question (see below).
+  immediately; new consoles pick up the tool list.
+- **Setup questions** holds the answers the IDE types when a CLI asks a startup
+  question (see below).
 
 ## What a console can do
 
@@ -23,63 +22,62 @@ server.
 | `ide_describe_screen` | The active page, open tabs and selected tab | |
 | `ide_navigate` | Switch page (workspace, planner, skills, mcp, automations, usage, agents, settings) | |
 | `ide_toggle_sidebar` | Show or hide the sidebar | |
-| `ide_open_settings` | Open Settings | |
-| `ide_open_file` | Open a file beside the console, live: HTML, Markdown, SVG and images render; other files show their source. `popOut: true` opens it in its own window | |
-| `ide_reveal_file` | Show a file in the file manager (desktop app) | |
-| `ide_open_url` | Open an http(s) link in the browser | |
-| `ide_open_session_changes` | Open Changes, Preview, Change graph or Code graph for this session | |
+| `ide_open_settings` | Open Settings, optionally at a section | |
+| `ide_open_file` | Open a file beside the console as a live view: HTML, Markdown, SVG and images render; other files show source. `popOut: true` opens its own window | |
+| `ide_reveal_file` | Show a file or folder in the OS file manager | |
+| `ide_open_url` | Open an http(s) link in the default browser | |
+| `ide_open_session_changes` | Open this session's Changes, PR preview, Change graph or Code graph | |
 | `ide_notify` | Show a notification | |
-| `ide_start_review` | Start a Review Board review of this session's (or a given) feature | yes |
-| `ide_create_planner_task` | Add a Planner task | yes |
+| `ide_start_review` | Open the Review Board for this session's (or a given) feature and start a review | yes |
+| `ide_create_planner_task` | Add a Task Tracker task | yes |
 | `ide_set_theme` | Light, dark or system theme | |
 | `ide_set_metasession_pool_size` | Keep 0–32 warm metasessions ready | yes |
-| `ide_capabilities` | List the above with their switches | |
+| `ide_capabilities` | List the capabilities and their switches | |
 
-A switched-off capability answers the console with how to switch it back on.
-If no IDE window is open, or nobody approves in time, the console is told so.
+A switched-off capability tells the console how to switch it back on. If no IDE
+window acknowledges within `ideControl.ackTimeoutMs` (5 s), or the command
+(including approval) exceeds `ideControl.responseTimeoutMs` (2 min), the
+console is told so.
 
 ## Files and links in the console
 
-- **Ctrl+Click** (Cmd+Click on macOS) a web link to open it in the browser, or a
-  file path (absolute, relative to the session folder, `path:line`) to open it
-  beside the console. In a popped-out console window the file opens in a window
-  of its own.
-- The right panel's **Preview** tab lists **Files from this session** first —
-  including files outside the repository, like a deck under the CLI's
-  session-state folder. Branch changes the session did not make are folded
-  away so they never read as its work.
+- **Ctrl+Click** (Cmd+Click on macOS) a web link to open it in the browser, or
+  a file path (absolute, relative to the session folder, or `path:line`) to open
+  it beside the console. In a popped-out console the file opens in its own window.
+- The right panel's **Preview** tab lists **Files from this session** first,
+  including files outside the repository. Branch changes the session did not
+  make are folded away.
 - An open file re-reads every two seconds and when the session reports an edit;
-  an unchanged file keeps its view (a presentation keeps its slide). HTML runs
-  its scripts in an isolated, origin-less frame.
+  an unchanged file keeps its view. HTML runs in an isolated, origin-less frame.
 
 ## Setup questions
 
-When a CLI starts it may ask to trust the folder, press Enter, or confirm
-`[y/N]`. A queued task waits until the CLI is ready, and the console shows
-"Answer the CLI setup question". To never get stuck:
+A CLI may ask to trust the folder, press Enter, or confirm `[y/N]` on startup.
+A queued task waits until the CLI is ready, and the console shows "Answer the
+CLI setup question". To avoid getting stuck:
 
-- Switch on a suggested answer (all are off by default), or add your own: a
-  pattern to look for and the keys to type (`{enter}`, `{up}`, `{down}`,
-  `{tab}`, `{esc}` and plain text).
+- Enable a suggested answer (all are off by default), or add your own: a
+  pattern to match and the keys to type (`{enter}`, `{up}`, `{down}`, `{tab}`,
+  `{esc}` and plain text).
 - At most five answers are typed per launch; anything no rule matches still
   waits for you.
 
 ## How it works
 
-`backend/src/ide-control/` holds the capability catalog, the config trio
-(`ideControl` namespace) and the service. A console's MCP tool posts
-`POST /api/ide/commands` with the per-launch control token. The service
-validates the arguments and the switches and publishes an `ide.command` event
-over the event stream. The IDE window's command host acknowledges it, waits for
-approval when required, runs it, and posts the outcome back, which becomes the
-tool's result. Every request and outcome is logged.
+`backend/src/ide-control/` holds the capability catalog (`IDE_CAPABILITIES`),
+the config trio (`ideControl` namespace) and the service. A console's MCP tool
+calls `POST /api/ide/commands` with the per-launch control token. The service
+validates arguments and switches and publishes an `ide.command` event on the
+event stream. The IDE window's command host
+(`ui/src/features/ide-control/ide-command-host.tsx`) acknowledges it, waits for
+approval when required, runs it, and posts the outcome back as the tool result.
+Every request and outcome is logged.
 
-To add a capability, add an entry to `IDE_CAPABILITIES` and a case to
-`ui/src/features/ide-control/ide-command-host.tsx`; the switch, approval and MCP
-tool come for free.
+To add a capability, add an entry to `IDE_CAPABILITIES` and a case to the
+command host; the switch, approval and MCP tool are generated from the entry.
 
 ## Related
 
 - [Sessions](sessions.md)
-- [Automations](automations.md) — the same MCP server also creates monitors
+- [Monitors & Automations](automations.md) — the same MCP server creates monitors
 - [MCP servers](mcp-servers.md)

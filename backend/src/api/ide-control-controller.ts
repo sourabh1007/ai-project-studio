@@ -3,7 +3,7 @@ import { ValidationError } from '../kernel/error-types.js';
 import type { IdeControlService } from '../ide-control/ide-control-service.js';
 import type { IdeCommandOutcome, IdeCommandRequest } from '../ide-control/ide-control-contract.js';
 
-export interface IdeControlControllerDeps {
+interface IdeControlControllerDeps {
   ideControl: IdeControlService;
   controlToken?: string;
 }

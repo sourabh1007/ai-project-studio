@@ -24,7 +24,7 @@ import type {
  * Each pattern's **first capture group** is the extracted name. Patterns need
  * not be global; the factory adds the flag as required.
  */
-export interface RegexLanguageConfig {
+interface RegexLanguageConfig {
   /** Stable id used to key this language's type map (e.g. `javascript`). */
   id: string;
   /** Matches the repo-relative paths this language claims. */

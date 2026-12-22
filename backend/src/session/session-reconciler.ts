@@ -9,7 +9,7 @@ import { isTerminal } from './session-state-machine.js';
  * forever. On startup we transition every such orphan to `cancelled` and stamp
  * an end time so counts and durations reflect reality.
  */
-export interface SessionReconciler {
+interface SessionReconciler {
   /** Reconciles orphaned sessions, returning how many were updated. */
   reconcileOrphans(): number;
   /**
@@ -22,7 +22,7 @@ export interface SessionReconciler {
   hideBackgroundMetaSessions(): number;
 }
 
-export interface SessionReconcilerDeps {
+interface SessionReconcilerDeps {
   sessions: SessionRepo;
   clock: Clock;
 }

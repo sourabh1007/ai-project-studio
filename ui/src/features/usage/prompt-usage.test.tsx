@@ -33,12 +33,21 @@ it('navigates through an accessible marker without running or saving a prompt', 
 
 it('charts request participation and measured costs once, keeping failed and prepared events distinct', async () => {
   mount(vi.fn().mockResolvedValue(snapshot));
-  expect(await screen.findByText(/2 requests; 1 context preparations; 0 context injections/)).toBeVisible();
+  expect(await screen.findByRole('group', { name: 'Requests: 2' })).toBeVisible();
+  expect(screen.getByRole('group', { name: 'Context preparations: 1' })).toBeVisible();
+  expect(screen.getByRole('group', { name: 'Context injections: 0' })).toBeVisible();
   expect(screen.getByText(/latest 3 matching events only/)).toBeVisible();
-  expect(screen.getByText(/1.00 AIC \(1\/2 reported\)/)).toHaveTextContent('10 input tokens (1/2 reported)');
+  expect(screen.getByRole('group', { name: 'Request AIC: 1.00 (1/2 reported)' })).toBeVisible();
+  expect(screen.getByRole('group', { name: 'Request input tokens: 10 (1/2 reported)' })).toHaveAttribute('title', '10');
   expect(screen.getByRole('img', { name: /Prompt request AIC: 1 measured of 2 points/ })).toBeVisible();
   expect(screen.getByRole('img', { name: /Prompt request input tokens: 1 measured of 2 points/ })).toBeVisible();
-  expect(screen.getByLabelText('Prompt activity by UTC day')).toHaveTextContent('2 events');
+  const activity = screen.getByLabelText('Prompt activity by UTC day');
+  expect(activity).toHaveTextContent('Jan 1: 1 event');
+  expect(activity).toHaveTextContent('Jan 2: 2 events');
+  expect(activity.querySelectorAll('.usage-column-label')[1]).toHaveTextContent('2');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Data table' })[0]!);
+  expect(screen.getByRole('rowheader', { name: 'Jan 1, 10:00 UTC · completed' })).toBeVisible();
+  expect(screen.getByRole('rowheader', { name: 'Jan 2, 10:00 UTC · failed' })).toBeVisible();
   fireEvent.click(screen.getByText('About prompt attribution'));
   expect(screen.getByText(/older requests are unattributed, not zero usage/)).toBeVisible();
 });
@@ -56,8 +65,12 @@ it('filters by navigation target and timeframe, refreshes explicitly and ignores
   expect(get.mock.calls[0][1].aborted).toBe(true);
   await act(async () => { resolve(snapshot); });
   expect(screen.queryByText(/latest 3 matching events/)).toBeNull();
+  const scrollIntoView = vi.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
   rerender(<ApiProvider value={api}><PromptUsage window={{ from: '2026-01-02', to: '2026-01-03' }}
     signal={1} target={{ promptRef: 'settings-assistant-prompt', nonce: 2 }} /></ApiProvider>);
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   await waitFor(() => expect(get).toHaveBeenLastCalledWith({
     from: '2026-01-02T00:00:00.000Z', to: '2026-01-03T00:00:00.000Z', promptRef: 'settings-assistant-prompt',
   }, expect.any(AbortSignal)));
@@ -69,10 +82,11 @@ it('reports read failures without claiming zero use and permits a retry', async 
   const get = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(empty);
   mount(get);
   expect(await screen.findByRole('alert')).toHaveTextContent('offline');
-  expect(screen.queryByText(/0 requests/)).toBeNull();
+  expect(screen.queryByRole('group', { name: /^Requests/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh prompt usage' }));
   expect(await screen.findByText(/No attributed events/)).toBeVisible();
-  expect(screen.getByText(/Unavailable AIC/)).toBeVisible();
+  expect(screen.getByRole('group', { name: 'Request AIC: Unavailable (0/0 reported)' })).toBeVisible();
+  expect(screen.getByRole('group', { name: 'Request output tokens: Unavailable (0/0 reported)' })).not.toHaveAttribute('title');
 });
 
 it('reports a non-error usage failure as text', async () => {

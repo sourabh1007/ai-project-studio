@@ -19,14 +19,14 @@ export interface GitRunResult {
 }
 
 /** Runs `git-credential-manager <verb>`, feeding `input` on stdin. */
-export type GitCredentialRunner = (
+type GitCredentialRunner = (
   verb: 'get' | 'store' | 'erase',
   input: string,
   opts: { interactive: boolean },
 ) => Promise<GitRunResult>;
 
 /** Runs `git <args>` (used for the idempotent broker configuration). */
-export type GitConfigRunner = (args: string[]) => Promise<GitRunResult>;
+type GitConfigRunner = (args: string[]) => Promise<GitRunResult>;
 
 export interface AzureDevOpsStatus {
   authenticated: boolean;
@@ -45,7 +45,7 @@ export interface AzureTarget {
   org: string | null;
 }
 
-export interface AzureDevOpsAuth {
+interface AzureDevOpsAuth {
   /**
    * Configure GCM for Azure DevOps the way the IDE needs: OAuth credentials
    * (org-agnostic Entra tokens, no PAT juggling) and the browser sign-in flow

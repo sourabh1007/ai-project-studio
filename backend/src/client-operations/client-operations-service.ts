@@ -14,7 +14,7 @@ import {
   type OperationResult,
 } from './client-operations-contract.js';
 
-export interface ClientOperationsDeps {
+interface ClientOperationsDeps {
   repo: ClientOperationRepo;
   unitOfWork: UnitOfWork;
   clock: Clock;

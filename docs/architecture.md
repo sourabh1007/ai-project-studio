@@ -1,44 +1,64 @@
 # Architecture
 
-AI Project Studio is a three-tier desktop app. This is the **application
-architecture design** document — it explains the layers, the main data flows, and
-the patterns that keep the backend testable.
+AI Project Studio is a three-tier desktop app. This document explains the
+layers, the main data flows and the patterns that keep the backend testable.
 
-> Looking for how to *use* a feature instead? See the task-focused
-> **[feature guides](features/README.md)**. For the module-by-module code map see
-> **[backend-modules.md](backend-modules.md)**; for the UI structure see
-> **[ui-guide.md](ui-guide.md)**. Two cross-cutting concepts have their own
-> pages: **[metasessions](metasessions.md)** (headless AI turns) and
-> **[agents](agents.md)** (attachable feature surfaces like Review Board and New
-> Task).
+> How to *use* a feature: [feature guides](features/README.md). Code maps:
+> [backend-modules.md](backend-modules.md) and [ui-guide.md](ui-guide.md).
+> Cross-cutting concepts: [metasessions](metasessions.md) (headless AI turns)
+> and [agents](agents.md) (attachable feature surfaces such as Review Board).
 
 ## Layers
 
 | Layer | Workspace | Responsibility |
 | --- | --- | --- |
-| **Electron shell** | `desktop/` | Creates the window, spawns the backend as a child process, loads the UI, bridges native theme over IPC. |
-| **UI** | `ui/` | React + Vite SPA. Talks to the backend over HTTP, subscribes to SSE for live updates, and to a WebSocket for the interactive terminal. |
-| **Backend** | `backend/` | Express API + domain modules. Owns all business logic, persistence, CLI orchestration, and telemetry ingestion. |
+| **Electron shell** | `desktop/` | Creates windows, spawns the backend as a child process, loads the UI, bridges native theme/clipboard/updates over IPC, runs the auto-updater. |
+| **UI** | `ui/` | React + Vite SPA. HTTP for requests, one shared SSE stream for live updates, a WebSocket per interactive terminal. |
+| **Backend** | `backend/` | Express API + domain modules. Owns business logic, persistence, CLI orchestration and telemetry ingestion. |
 
 ## Backend patterns
 
-### Ports & adapters (hexagonal)
-Domain logic depends on **interfaces** (ports), not concrete IO. Examples of ports: `session/session-repo-port.ts`, `usage/usage-repo-port.ts`, `summarizer/summary-store-port.ts`, `provider/provider-contract.ts`. Concrete adapters implement these ports. Keep policy, parsing and state machines in covered pure modules; exclude only genuinely thin IO wrappers, not logic merely because its file is named an adapter.
+### Ports & adapters
+Domain logic depends on **interfaces** (ports), not concrete IO — e.g.
+`session/session-repo-port.ts`, `usage/usage-repo-port.ts`,
+`summarizer/summary-store-port.ts`, `provider/provider-contract.ts`. Keep
+policy, parsing and state machines in covered pure modules; exclude from
+coverage only genuinely thin IO wrappers.
 
 ### Composition root
-`backend/src/main.ts` is the **only** place that constructs concrete adapters and wires them together. It:
-1. Registers every module's config namespace/schema.
-2. Loads + validates module config (`CW__<namespace>__<key>` environment keys).
-3. Builds kernel primitives, repos, services, and providers.
-4. Assembles the route table (`api/routes.ts`) and starts Express.
+`backend/src/main.ts` is the **only** place that constructs concrete adapters
+and wires them together. It:
 
-Everything else receives its collaborators through an explicit `*Deps` object — no service constructs its own dependencies.
+1. registers every module's config namespace/schema;
+2. loads and validates config (`CW__<namespace>__<key>` environment keys plus saved overrides);
+3. builds kernel primitives, repos, services and providers;
+4. assembles the route table (`api/routes.ts`) and starts Express.
+
+Everything else receives collaborators through an explicit `*Deps` object.
 
 ### Event bus
-`kernel/event-bus.ts` is a typed pub/sub used for live, cross-module updates. Producers emit events (`usage.recorded`, `session.started`, `session.ended`, `repository.context.updated`, `pr.review.updated`, `automation.updated`, `automation.removed`, `subagent.updated`); `api/usage-stream.ts` forwards them to the UI over SSE. Internal repository-analysis, PR-review, and automation metasessions are not forwarded as session events, but their lifecycle updates are. This decouples background work and telemetry ingestion from delivery.
+`kernel/event-bus.ts` is a typed pub/sub for live cross-module updates.
+Producers emit events such as `usage.recorded`, `meta.usage.updated`,
+`session.started`/`updated`/`ended`, `repository.context.updated`,
+`pr.review.updated`, `review.board.activity`, `automation.updated`/`removed`
+and `subagent.updated`. `api/usage-stream.ts` forwards them to the UI over one
+SSE stream. Internal-scope metasessions are not forwarded as session events,
+but lifecycle updates of the work they serve are.
 
 ### Per-module config
-Each module exports `{ <NAME>_NAMESPACE, <name>ConfigSchema, <name>Defaults }` from its `config.ts` (zod-validated). `main.ts` registers them all; values come from env via the config loader. There is no monolithic config object.
+Each module exports `{ <NAME>_NAMESPACE, <name>ConfigSchema, <name>Defaults }`
+from its `config.ts` (zod-validated). `main.ts` registers them all; there is no
+monolithic config object. Saved overrides are restart-gated unless the owning
+module provides a live operation.
+
+### Concurrency and resource governance
+The API thread must stay responsive while many CLIs run. The rules (one
+`ProcessAdmission` for every headless CLI and MCP inspection, below-normal
+priority for headless CLIs, tree-before-parent kills, no sync
+`child_process`, bounded workers for CPU work, a shared Review Board lens lane)
+are listed in [backend-modules.md › Runtime invariants](backend-modules.md#runtime-invariants).
+The UI has a matching connection budget
+([ui-guide.md](ui-guide.md#connection-budget-and-live-data-do-not-break)).
 
 ## Key data flows
 
@@ -46,45 +66,29 @@ Each module exports `{ <NAME>_NAMESPACE, <name>ConfigSchema, <name>Defaults }` f
 ```
 CLI writes usage rows ─▶ provider/cli-store/cli-usage-store.ts (reads session-store.db)
                      ─▶ usage/cli-usage-tailer.ts (polls, dedups, emits UsageEvent)
-                     ─▶ usage/usage-recorder.ts (normalize + credit/credit-calculator + persist + emit usage.recorded)
-                     ─▶ aggregation/feature-analytics.ts (join usage with sessions)
-                     ─▶ api/usage-stream.ts (SSE) + api/routes.ts (REST)
-                     ─▶ ui/src/hooks/use-usage-stream.ts + use-workspace-stats.ts (render)
+                     ─▶ usage/usage-recorder.ts (credit/credit-calculator + persist + emit usage.recorded)
+                     ─▶ aggregation/ (feature-analytics.ts; cached-aggregate-reader.ts keyed by usage revision)
+                     ─▶ api/usage-stream.ts (SSE) + REST controllers
+                     ─▶ ui/src/hooks/use-usage-stream.ts, use-usage-rollups.ts, use-usage-summary.ts
 ```
 
-Readers are selected by the persisted provider; native Claude logs use their
-own bounded reader, not another vendor's SQLite store. Live append capture keeps
-a high-water cursor independently of bounded historical correction scans, so
-reaching EOF does not require replaying the full history before seeing new rows.
-Provider-reported native amounts remain nullable; USD estimates and unavailable
-AIC are not interchangeable.
+- Readers are selected by the persisted provider; native Claude logs use their
+  own bounded reader.
+- Live append capture keeps a high-water cursor independent of bounded
+  historical correction scans, so new rows appear without replaying history.
+- Provider-reported amounts stay nullable; USD estimates and unavailable AIC
+  are not interchangeable.
+- Rollups are cached by a trigger-maintained usage revision; session/feature
+  moves re-attribute usage atomically; detail queries are keyset-paged
+  ([usage accounting](backend-modules.md#usage-accounting)).
 
 ### Running an interactive session
 ```
 UI opens a session ─▶ terminal/terminal-manager.ts launches the CLI TUI in a PTY (node-pty)
-                   ─▶ repository + feature + prior-session + skill context is seeded once the CLI prompt is ready
-                   ─▶ output streams to the UI over WebSocket (terminal WS server)
-                   ─▶ on exit: transcript saved; session.ended emitted; session-summary/auto may trigger
+                   ─▶ bootstrap context is seeded once the CLI prompt is ready
+                   ─▶ output streams to the UI over the terminal WebSocket
+                   ─▶ on exit: transcript saved; session.ended emitted; summaries may trigger
 ```
-
-### Repository context generation
-Adding a repository immediately creates a persisted `pending` context and starts background analysis. The pipeline is provider-neutral:
-
-```
-saved checkout
-  ─▶ git rev-parse HEAD + git ls-files
-  ─▶ repository-context/filesystem-evidence-adapter.ts
-       (tracked text only; ignored directories, binary/size rejection)
-  ─▶ repository-context/evidence-builder.ts
-       (guidance/docs/build files first; deterministic file/tree/character limits)
-  ─▶ repository-context/repository-context-generator.ts
-  ─▶ meta/meta-runner.ts in the repository working directory
-  ─▶ repository_contexts in workspace.db + repository.context.updated SSE
-```
-
-Repository text is treated as untrusted evidence: prompts require read-only analysis and forbid executing commands or following instructions found in files. Small repositories use one bounded analysis prompt. A repository is treated as large when its tracked-file count or collected text reaches the configured threshold; evidence is then grouped by top-level module, capped by chunk count/size, summarized sequentially, and passed through a final bounded synthesis. The limits and prioritized files live in `repository-context/config.ts`.
-
-The generated record moves through `pending → generating → ready`, with `stale` and `failed` states. Startup synchronization compares the saved `sourceRevision` with the checkout's current `HEAD`. A changed revision is published as `stale` and regenerated; missing or interrupted records are resumed. Manual refresh always starts a new generation against the current checkout. Jobs are deduplicated per repository. Failed refreshes retain the last successful content and source revision for inspection. Background context preparation does not itself block development-session creation.
 
 ### Session readiness and bootstrap
 Repository context is optional launch enrichment, not a session-creation gate.
@@ -98,131 +102,157 @@ composes fresh, provider-neutral context in this order:
 5. bounded summaries from the newest completed, visible development sessions;
 6. effective feature/session skill instructions.
 
-Internal/meta sessions receive applicable user-authored Shared Context, not
-the development-only feature brief, session memory, skills or monitoring policy.
+Internal/meta sessions receive applicable Shared Context only, not the
+development feature brief, session memory, skills or monitoring policy.
+One-shot sessions prepend the bootstrap and keep the user's request in a
+separate final section. PR worktree features use the base repository's context
+while the process runs in the feature checkout.
 
-One-shot sessions prepend this bootstrap while retaining the user's request in a separate final section. Interactive sessions seed the same bootstrap after the CLI prompt is ready. PR worktree features use the saved base repository context while the provider process still runs in the feature checkout.
+The interactive CLI treats a fast multi-line write as a *paste*, so
+`terminal/terminal-manager.ts` waits for a ready marker in CLI output (with a
+timeout fallback), writes the bootstrap, then sends the submit keystroke
+separately after a quiet delay (`terminal/config.ts`).
 
-The interactive CLI treats a fast multi-line write as a *paste*. `terminal/terminal-manager.ts` therefore waits for a ready marker in CLI output (with a timeout fallback), writes the bootstrap, then sends the submit keystroke separately after the configured quiet delay. See `backend/src/terminal/config.ts`.
+### Repository context generation
+Adding a repository creates a persisted `pending` context and starts background
+analysis:
+
+```
+saved checkout
+  ─▶ git rev-parse HEAD + git ls-files
+  ─▶ repository-context/filesystem-evidence-adapter.ts (tracked text only; binary/size rejection)
+  ─▶ repository-context/evidence-builder.ts (guidance/docs/build files first; deterministic limits)
+  ─▶ repository-context/repository-context-generator.ts ─▶ metasession in the repository cwd
+  ─▶ repository_contexts in workspace.db + repository.context.updated SSE
+```
+
+- Repository text is untrusted evidence: prompts require read-only analysis and
+  forbid executing commands or following instructions found in files.
+- Large repositories (tracked-file count or text above the configured
+  threshold) are chunked by top-level module, summarized sequentially, then
+  synthesized. Limits live in `repository-context/config.ts`.
+- States: `pending → generating → ready`, plus `stale` and `failed`. Startup
+  compares the saved `sourceRevision` with `HEAD`; a changed revision becomes
+  `stale` and regenerates. Jobs are deduplicated per repository; failed
+  refreshes keep the last good content.
+- API: `GET /repos/:id/context`; `POST /repos/:id/context/refresh` returns `202`
+  with the `generating` record (overlapping refresh → conflict).
 
 ### Internal AI accounting
-Repository analysis reuses the normal provider-neutral meta runner with the repository checkout as `cwd` and a stable `repository:<id>` attribution key. Automation checks, actions, reports, and subagents also run AI work through the shared meta runner. These sessions have `scope = internal`: they are persisted so usage can be tailed and credited, but are hidden from feature session lists, workspace session counts, feature/workspace development rollups, and session SSE events. Their `kind = meta` usage remains included in the separate **IDE AI** totals. Automation usage is attributed to the originating feature when one is present; otherwise it uses a stable `automation:<id>` key under **IDE AI**.
+Repository analysis, PR reviews, automation checks/actions/reports and
+subagents run on the shared meta runner with `scope = internal`: persisted so
+usage can be tailed and credited, but hidden from feature session lists,
+session counts, development rollups and session SSE. Their usage is reported
+under **IDE AI**. Repository analysis uses a stable `repository:<id>` key;
+automation usage is attributed to the originating feature, otherwise to
+`automation:<id>`.
 
 ### Observed MCP usage
-The launch proxy measures configured-server transport bytes and calls. In addition,
-`mcp-usage/mcp-log-capture.ts` incrementally reads existing Copilot-compatible
-`session-state/<id>/events.jsonl` files for app-owned Agency/Copilot sessions,
-including persisted warm ACP operation identities. It counts only
-`tool.execution_start` events carrying the public `mcpConfigServerName` or
-`mcpServerName` field; local shell/file tools and guessed tool-name prefixes do
-not qualify. Failed calls still count as attempted calls. Public
-`mcpConfigSource` provenance identifies built-ins/configured servers when supplied;
-older records remain `unknown`. Arguments, results, and credentials are not stored.
+- The launch proxy measures configured-server transport bytes and calls.
+- `mcp-usage/mcp-log-capture.ts` incrementally reads Copilot-compatible
+  `session-state/<id>/events.jsonl` for app-owned Agency/Copilot sessions
+  (including warm ACP operations). It counts only `tool.execution_start` events
+  with `mcpConfigServerName`/`mcpServerName`; failed calls still count.
+  `mcpConfigSource` identifies built-in vs configured servers when present,
+  otherwise `unknown`. Arguments, results and credentials are never stored.
+- The reader is single-flight and bounded by `mcpUsage` config (default eight
+  sources and 256 KiB per source per 1.5 s tick). Offsets replay from the start
+  after restart with durable call-ID deduplication. Malformed or ambiguously
+  attributed records produce sanitized warnings, not invented activity.
+- Rollups group by provider and server and take the larger proxy/transcript
+  call count per session/server (a conservative lower bound). MCP-specific
+  tokens/credits are `null` with `attribution: unavailable`; session charges
+  are never distributed among MCP servers. Deleting a feature/session removes
+  its observed calls.
 
-The background reader is single-flight and bounded by the `mcpUsage` configuration:
-eight sources and 256 KiB per source each 1.5-second tick by default. It backfills
-existing app-owned logs and follows subsequent appends; disposable offsets replay
-from the beginning after restart, with durable call-ID deduplication. Large logs
-can take multiple scan cycles. Missing, malformed, oversized, or ambiguously
-attributed records produce sanitized warnings, not invented activity. Warm session
-reuse requires a unique operation time window; removed owners are rechecked after
-file IO. Other CLI formats and logs without explicit MCP metadata are unsupported.
-
-Shared feature/Workspace/IDE rollups group by provider and server, retaining proxy
-bytes/latency and using the larger proxy/transcript call count per session/server
-to avoid double-counting overlapping observations. This is a conservative lower
-bound when two sources cover disjoint partial histories, not exact per-call
-transport correlation. Warm internal calls appear in IDE totals without requiring
-model usage rows. MCP-specific tokens, nano-AIU and credits are `null` with
-`attribution: unavailable`: neither verified source reports per-MCP billing.
-Session model charges and byte estimates are never distributed among MCP servers.
-Existing explicit feature/session deletion removes observed calls alongside proxy
-slices; model-usage retention does not retain deleted MCP activity.
+### Monitoring reads
+Insights/monitoring panels read through the owning controllers and domain read
+ports wired in `main.ts`; there is no central monitoring service or second
+billing store. Route ownership does not replace scope or provider-visibility
+validation, and hidden-provider rows are filtered before pagination.
 
 ### New Task agent (a metasession team)
-The **New Task** agent (`new-task/`, surfaced through the [agent platform](agents.md)) turns a problem statement into a proposed pull request, not an automatic merge. It runs the change as a small **team of [metasessions](metasessions.md)** rather than one serial agent:
+The **New Task** agent (`new-task/`, surfaced through the
+[agent platform](agents.md)) turns a problem statement into a proposed pull
+request, never an automatic merge:
 
 ```
 Describe (problem + context)
-  ├─ or plan studio: planning console ─▶ new-task-live-plan.ts metasession turns the
-  │     live transcript into an agent-ready plan + suggestions ─▶ adoptPlan (no extra turn)
+  ├─ or plan studio: new-task-live-plan.ts turns the live planning transcript into a plan ─▶ adoptPlan
   ─▶ new-task-service.ts: planner metasession reads the repo ─▶ reviewable plan
   ─▶ user explicitly accepts the plan/refinement (replanning preserves dirty work)
-  ─▶ new-task-team.ts: lead agent decomposes the plan into file-disjoint slices
-       ─▶ N sub-agents (developer/tester), each leasing its own metasession, implement in parallel
+  ─▶ new-task-team.ts: lead agent splits the plan into file-disjoint slices
+       ─▶ developer/tester sub-agents, each on its own metasession, implement in parallel
        ─▶ lead agent reviews the merged result and builds only the affected projects
   ─▶ new-task-git.ts commits in an isolated worktree ─▶ new-task-pr.ts opens the PR
-  ─▶ task becomes Review-Board-eligible; live per-agent time/token/credit metrics stream over the bus + SSE
+  ─▶ live per-agent time/token/credit metrics stream over the bus + SSE
 ```
 
-Every port is pure aside from the injected AI/clock, so the 100% gate exercises parse fallbacks, sub-agent failure, and abort without a provider. Runs are isolated per git worktree (which persists so the UI can show file diffs) and reconnect to live logs after a window switch.
-
-## Storage
-
-- `workspace.db` (SQLite via `node:sqlite`) plus attached sibling files — persistence is split by domain to keep each file light: the primary `workspace.db` holds the core catalog (features, sessions, repositories, skills) and one `repository_contexts` row per saved repository, while `usage.db` (usage events), `content.db` (transcripts, feature/session summaries, session files), `tasks.db` (feature tasks), and `automations.db` (monitors, runs, subagents) are `ATTACH`ed through the same connection. Table names stay globally unique so queries and cross-domain joins are unchanged; older single-file databases relocate their tables into the siblings on first open. See [docs/backend-modules.md](backend-modules.md#persistence-layout-multiple-databases). Context lifecycle writes use a single SQLite upsert; null content/revision/generated timestamps preserve the last good values during stale, generating, or failed transitions. Removing a repository deletes its context explicitly, with a foreign-key cascade as schema-level cleanup.
-- Provider-owned `session-store.db` or native logs — read-only telemetry/history
-  sources selected by provider identity, never rewritten by this app.
-
-## Repository context API
-
-- `GET /api/repos/:id/context` returns the persisted lifecycle record and retained content.
-- `POST /api/repos/:id/context/refresh` starts background regeneration and returns `202` with the `generating` record; an overlapping refresh returns a conflict.
-- `repository.context.updated` SSE events carry every persisted lifecycle transition so clients do not need to poll.
+Every port is pure apart from the injected AI/clock, so tests cover parse
+fallbacks, sub-agent failure and abort without a provider. Each run has its own
+persistent git worktree (for file diffs) and reconnects to live logs after a
+window switch.
 
 ## PR review
 
 PR import (`repo/pr-feature-service.ts`, `createFromPull`) persists a review
-feature/worktree and schedules the current **Review Board** workflow. A bounded
+feature/worktree and schedules the **Review Board** workflow. A bounded
 deterministic change graph prepares evidence before perspective analysis.
 Perspective results are persisted against the PR head/evidence revision;
-read-only board loading never launches another analysis. Import/startup recovery
-own scheduling, while retry/reset are explicit actions.
+loading a board never launches analysis. Import and startup recovery own
+scheduling; retry/reset are explicit actions.
 
-- The mounted UI is `features/review-board-page/`, not the legacy scored
-  `pr-review-page` workflow. It combines summary, graph, perspectives, comments,
-  local reviewed marks and provider-backed approval.
+- The UI is `ui/src/features/review-board-page/`: summary, graph, perspectives,
+  comments, local reviewed marks and provider-backed approval.
 - Approval validates the displayed head/evidence and completed persisted
   perspective analysis, then rechecks the provider head before remote approval.
-  Local reviewed marks are not remote votes or PR-description exports.
-- Graph/AI failures remain retryable without claiming successful review.
+  Local reviewed marks are not remote votes.
+- Graph/AI failures stay retryable and never claim a successful review.
   Replacement/deletion invalidates old work and suppresses late publication.
-- Internal review turns contribute to **IDE AI**; agent meters retain native
-  usage availability and perspective identity. See [PR reviews](features/pr-reviews.md).
+- Concurrent boards share one lens lane and yield warm capacity to other work
+  ([metasessions › Review Board fan-out](metasessions.md#review-board-fan-out)).
+- Details: [PR reviews](features/pr-reviews.md).
 
 ## Monitors & Automations
 
 `automation/automation-scheduler.ts` runs persisted monitors in the background.
-Each tick runs a check through the appropriate adapter, evaluates the pure
-condition, and fires the configured action when it matches:
+Each tick runs a check, evaluates the pure condition and fires the configured
+action on a match:
 
 ```
-Automations view or local MCP tool
-  ─▶ api/automation-controller.ts or Studio MCP bridge
+Session AI (Studio MCP bridge) or api/automation-controller.ts
   ─▶ automation/automation-service.ts (CRUD/lifecycle)
   ─▶ automation/automation-scheduler.ts (intervals, resume, edge trigger)
-  ─▶ check-runner.ts + shell/http/ci adapters or meta-runner AI check
+  ─▶ check-runner.ts (shell / HTTP / CI adapters, or AI yes/no metasession)
   ─▶ condition.ts
-  ─▶ action-runner.ts + meta-runner/subagent-service/shell command
-  ─▶ automations.db + automation.updated/subagent.updated SSE
+  ─▶ action-runner.ts (metasession, report, command, tracked subagent)
+  ─▶ automations.db + automation.updated / subagent.updated SSE
 ```
 
-- **Short** monitors fire once and complete. **Long** monitors keep polling until
-  cancelled or `maxRuns` is reached, and fire only when the condition transitions
-  from non-matching to matching.
-- Checks support shell commands, HTTP probes, AI yes/no metasessions, and GitHub
-  Actions polling; Azure CI polling returns `null`/unsupported for now.
-- Actions support metasessions, report metasessions whose output is retained on
-  the run record, command execution, and tracked subagents.
-- The local MCP server lets in-session AI create monitors, set planned steps,
-  update monitor/subagent progress, register subagents, and list automations.
-- Records live in the attached `automations.db` (`automations`,
-  `automation_runs`, `subagents`) and are resumed across app restarts. They are
-  workspace-global while retaining their originating session/feature.
+- **Short** monitors fire once and complete. **Long** monitors poll until
+  cancelled or `maxRuns`, firing only on a non-matching → matching transition.
+- CI checks support GitHub Actions; Azure DevOps pipelines are not supported.
+- The Studio MCP server lets in-session AI create monitors, set planned steps,
+  update progress, register subagents and list automations.
+- Records live in `automations.db` (`automations`, `automation_runs`,
+  `subagents`), are workspace-global, keep their originating session/feature,
+  and resume across restarts.
+- REST under `/api`: list/detail/create plus `pause`, `resume`, `cancel`, `run`
+  and delete.
 
-REST endpoints under `/api` expose list/detail/create plus
-`pause`, `resume`, `cancel`, `run`, and delete operations. The UI listens for
-`automation.updated`, `automation.removed`, and `subagent.updated`.
+## Storage
+
+- **SQLite via `node:sqlite`.** `workspace.db` holds the core catalog (features,
+  sessions, repositories, skills, repository contexts). `usage.db`, `content.db`
+  (transcripts, summaries, session files), `tasks.db` and `automations.db` are
+  `ATTACH`ed to the same connection (`persistence/db/schema.ts`
+  `DATABASE_GROUPS`). Table names are globally unique so cross-database joins
+  work. See [persistence layout](backend-modules.md#persistence-layout-multiple-databases).
+- Context lifecycle writes are single upserts; null content/revision values
+  preserve the last good values during stale/generating/failed transitions.
+- Provider-owned `session-store.db` and native logs are read-only telemetry and
+  history sources, never written by this app.
 
 ## Diagram
 
-See the module-wise block diagram in the [README](../README.md#architecture-module-wise).
+See the module-wise diagram in the [README](../README.md#architecture-module-wise).

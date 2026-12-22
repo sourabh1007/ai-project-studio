@@ -5,7 +5,7 @@ import type { LiveState } from '../lib/stream.js';
 import { useLiveSelector } from '../lib/live-store.js';
 import type { Automation, Subagent } from '../lib/types.js';
 
-export interface AutomationsLive {
+interface AutomationsLive {
   automations: Automation[];
   subagents: Subagent[];
   loading: boolean;

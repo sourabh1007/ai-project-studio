@@ -13,7 +13,7 @@
  * real memory) and starve the whole machine, which surfaces as the backend
  * becoming slow/unresponsive to unrelated requests.
  */
-export interface ParentStdinWatchable {
+interface ParentStdinWatchable {
   once(event: 'end' | 'close', cb: () => void): unknown;
 }
 

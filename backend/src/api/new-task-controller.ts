@@ -2,7 +2,7 @@ import { ValidationError } from '../kernel/error-types.js';
 import type { NewTaskService } from '../new-task/new-task-contract.js';
 import type { Route } from './http-contract.js';
 
-export interface NewTaskControllerDeps {
+interface NewTaskControllerDeps {
   newTask: NewTaskService;
 }
 

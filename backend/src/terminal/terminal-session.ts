@@ -13,7 +13,7 @@ import {
  * is a later size change inside the same replay and must only resize, in order,
  * between the surrounding output.
  */
-export type ReplayGeometryPhase = 'attach' | 'boundary';
+type ReplayGeometryPhase = 'attach' | 'boundary';
 
 /** A connected client that receives terminal output and the final exit code. */
 export interface TerminalOutputSink {
@@ -35,7 +35,7 @@ export interface TerminalOutputSink {
   suppressible?: boolean;
 }
 
-export interface TerminalSessionDeps {
+interface TerminalSessionDeps {
   sessionId: string;
   generation?: number;
   pty: PtyProcess;

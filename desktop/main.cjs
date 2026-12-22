@@ -132,6 +132,12 @@ const BACKEND_RESTART_DELAYS_MS = [500, 1000, 2000, 5000, 10000];
 // Having served for this long means the failure was transient rather than a
 // launch defect, so the next crash starts again from the shortest delay.
 const BACKEND_RESTART_RESET_MS = 60000;
+// The owned-process ledger is refreshed this often while a backend runs, so a
+// later force restart or clean start can find processes the backend started.
+const OWNED_PROCESS_SNAPSHOT_MS = 90000;
+// Reaping leftovers of an earlier run must never hold startup for long.
+const STARTUP_REAP_BUDGET_MS = 6000;
+const OWNED_PROCESS_LEDGER = path.join(app.getPath('userData'), 'owned-processes.json');
 
 /** @type {import('node:child_process').ChildProcess | null} */
 let backend = null;
@@ -152,6 +158,12 @@ let userQuitConfirmed = false;
 let supervisedPort = null;
 let backendRestarts = 0;
 let backendRestartTimer = null;
+// Set once a force restart/quit starts. It bypasses the cooperative gate and
+// must never be raced by crash supervision or another shutdown prompt.
+let forcing = false;
+let forceAction = null;
+let ownedProcesses = null;
+let ownedProcessTimer = null;
 
 // On Windows, when the app shuts down the stdout/stderr pipe can close before
 // the backend's exit/log handlers run; a raw write then throws EPIPE, which
@@ -274,7 +286,7 @@ function backendStartupError(owner) {
 /** Spawns the backend as a Node process. Electron's bundled Node lacks the
  * experimental `node:sqlite` builtin, so we provision Node 24.20.0. */
 function startBackend(port) {
-  if (backend || shutdownAction || !isBackendShutdownConfirmed()) {
+  if (backend || shutdownAction || forcing || !isBackendShutdownConfirmed()) {
     throw new Error('The previous backend is still owned or shutdown is in progress.');
   }
   const userData = app.getPath('userData');
@@ -414,6 +426,9 @@ function confirmQuitAfterUnresponsiveBackend() {
         defaultId: 0, cancelId: 0, noLink: true,
       });
       if (response !== 1 || backendOwner !== owner || backend !== child) return false;
+      // Killing only the root would orphan its terminals, CLI workers and MCP
+      // servers, so end the whole owned tree first.
+      await ownedProcessControl()?.terminate({ kind: 'force-quit', reason: 'backend not responding', backendPid: child.pid });
       try {
         child.kill('SIGKILL');
       } catch {
@@ -478,7 +493,7 @@ function ownBackend(child, nonce, launchId) {
       backendControl = null;
       // Only an *unexpected* death is a failure worth recording; an exit that
       // follows a quit, relaunch or cooperative stop was asked for.
-      if (!(shutdownAction || stoppingBackend || exitOnlyOwner || owner.acknowledged)) {
+      if (!(shutdownAction || stoppingBackend || exitOnlyOwner || forcing || owner.acknowledged)) {
         recordBackendFailure({
           kind: 'exit',
           code,
@@ -536,7 +551,7 @@ function reportBackendUnavailable(owner, reason) {
  * resurrect the very process the user just stopped.
  */
 function superviseBackendExit(owner) {
-  if (supervisedPort === null || shutdownAction || stoppingBackend || exitOnlyOwner ||
+  if (supervisedPort === null || shutdownAction || stoppingBackend || exitOnlyOwner || forcing ||
       owner.acknowledged || backendOwner !== owner) {
     return;
   }
@@ -552,12 +567,13 @@ function superviseBackendExit(owner) {
   safeWrite(process.stderr, `[desktop] backend exited unexpectedly; restarting in ${delay}ms (attempt ${backendRestarts})\n`);
   backendRestartTimer = setTimeout(() => {
     backendRestartTimer = null;
-    if (shutdownAction || exitOnlyOwner || backend || backendOwner !== owner) return;
+    if (shutdownAction || exitOnlyOwner || forcing || backend || backendOwner !== owner) return;
     // Safe to release: this process is reaped, so nothing of it survives to be
     // displaced by the replacement.
     backendOwner = null;
     try {
       startBackend(supervisedPort);
+      void snapshotOwnedProcesses();
     } catch (error) {
       backendOwner = owner;
       reportBackendUnavailable(owner, `restarting it failed (${error})`);
@@ -608,12 +624,193 @@ async function stopBackend() {
 }
 
 function reportShutdownFailure(action) {
+  if (forcing) return;
   const message = backendOwner?.outcome && !isBackendShutdownConfirmed()
     ? `Cannot ${action}: the backend exited without confirmed cooperative cleanup. No replacement or installer was started. Keep this window open and check diagnostics before recovering the backend.`
     : `Cannot ${action}: backend shutdown was not confirmed. The app has not quit or started a replacement. Wait for active work to finish, then try again.`;
   safeWrite(process.stderr, `[desktop] ${message}\n`);
   startupSplash?.fail?.(new Error(message));
-  dialog.showErrorBox('Shutdown not confirmed', message);
+  void offerForceAfterShutdownFailure(action, message);
+}
+
+/**
+ * Another shutdown is still in flight and may yet succeed, so this is not a
+ * failure: inform without offering a force action that could race it.
+ */
+function reportShutdownBusy(action, inFlight) {
+  if (forcing) return;
+  const message = `Cannot ${action} yet: the app is already finishing a ${inFlight}. Wait for it to complete, then try again.`;
+  safeWrite(process.stderr, `[desktop] ${message}\n`);
+  try {
+    void dialog.showMessageBox({ type: 'info', title: 'Shutdown in progress', icon: appIcon() || undefined, message, buttons: ['OK'], noLink: true });
+  } catch (error) {
+    safeWrite(process.stderr, `[desktop] Could not show the shutdown notice: ${error}\n`);
+  }
+}
+
+/**
+ * The cooperative gate stays strict, but its failure is no longer a dead end:
+ * the user may force a restart (or, for quit, a force quit) instead. An update
+ * never continues into its installer after a forced kill; it only restarts.
+ */
+async function offerForceAfterShutdownFailure(action, message) {
+  const relaunch = action !== 'quit';
+  try {
+    const { response } = await dialog.showMessageBox({
+      type: 'warning', title: 'Shutdown not confirmed', icon: appIcon() || undefined,
+      message, detail: forceDetail(relaunch),
+      buttons: ['Cancel', relaunch ? 'Force restart' : 'Force quit'],
+      defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (response !== 1) return false;
+    return await forceTerminate({ reason: `${action} not confirmed`, relaunch, confirmed: true });
+  } catch (error) {
+    safeWrite(process.stderr, `[desktop] Could not offer a forced ${relaunch ? 'restart' : 'quit'}: ${error}\n`);
+    dialog.showErrorBox('Shutdown not confirmed', message);
+    return false;
+  }
+}
+
+function forceDetail(relaunch) {
+  return `${relaunch ? 'Force restart' : 'Force quit'} ends the backend and every CLI, terminal, metasession and MCP process AI Project Studio started, plus leftovers from earlier runs. Running terminal work and unfinished AI work are lost; your saved workspace and completed results are kept.${relaunch ? ' The app then starts again with fresh processes.' : ''}`;
+}
+
+/** The app's own process signatures, used to recognize orphans of earlier runs. */
+function appProcessSignatures() {
+  return [
+    path.join(app.getPath('userData'), 'runtime') + path.sep,
+    BACKEND_ENTRY,
+    path.join(path.dirname(BACKEND_ENTRY), 'automation', 'mcp', 'studio-mcp-server.js'),
+  ];
+}
+
+function ownedProcessControl() {
+  if (ownedProcesses) return ownedProcesses;
+  try {
+    ownedProcesses = require('./force-restart.cjs').createDesktopOwnedProcessControl({
+      platform: process.platform,
+      env: process.env,
+      execFile: require('node:child_process').execFile,
+      kill: (pid, signal) => process.kill(pid, signal),
+      fs: fs.promises,
+      ledgerFile: OWNED_PROCESS_LEDGER,
+      signatures: appProcessSignatures(),
+      selfPid: process.pid,
+      getBackendPid: () => backend?.pid ?? null,
+      record: (entry) => recordBackendFailure(entry),
+      report: (text) => safeWrite(process.stderr, `[desktop] owned processes: ${text}\n`),
+    });
+  } catch (error) {
+    safeWrite(process.stderr, `[desktop] Owned-process control unavailable: ${error}\n`);
+  }
+  return ownedProcesses;
+}
+
+async function forgetConfirmedLaunch(owner) {
+  if (!owner?.launchId) return;
+  try {
+    await ownedProcessControl()?.forgetLaunch(owner.launchId);
+  } catch {
+    /* The ledger is advisory; a stale entry is only re-checked by pid and start time. */
+  }
+}
+
+function snapshotOwnedProcesses() {
+  return Promise.resolve(ownedProcessControl()?.snapshot({ launchId: backendOwner?.launchId ?? null }))
+    .catch(() => {});
+}
+
+function startOwnedProcessMonitor() {
+  void snapshotOwnedProcesses();
+  if (ownedProcessTimer) return;
+  ownedProcessTimer = setInterval(() => void snapshotOwnedProcesses(), OWNED_PROCESS_SNAPSHOT_MS);
+  ownedProcessTimer.unref?.();
+}
+
+/** Ends leftovers of an earlier run so they cannot hold the port, databases or CLI locks. */
+async function reapPreviousRun(splash) {
+  splash?.progress?.('Cleaning up processes from the previous session…');
+  const result = await Promise.resolve(ownedProcessControl()?.reapLeftovers({ budgetMs: STARTUP_REAP_BUDGET_MS }))
+    .catch(() => null);
+  if (result?.targeted) {
+    safeWrite(process.stderr, `[desktop] Ended ${result.killed} leftover process(es) from an earlier run${result.survivors.length ? `; ${result.survivors.length} could not be ended` : ''}.\n`);
+  }
+  return result;
+}
+
+/**
+ * Force restart (or force quit): ends every process the app owns without the
+ * backend's cooperation, verifies, records the outcome, then relaunches or
+ * exits. Deliberately outside the cooperative gate — `stoppingBackend` and
+ * `shutdownAction` cannot block it — and crash supervision is disabled first so
+ * the killed backend is never respawned.
+ */
+function forceTerminate({ reason, relaunch = true, confirmed = false }) {
+  if (forceAction) return forceAction;
+  forceAction = (async () => {
+    if (!confirmed && !(await confirmForce(relaunch))) return false;
+    forcing = true;
+    supervisedPort = null;
+    if (backendRestartTimer) {
+      clearTimeout(backendRestartTimer);
+      backendRestartTimer = null;
+    }
+    if (ownedProcessTimer) {
+      clearInterval(ownedProcessTimer);
+      ownedProcessTimer = null;
+    }
+    startupCancelled = true;
+    startupAbort.abort();
+    notifyLifecycleState('closing');
+    const result = await ownedProcessControl()?.terminate({
+      kind: relaunch ? 'force-restart' : 'force-quit', reason,
+    }) ?? null;
+    if (result?.survivors.length) await reportForceSurvivors(result.survivors, relaunch);
+    if (relaunch) app.relaunch();
+    app.exit(0);
+    return true;
+  })().catch((error) => {
+    safeWrite(process.stderr, `[desktop] Force ${relaunch ? 'restart' : 'quit'} failed: ${error}\n`);
+    if (forcing) {
+      if (relaunch) app.relaunch();
+      app.exit(0);
+      return true;
+    }
+    return false;
+  }).finally(() => {
+    forceAction = null;
+  });
+  return forceAction;
+}
+
+async function confirmForce(relaunch) {
+  try {
+    const { response } = await dialog.showMessageBox({
+      type: 'warning', title: relaunch ? 'Force restart' : 'Force quit', icon: appIcon() || undefined,
+      message: relaunch ? 'Force restart AI Project Studio?' : 'Force quit AI Project Studio?',
+      detail: forceDetail(relaunch),
+      buttons: ['Cancel', relaunch ? 'Force restart' : 'Force quit'],
+      defaultId: 0, cancelId: 0, noLink: true,
+    });
+    return response === 1;
+  } catch (error) {
+    safeWrite(process.stderr, `[desktop] Force confirmation could not be shown: ${error}\n`);
+    return false;
+  }
+}
+
+async function reportForceSurvivors(survivors, relaunch) {
+  const names = survivors.slice(0, 10).map((p) => `${p.name || 'process'} (PID ${p.pid})`).join('\n');
+  try {
+    await dialog.showMessageBox({
+      type: 'warning', title: 'Some processes could not be ended', icon: appIcon() || undefined,
+      message: `${survivors.length} process${survivors.length === 1 ? '' : 'es'} started by AI Project Studio could not be ended.`,
+      detail: `${names}\n\n${relaunch ? 'The app restarts anyway. ' : ''}End them from Task Manager if they keep running.`,
+      buttons: ['OK'], defaultId: 0, noLink: true,
+    });
+  } catch {
+    /* Already logged in desktop-supervisor.log; the restart must continue. */
+  }
 }
 
 function releaseFailedUpdateGate() {
@@ -638,7 +835,7 @@ function runAfterBackendStop(action, proceed, terminal = true) {
     if (shutdownAction.action === action) {
       return shutdownAction.promise;
     }
-    reportShutdownFailure(action);
+    reportShutdownBusy(action, shutdownAction.action);
     return Promise.resolve(false);
   }
   const generation = backendGeneration;
@@ -662,6 +859,15 @@ function runAfterBackendStop(action, proceed, terminal = true) {
         return false;
       }
       attempt.confirmed = true;
+      // A force restart/quit took over while this stop was in flight: it owns the
+      // exit, so never run the normal follow-up (a relaunch or an update installer).
+      if (forcing) {
+        attempt.confirmed = false;
+        return false;
+      }
+      // Confirmed cleanup proves this launch's tree is gone; earlier runs'
+      // unconfirmed leftovers stay in the ledger until they are seen dead.
+      await forgetConfirmedLaunch(backendOwner);
       proceed();
       return true;
     } catch {
@@ -802,6 +1008,13 @@ function installApplicationMenu() {
     {
       label: 'Check for Updates…',
       click: () => void updateManager.checkForUpdates(true),
+    },
+    { type: 'separator' },
+    {
+      // Handled entirely in the main process, so it still works when the
+      // interface or the backend is frozen.
+      label: 'Force Restart…',
+      click: () => void forceTerminate({ reason: 'menu', relaunch: true }),
     },
     ...(isMac
       ? []
@@ -1204,6 +1417,21 @@ function initializeDesktop() {
     });
   });
 
+  // Force variants end every owned process without the backend's cooperation.
+  // Main shows its own native confirmation, so a renderer cannot skip it.
+  ipcMain.handle('app:forceRestart', (event) => {
+    if (!isTrustedSender(event)) {
+      return false;
+    }
+    return forceTerminate({ reason: 'renderer', relaunch: true });
+  });
+  ipcMain.handle('app:forceQuit', (event) => {
+    if (!isTrustedSender(event)) {
+      return false;
+    }
+    return forceTerminate({ reason: 'renderer', relaunch: false });
+  });
+
   // Native folder picker for choosing a local checkout/clone directory when
   // adding a repository, so the user can browse instead of typing a raw path.
   // Returns the selected absolute path, or null if the dialog was dismissed.
@@ -1437,13 +1665,17 @@ async function bootstrap() {
     }
     await ensureBackendDependencies(splash);
     if (startupCancelled) return;
+    await reapPreviousRun(splash);
+    if (startupCancelled) return;
     const port = await stablePort.resolve();
     if (startupCancelled) return;
     startBackend(port);
+    void snapshotOwnedProcesses();
     splash.update('connecting');
     await waitForBackend(port);
     // Proven ready: from here a backend exit is a crash worth recovering from.
     supervisedPort = port;
+    startOwnedProcessMonitor();
     loadUrl = `http://${HOST}:${port}/`;
   }
   if (startupCancelled) return;

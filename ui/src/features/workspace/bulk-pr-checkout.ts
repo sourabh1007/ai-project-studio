@@ -3,7 +3,7 @@ import type { Feature } from '../../lib/types.js';
 import { mapWithConcurrency } from '../../lib/review-board-progress.js';
 import type { SelectedPull } from './pr-review-picker.js';
 
-export const PR_CHECKOUT_CONCURRENCY = 2;
+const PR_CHECKOUT_CONCURRENCY = 2;
 
 export function bulkReviewName(date = new Date()): string {
   return `Bulk PR Review — ${date.toLocaleDateString('en-GB', {

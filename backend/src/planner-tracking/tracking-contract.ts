@@ -2,7 +2,7 @@ import type { PlannerTask } from '../planner/planner-contract.js';
 
 export interface WorkEvidence {
   id: string;
-  kind: 'prompt' | 'response' | 'agent' | 'skill' | 'pr';
+  kind: 'prompt' | 'response' | 'agent' | 'skill' | 'pr' | 'meeting';
   label: string;
   text: string;
   at: string;

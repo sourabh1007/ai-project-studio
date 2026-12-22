@@ -101,6 +101,14 @@ it('restarts the app via the desktop bridge', async () => {
   await waitFor(() => expect(relaunch).toHaveBeenCalled());
 });
 
+it('force restarts through the desktop bridge, even in the embedded System & health card', async () => {
+  const forceRestart = vi.fn().mockResolvedValue(true);
+  renderSection(makeApi(), { bridge: { forceRestart }, embedded: true });
+  await screen.findByText('All systems operational');
+  fireEvent.click(screen.getByRole('button', { name: /Force restart/ }));
+  await waitFor(() => expect(forceRestart).toHaveBeenCalledTimes(1));
+});
+
 it('reveals the log directory when clicked', async () => {
   const revealFile = vi.fn();
   renderSection(makeApi(), { bridge: { revealFile }, logDirectory: 'C:/logs' });

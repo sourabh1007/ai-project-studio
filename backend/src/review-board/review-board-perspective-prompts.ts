@@ -48,7 +48,7 @@ export const REVIEW_PERSPECTIVE_IDS = [
 export type ReviewPerspectiveId = (typeof REVIEW_PERSPECTIVE_IDS)[number];
 
 /** The two `reviewBoard.*` config keys that back one lens' editable prompt. */
-export interface PerspectiveConfigKeys {
+interface PerspectiveConfigKeys {
   focus: string;
   issueFormat: string;
 }
@@ -299,7 +299,7 @@ export const RESPONSE_ENVELOPE = [
 ].join('\n');
 
 /** Section 2 + Section 3 defaults for one lens. */
-export interface PerspectivePromptParts {
+interface PerspectivePromptParts {
   /** Section 2 — what this lens digs into, tied to the change. */
   focus: string;
   /** Section 3 — how this lens' findings/rationale should read. */

@@ -6,7 +6,7 @@ export interface AgencyMcpConfigRunner {
   run(args: string[]): Promise<{ code: number; stdout: string; stderr?: string }>;
 }
 
-export interface AgencyMcpConfigStoreDeps {
+interface AgencyMcpConfigStoreDeps {
   runner: AgencyMcpConfigRunner;
   sourcePath: string;
   scope?: 'global';

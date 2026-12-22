@@ -15,7 +15,7 @@ export interface MetaSettingsView {
   warmPoolEnabled: boolean;
 }
 
-export interface MetaSettingsControllerDeps {
+interface MetaSettingsControllerDeps {
   /** Current provider/model + warm-pool flag. */
   get: () => MetaSettingsView;
   /** Applies a provider/model patch and returns the resulting settings. */

@@ -160,7 +160,7 @@ describe('featureNameForTask', () => {
   });
 
   it('falls back when the title is blank', () => {
-    expect(featureNameForTask(makeTask({ title: '   ' }))).toBe('Planner task');
+    expect(featureNameForTask(makeTask({ title: '   ' }))).toBe('Task Tracker task');
   });
 
   it('uses the first non-empty line of a multi-line title', () => {

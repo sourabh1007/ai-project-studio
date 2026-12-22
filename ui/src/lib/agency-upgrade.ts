@@ -6,9 +6,9 @@
  */
 import type { AgencyStatus, AgencyUpgradePhase } from './types.js';
 
-export type AgencyUpgradeTone = 'info' | 'success' | 'danger' | 'muted';
+type AgencyUpgradeTone = 'info' | 'success' | 'danger' | 'muted';
 
-export interface AgencyUpgradeUi {
+interface AgencyUpgradeUi {
   /** Current phase, defaulting to 'idle' when the backend omits upgrade state. */
   phase: AgencyUpgradePhase;
   headline: string;

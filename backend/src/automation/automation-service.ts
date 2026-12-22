@@ -34,7 +34,7 @@ export interface CreateAutomationInput {
   plannedSteps?: PlannedStep[];
 }
 
-export interface AutomationServiceDeps {
+interface AutomationServiceDeps {
   repo: AutomationRepo;
   subagents?: Pick<SubagentRepo, 'deleteByAutomation'>;
   ownedArtifacts?: {

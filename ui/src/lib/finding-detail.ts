@@ -1,5 +1,5 @@
 /** The labelled sections a review finding's free-text detail may contain. */
-export const DETAIL_LABELS = [
+const DETAIL_LABELS = [
   'Problem',
   'Where',
   'Impact',
@@ -13,7 +13,7 @@ export const DETAIL_LABELS = [
 ];
 
 /** One block of a finding detail: a labelled (or lead-in unlabelled) body. */
-export interface DetailSection {
+interface DetailSection {
   label: string | null;
   body: string;
 }

@@ -68,6 +68,7 @@ import {
 } from './metasession-health.js';
 import { LANE_INFO, isRecent, sessionWork } from '../../lib/metasession-view.js';
 import { refreshMetasessionHealth } from '../../hooks/use-metasession-health.js';
+import { MetasessionConsole } from './metasession-console.js';
 
 const STATE_LABEL: Record<MetaSessionState, string> = {
   warming: 'Warming',
@@ -155,6 +156,7 @@ function SessionDetailsModal({
   now,
   onClose,
   onControl,
+  onPrompt,
 }: {
   info: MetaSessionInfo;
   model: string | undefined;
@@ -162,6 +164,8 @@ function SessionDetailsModal({
   onClose: () => void;
   /** Replaces the session (recycle) or cancels its turn and replaces it (stop). */
   onControl: (action: 'recycle' | 'stop') => Promise<void>;
+  /** Runs one console prompt on this session and resolves with the reply. */
+  onPrompt: (prompt: string) => Promise<string>;
 }) {
   const [controlling, setControlling] = useState<'recycle' | 'stop' | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
@@ -254,33 +258,7 @@ function SessionDetailsModal({
           </dd>
         </dl>
 
-        {info.live && (
-          <div className="metasession-live">
-            <div className="metasession-live-head">
-              <span className="metasession-chip-dot metasession-dot-busy" />
-              <span className="metasession-live-title">Live conversation</span>
-              <span className="metasession-live-work">
-                {info.live.label ?? purposeLabel(info.live.purpose)}
-              </span>
-            </div>
-            <div className="metasession-turn-message">
-              <span className="metasession-turn-role">IDE → AI · prompt</span>
-              <pre className="metasession-turn-text">{info.live.prompt}</pre>
-            </div>
-            <div className="metasession-turn-message">
-              <span className="metasession-turn-role">AI → IDE · response</span>
-              {info.live.response.length === 0 ? (
-                <p className="metasession-turn-waiting">
-                  <Spinner /> Waiting for the assistant to respond…
-                </p>
-              ) : (
-                <pre className="metasession-turn-text">
-                  {info.live.response}
-                </pre>
-              )}
-            </div>
-          </div>
-        )}
+        <MetasessionConsole info={info} now={now} onPrompt={onPrompt} />
 
         <div className="metasession-history">
           <button
@@ -488,6 +466,7 @@ function PoolStatus({
   draftSize,
   onApplySuggestion,
   onControl,
+  onPrompt,
 }: {
   pool: MetaPoolStat;
   /** Sessions reserved for IDE background jobs. */
@@ -499,6 +478,8 @@ function PoolStatus({
   onApplySuggestion: (size: number) => void;
   /** Recycles or stops one session, then refreshes the status. */
   onControl: (sessionId: string, action: 'recycle' | 'stop') => Promise<void>;
+  /** Runs one console prompt on that session and resolves with the reply. */
+  onPrompt: (sessionId: string, prompt: string) => Promise<string>;
 }) {
   const rendered = useAnimatedSessions(pool.sessions);
   const reservedRendered = useAnimatedSessions(reserved?.sessions ?? NO_SESSIONS);
@@ -774,6 +755,7 @@ function PoolStatus({
           now={now}
           onClose={() => setDetailId(null)}
           onControl={(action) => onControl(detail.id, action)}
+          onPrompt={(prompt) => onPrompt(detail.id, prompt)}
         />
       )}
     </div>
@@ -1149,7 +1131,7 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
     live &&
       (live.live > live.size ||
         live.sessions.some((s) => s.state === 'warming' || s.state === 'busy')),
-  );
+  ) || Boolean(status.data?.reserved?.sessions.some((s) => s.state === 'busy'));
 
   useEffect(() => {
     const intervalMs = converging ? CONVERGING_POLL_MS : POLL_MS;
@@ -1237,6 +1219,14 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
     onControl={async (sessionId, action) => {
       await (action === 'stop' ? api.stopMetaSession(sessionId) : api.recycleMetaSession(sessionId));
       status.reload();
+    }}
+    onPrompt={async (sessionId, prompt) => {
+      status.reload();
+      try {
+        return (await api.promptMetaSession(sessionId, prompt)).text;
+      } finally {
+        status.reload();
+      }
     }}
     draftSize={Number(size)}
     onApplySuggestion={(next) => { setSize(String(next)); setSaved(false); }}

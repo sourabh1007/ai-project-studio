@@ -28,7 +28,7 @@ export const CURSOR_MAX_HIDDEN_MS = 300;
 
 const CURSOR_MODE = 25;
 
-export interface CursorSettleDeps {
+interface CursorSettleDeps {
   settleMs?: number;
   maxHiddenMs?: number;
   now?: () => number;
@@ -40,7 +40,7 @@ export interface CursorSettleDeps {
   show(): void;
 }
 
-export interface CursorSettleGate {
+interface CursorSettleGate {
   /**
    * Handle a private-mode DECSET (`set`) / DECRST sequence. Returns true when
    * the sequence was consumed and xterm's default handler must not run.

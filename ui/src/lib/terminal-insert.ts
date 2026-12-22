@@ -4,7 +4,7 @@
  * The matching TerminalView replaces the console's current draft with the text
  * (it is not submitted) and marks the event handled.
  */
-export const TERMINAL_INSERT_EVENT = 'cw:terminal-insert';
+const TERMINAL_INSERT_EVENT = 'cw:terminal-insert';
 
 interface TerminalInsertDetail {
   sessionId: string;

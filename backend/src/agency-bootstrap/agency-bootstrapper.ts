@@ -43,7 +43,7 @@ export type AgencyInstallEvent =
   | { kind: 'done' }
   | { kind: 'error'; message: string };
 
-export interface AgencyBootstrapDeps {
+interface AgencyBootstrapDeps {
   installConfig?: () => AgencyBootstrapConfig;
   platform: NodeJS.Platform;
   detect: AgencyDetector;
@@ -59,7 +59,7 @@ export interface AgencyBootstrapDeps {
   readVersion?: () => Promise<string | null>;
 }
 
-export interface AgencyBootstrapper {
+interface AgencyBootstrapper {
   /** Reports whether agency is installed right now. */
   status(): AgencyStatus;
   /** Current auto-upgrade phase, for status polling by the UI. */

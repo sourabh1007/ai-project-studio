@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type {
   MetaUsageActivity,
   ModelBreakdown,
@@ -15,13 +15,14 @@ import {
   formatTokens,
   nanoAiuToAic,
 } from '../../lib/format.js';
+import { formatCount } from '../../lib/usage-chart.js';
 import { AiIcon, ClockIcon, McpIcon, UsageIcon, WorkspaceContextIcon } from '../../components/icons.js';
 import { McpUsageCharts } from '../../components/mcp-usage-charts.js';
 import { SkillUsage } from '../../components/skill-usage.js';
 import { Insights } from '../monitoring/insights.js';
 import { UsageInsights } from './usage-insights.js';
 import { OperationInsights } from '../meta-operations/operation-insights.js';
-import { useMotion } from '../../hooks/use-motion.js';
+import { Kpi, UsageBarRow, UsageSection } from './usage-charts.js';
 import { PromptUsage, type PromptUsageTarget } from './prompt-usage.js';
 import { BrandedLoader, LoadingStatus } from '../../components/loading.js';
 
@@ -49,7 +50,7 @@ export function UsageView({ signal, promptTarget }: { signal: number; promptTarg
   const rollup = scope === 'workspace' ? state.workspace : state.ide;
 
   return (
-    <div className="dashboard usage-explorer">
+    <div className={`dashboard usage-explorer ${state.loading && rollup ? 'is-refreshing' : ''}`.trim()} aria-busy={state.loading}>
       <header className="dash-header">
         <h2 className="dash-title">Usage</h2>
         <p className="dash-description">
@@ -94,7 +95,7 @@ export function UsageView({ signal, promptTarget }: { signal: number; promptTarg
         </div>
       </div>
 
-      <p className="field-hint">
+      <p className="field-hint usage-window">
         Showing {state.window.from} to {state.window.to} (UTC, end exclusive).
         {state.loading && rollup && ' Updating the selected time frame; the previous window remains visible until it loads.'}
       </p>
@@ -108,19 +109,23 @@ export function UsageView({ signal, promptTarget }: { signal: number; promptTarg
         </div>
       )}
 
-      <PromptUsage window={state.window} signal={signal} target={promptTarget} />
       {rollup && (
         <>
           <Totals rollup={rollup} />
           <PeriodBreakdown periods={rollup.periods} granularity={state.granularity} />
+        </>
+      )}
+      <PromptUsage window={state.window} signal={signal} target={promptTarget} />
+      {rollup && (
+        <>
           <div className="usage-split">
             <ModelTable rows={rollup.byModel} />
             <ProviderTable rows={rollup.byProvider} />
           </div>
-          <Section icon={<McpIcon size={16} />} title="MCP servers"
+          <UsageSection icon={<McpIcon size={16} />} title="MCP servers"
             hint={scope === 'ide' ? 'IDE metasession tool usage' : 'Workspace tool usage'}>
             <McpUsageCharts rows={rollup.byMcpServer} scope={scope === 'ide' ? 'internal' : 'feature'} />
-          </Section>
+          </UsageSection>
         </>
       )}
       <Insights title="Activity calendar and trends">{() => <UsageInsights scope={scope} signal={signal} window={state.window} />}</Insights>
@@ -141,55 +146,31 @@ export function UsageView({ signal, promptTarget }: { signal: number; promptTarg
   );
 }
 
+const trendOf = (periods: UsagePeriod[], pick: (period: UsagePeriod) => number | null) =>
+  periods.length > 1 ? periods.map(pick) : undefined;
+
 function Totals({ rollup }: { rollup: UsageRollup }) {
   const t = rollup.totals;
+  const trends = useMemo(() => ({
+    aic: trendOf(rollup.periods, (p) => p.nanoAiu),
+    credits: trendOf(rollup.periods, (p) => p.credits),
+    sessions: trendOf(rollup.periods, (p) => p.sessions),
+    input: trendOf(rollup.periods, (p) => p.inputTokens),
+    output: trendOf(rollup.periods, (p) => p.outputTokens),
+  }), [rollup.periods]);
+  const count = (value: number | null) => formatCount(value!);
+  const exact = (value: number | null) => formatTokens(Math.round(value!));
   return (
-    <section className="dash-kpis usage-kpis">
-      <Kpi value={t.nanoAiu} format={formatAic} label="AI credits (AIC)" accent="var(--accent)" />
-      <Kpi value={t.credits} format={formatCredits} label="Vendor credits" accent="#8b5cf6" />
+    <section className="dash-kpis usage-kpis" aria-label="Usage totals">
+      <Kpi value={t.nanoAiu} format={formatAic} label="AI credits (AIC)" accent="var(--accent)" trend={trends.aic} />
+      <Kpi value={t.credits} format={formatCredits} label="Vendor credits" accent="#8b5cf6" trend={trends.credits} />
       {t.usdEstimate !== undefined && t.usdEstimate !== null && (
         <Kpi value={t.usdEstimate} format={(value) => `$${value!.toFixed(4)}`} label="USD estimate (not AIC)" accent="#8b5cf6" />
       )}
-      <Kpi value={t.sessions} format={(value) => String(Math.round(value!))} label="Sessions" accent="#0ea5e9" />
-      <Kpi value={t.inputTokens} format={(value) => formatTokens(Math.round(value!))} label="Input tokens" accent="#22c55e" />
-      <Kpi value={t.outputTokens} format={(value) => formatTokens(Math.round(value!))} label="Output tokens" accent="#f59e0b" />
+      <Kpi value={t.sessions} format={count} exact={exact} label="Sessions" accent="#0ea5e9" trend={trends.sessions} />
+      <Kpi value={t.inputTokens} format={count} exact={exact} label="Input tokens" accent="#22c55e" trend={trends.input} />
+      <Kpi value={t.outputTokens} format={count} exact={exact} label="Output tokens" accent="#f59e0b" trend={trends.output} />
     </section>
-  );
-}
-
-function Kpi({ value, format, label, accent }: {
-  value: number | null; format: (value: number | null) => string; label: string; accent: string;
-}) {
-  const motion = useMotion();
-  const [shown, setShown] = useState(value);
-  const current = useRef(value);
-  useEffect(() => {
-    if (motion !== 'full' || value === null || current.current === null) {
-      current.current = value;
-      setShown(value);
-      return;
-    }
-    const from = current.current;
-    if (from === value) return;
-    const start = performance.now();
-    let frame: number;
-    const tick = (now: number) => {
-      const progress = Math.min(1, Math.max(0, (now - start) / 400));
-      const next = progress === 1 ? value : from + (value - from) * (1 - (1 - progress) ** 3);
-      current.current = next;
-      setShown(next);
-      if (progress < 1) frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [value, motion]);
-  const displayed = value === null || shown === null || motion !== 'full' ? value : shown;
-  return (
-    <div className="dash-kpi" role="group" aria-label={`${label}: ${format(value)}`}>
-      <span className="dash-kpi-bar" style={{ background: accent }} />
-      <span className="dash-kpi-value" aria-hidden="true">{format(displayed)}</span>
-      <span className="dash-kpi-label">{label}</span>
-    </div>
   );
 }
 
@@ -206,40 +187,31 @@ function PeriodBreakdown({
   );
   if (periods.length === 0) {
     return (
-      <Section icon={<UsageIcon size={16} />} title="By period">
+      <UsageSection icon={<UsageIcon size={16} />} title="By period">
         <p className="muted">No usage recorded in this window yet.</p>
-      </Section>
+      </UsageSection>
     );
   }
   return (
-    <Section
+    <UsageSection
       icon={<UsageIcon size={16} />}
       title="By period"
       hint={`Grouped by ${granularity}. Bars scale to the busiest period.`}
     >
-      <div className="usage-periods">
-        {periods.map((p) => {
-          const aic = nanoAiuToAic(p.nanoAiu);
-          const pct = max > 0 && p.nanoAiu !== null ? Math.round((p.nanoAiu / max) * 100) : 0;
-          return (
-            <div className="usage-period-row" key={p.key} title={`${p.start} → ${p.end}`}>
-              <span className="usage-period-label">{p.label}</span>
-              <span className="dash-bar-track usage-period-bar" aria-hidden="true">
-                <span className="dash-bar-fill" style={{ width: `${pct}%` }} />
-              </span>
-              <span className="usage-period-value dash-num">{aic?.toFixed(2) ?? 'Unavailable'} AIC</span>
-              <span className="usage-period-sub muted">{p.sessions} sessions</span>
-            </div>
-          );
-        })}
+      <div className="usage-bars">
+        {periods.map((p) => (
+          <UsageBarRow key={p.key} label={p.label} title={`${p.start} → ${p.end}`} value={p.nanoAiu} max={max}
+            display={<>{nanoAiuToAic(p.nanoAiu)?.toFixed(2) ?? 'Unavailable'} AIC</>}
+            sub={`${formatCount(p.sessions)} ${p.sessions === 1 ? 'session' : 'sessions'}`} />
+        ))}
       </div>
-    </Section>
+    </UsageSection>
   );
 }
 
 function ModelTable({ rows }: { rows: ModelBreakdown[] }) {
   return (
-    <Section icon={<AiIcon size={16} />} title="By model">
+    <UsageSection icon={<AiIcon size={16} />} title="By model">
       {rows.length === 0 ? (
         <p className="muted">No model usage yet.</p>
       ) : (
@@ -264,7 +236,7 @@ function ModelTable({ rows }: { rows: ModelBreakdown[] }) {
           </tbody>
         </table>
       )}
-    </Section>
+    </UsageSection>
   );
 }
 
@@ -274,33 +246,15 @@ function ProviderTable({ rows }: { rows: ProviderBreakdown[] }) {
     [rows],
   );
   return (
-    <Section icon={<WorkspaceContextIcon size={16} />} title="By provider">
+    <UsageSection icon={<WorkspaceContextIcon size={16} />} title="By provider">
       {rows.length === 0 ? (
         <p className="muted">No provider usage yet.</p>
       ) : (
         <>
-          <div className="usage-provider-graph">
-            {rows.map((r) => {
-              const pct =
-                maxNanoAiu > 0 && r.nanoAiu !== null ? Math.round((r.nanoAiu / maxNanoAiu) * 100) : 0;
-              return (
-                <div className="usage-provider-row" key={r.provider}>
-                  <span className="usage-provider-label">{r.provider}</span>
-                  <span
-                    className="dash-bar-track usage-provider-bar"
-                    aria-hidden="true"
-                  >
-                    <span
-                      className="dash-bar-fill"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </span>
-                  <span className="usage-provider-value dash-num">
-                    {formatAic(r.nanoAiu)}
-                  </span>
-                </div>
-              );
-            })}
+          <div className="usage-bars usage-provider-graph">
+            {rows.map((r) => (
+              <UsageBarRow key={r.provider} label={r.provider} value={r.nanoAiu} max={maxNanoAiu} display={formatAic(r.nanoAiu)} />
+            ))}
           </div>
           <table className="usage-table">
             <thead>
@@ -322,7 +276,7 @@ function ProviderTable({ rows }: { rows: ProviderBreakdown[] }) {
           </table>
         </>
       )}
-    </Section>
+    </UsageSection>
   );
 }
 
@@ -333,7 +287,7 @@ function activityReason(record: MetaUsageActivity): string {
 
 function ActivityFeed({ records }: { records: MetaUsageActivity[] }) {
   return (
-    <Section
+    <UsageSection
       icon={<ClockIcon size={16} />}
       title="Recent metasession usage captures"
       hint="Recent captures within the selected UTC window, most recent first. This bounded feed is not the complete retained usage ledger."
@@ -364,31 +318,6 @@ function ActivityFeed({ records }: { records: MetaUsageActivity[] }) {
           </tbody>
         </table>
       )}
-    </Section>
-  );
-}
-
-function Section({
-  icon,
-  title,
-  hint,
-  children,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="dash-section">
-      <header className="dash-section-head">
-        <span className="dash-section-icon" aria-hidden="true">
-          {icon}
-        </span>
-        <h3 className="dash-section-title">{title}</h3>
-        {hint && <span className="dash-section-hint">{hint}</span>}
-      </header>
-      {children}
-    </section>
+    </UsageSection>
   );
 }

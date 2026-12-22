@@ -91,6 +91,76 @@ describe('Metasession details and controls', () => {
     await waitFor(() => expect(vi.mocked(api.getMetaPools).mock.calls.length).toBeGreaterThan(polls));
   });
 
+  it('shows the running command, its activity and streamed reply in the session console', async () => {
+    const busy = session('s2', {
+      state: 'busy', served: 1, lastActiveAt: 500,
+      live: { purpose: 'review-board', label: 'Review lens · Security', prompt: 'Review this diff', response: 'Found 2 issues',
+        activity: ['read_file src/a.ts', 'grep TODO'], startedAt: 0 },
+    });
+    renderSection(makeApi({ getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: pool({ idle: 1, busy: 1, sessions: [session('s1'), busy] }) }) }));
+    fireEvent.click(await screen.findByLabelText('Metasession s2: Busy, 1 turns. View details'));
+    const console = within(screen.getByRole('region', { name: 'Metasession console' }));
+    expect(console.getByText('Review lens · Security')).toBeInTheDocument();
+    expect(console.getByText('Prompt sent (16 chars)')).toBeInTheDocument();
+    expect(console.getByText('› read_file src/a.ts')).toBeInTheDocument();
+    expect(console.getByText('Found 2 issues')).toBeInTheDocument();
+    expect(console.getByRole('status').textContent).toMatch(/^Running · /);
+    expect(console.getByLabelText('Prompt for this metasession')).toBeDisabled();
+    const log = console.getByRole('log');
+    fireEvent.scroll(log);
+  });
+
+  it('runs a prompt on an idle session from its console and shows the reply or the failure', async () => {
+    let finish: (value: { text: string }) => void = () => undefined;
+    const api = makeApi({
+      promptMetaSession: vi.fn()
+        .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+        .mockRejectedValueOnce(new Error('Metasession s1 is not idle.'))
+        .mockRejectedValueOnce('raw failure'),
+    });
+    renderSection(api);
+    fireEvent.click(await screen.findByLabelText('Metasession s1: Idle, 0 turns. View details'));
+    const console = within(screen.getByRole('region', { name: 'Metasession console' }));
+    expect(console.getByText(/No command running/)).toBeInTheDocument();
+    expect(console.getByRole('status')).toHaveTextContent('Idle · ready for a prompt');
+    const input = console.getByLabelText('Prompt for this metasession');
+    const sendButton = console.getByRole('button', { name: 'Send' });
+    expect(sendButton).toBeDisabled();
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    expect(api.promptMetaSession).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'What is 2+2?' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(api.promptMetaSession).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    expect(api.promptMetaSession).toHaveBeenCalledWith('s1', 'What is 2+2?');
+    expect(await console.findByText('Sending…')).toBeInTheDocument();
+    expect(console.getByText('What is 2+2?')).toBeInTheDocument();
+    await act(async () => finish({ text: '4' }));
+    expect(await console.findByText('4')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'again' } });
+    fireEvent.click(sendButton);
+    expect(await console.findByText('Metasession s1 is not idle.')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'third' } });
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
+    expect(await console.findByText('raw failure')).toBeInTheDocument();
+  });
+
+  it('explains when the console is unavailable while a session starts or retires', async () => {
+    renderSection(makeApi({ getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: pool({
+      sessions: [session('s1', { state: 'warming' }), session('s2', { retiring: true })],
+    }) }) }));
+    const open = async (id: string, label: string, status: string) => {
+      fireEvent.click(await screen.findByLabelText(new RegExp(`Metasession ${id}: ${label}`)));
+      const console = within(screen.getByRole('region', { name: 'Metasession console' }));
+      expect(console.getByRole('status')).toHaveTextContent(status);
+      expect(console.getByLabelText('Prompt for this metasession')).toHaveAttribute('placeholder', 'Available when the session is idle');
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    };
+    await open('s1', 'Warming', 'Starting…');
+    await open('s2', 'Idle', 'Retiring');
+  });
+
   it('says when a session is being replaced instead of offering controls', async () => {
     renderSection(makeApi({ getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: pool({ sessions: [session('s1', { retiring: true }), session('s2')] }) }) }));
     fireEvent.click(await screen.findByLabelText('Metasession s1: Idle, 0 turns. View details'));

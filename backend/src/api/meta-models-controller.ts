@@ -1,7 +1,7 @@
 import type { ModelCatalogService } from '../meta/model-catalog/model-catalog-service.js';
 import type { Route } from './http-contract.js';
 
-export interface MetaModelsControllerDeps {
+interface MetaModelsControllerDeps {
   metaModels: ModelCatalogService;
 }
 

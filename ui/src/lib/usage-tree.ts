@@ -212,7 +212,7 @@ function addTotals(total: UsageTreeTotals, add: UsageTreeTotals): void {
 }
 
 /** How trustworthy a node's native charge total is. */
-export type UsageReliability = 'none' | 'complete' | 'partial' | 'unavailable';
+type UsageReliability = 'none' | 'complete' | 'partial' | 'unavailable';
 
 /**
  * Explicit state for a rolled-up node: `none` has no sessions, `complete` has

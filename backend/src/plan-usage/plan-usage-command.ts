@@ -8,7 +8,7 @@ export interface PlanUsageProbeCommand {
   args: string[];
 }
 
-export interface PlanUsageCommandInput {
+interface PlanUsageCommandInput {
   extraArgs?: string[];
   /** Active meta provider id (e.g. `'copilot'` or `'agency'`). */
   providerId: string;

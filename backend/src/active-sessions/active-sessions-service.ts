@@ -4,7 +4,7 @@ import type { ActiveSessionsConfig } from './config.js';
 import { redactDebugText } from './debug-redaction.js';
 import type { MetaDebugTracker } from './meta-debug-tracker.js';
 
-export interface ActiveSessionsDeps {
+interface ActiveSessionsDeps {
   config: ActiveSessionsConfig;
   now(): number;
   sessions(): ActiveSessionRecord[];

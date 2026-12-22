@@ -7,7 +7,7 @@ import type { AddTaskInput, FeatureTask } from './feature-tasks-contract.js';
 import type { FeatureTasksRepo } from './feature-tasks-repo-port.js';
 import type { TaskPlanRunner } from './task-plan-runner.js';
 
-export interface FeatureTasksServiceDeps {
+interface FeatureTasksServiceDeps {
   repo: FeatureTasksRepo;
   runner: TaskPlanRunner;
   features: FeatureService;

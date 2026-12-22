@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { MetaPoolCloseError, MetaSessionPool, type PooledClient } from './acp-pool.js';
+import { MetaPoolCloseError, MetaSessionBusyError, MetaSessionPool, type PooledClient } from './acp-pool.js';
 import { AcpClient, AcpRequestError, type AcpProcess, type AcpTurnRequest, type AcpTurnResult } from './acp-client.js';
 import { createMetaOperationPhysicalOwnership } from '../meta-operation-physical-ownership.js';
 import { createAcpMetaRunner } from './acp-meta-runner.js';
@@ -2009,6 +2009,45 @@ describe('MetaSessionPool', () => {
       },
     ]);
     pool.close();
+  });
+
+  it('runs a console turn on one named idle session and captures its activity lines', async () => {
+    let release: (result: AcpTurnResult) => void = () => undefined;
+    const notices: string[] = [];
+    const pool = new MetaSessionPool({
+      size: 2,
+      now: () => 7,
+      createClient: () =>
+        new FakeClient({
+          run: (request) => {
+            for (let i = 0; i < 205; i += 1) request.onNotice?.(`tool ${i}`);
+            return new Promise<AcpTurnResult>((resolve) => { release = resolve; });
+          },
+        }),
+    });
+    await pool.start();
+    const target = pool.stats().sessions[1].id;
+    expect(pool.hasSession(target)).toBe(true);
+    expect(pool.hasSession('missing')).toBe(false);
+    const turn = pool.run({ prompt: 'hi', onNotice: (line) => notices.push(line) },
+      { purpose: 'console', label: 'Console prompt' }, { sessionId: target });
+    await flush();
+    const busy = pool.stats().sessions.find((session) => session.id === target)!;
+    expect(busy.state).toBe('busy');
+    expect(busy.live?.activity).toHaveLength(200);
+    expect(busy.live?.activity?.[199]).toBe('tool 204');
+    expect(notices).toHaveLength(205);
+    // The snapshot is a copy: mutating it does not change the pool's record.
+    busy.live!.activity!.push('x');
+    expect(pool.stats().sessions.find((session) => session.id === target)!.live?.activity).toHaveLength(200);
+    await expect(pool.run({ prompt: 'again' }, undefined, { sessionId: target })).rejects.toThrow(MetaSessionBusyError);
+    await expect(pool.run({ prompt: 'nope' }, undefined, { sessionId: 'missing' })).rejects.toThrow('missing is not idle');
+    release({ text: 'ok', sessionId: 's', stopReason: 'end_turn', usage: null });
+    await expect(turn).resolves.toMatchObject({ text: 'ok' });
+    pool.hold();
+    await expect(pool.run({ prompt: 'held' }, undefined, { sessionId: target })).rejects.toThrow(MetaSessionBusyError);
+    pool.close();
+    await expect(pool.run({ prompt: 'closed' }, undefined, { sessionId: target })).rejects.toThrow('MetaSessionPool is closed');
   });
 
   it('truncates long prompt and response previews in history', async () => {

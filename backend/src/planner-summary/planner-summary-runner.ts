@@ -10,7 +10,7 @@ import { buildPlannerSummaryPrompt, defaultSummaryGuidance } from './planner-sum
 import { finalizeSummary } from './planner-summary-response.js';
 import { scopeRange, tasksInScope } from './planner-summary-range.js';
 
-export interface PlannerSummaryRunnerDeps {
+interface PlannerSummaryRunnerDeps {
   planner: Pick<PlannerService, 'list'>;
   /**
    * Shared headless-AI primitive. Routing through it (rather than the raw
@@ -54,7 +54,7 @@ export function createPlannerSummaryRunner(
         noTools: true,
         toolsOptional: true,
         purpose: 'planner-summary',
-        label: 'Planner summary',
+        label: 'Task Tracker summary',
         signal: request.signal,
       });
 

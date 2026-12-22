@@ -34,7 +34,7 @@ const updateTaskSchema = z.object({
   backloggedAt: z.string().nullable().optional(),
 });
 
-export interface PlannerControllerDeps {
+interface PlannerControllerDeps {
   planner: PlannerService;
 }
 

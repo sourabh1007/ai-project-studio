@@ -36,7 +36,7 @@ export interface SpawnedSubagent {
   completion: Promise<void>;
 }
 
-export interface SubagentServiceDeps {
+interface SubagentServiceDeps {
   repo: SubagentRepo;
   clock: Clock;
   ids: IdGenerator;

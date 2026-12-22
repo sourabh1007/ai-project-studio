@@ -13,13 +13,13 @@ export interface ProviderUsageSample {
   charge: { status: 'estimated'; unit: 'USD'; amount: number; scope: 'session' } | { status: 'unavailable' };
 }
 
-export interface ProviderUsagePage {
+interface ProviderUsagePage {
   samples: readonly ProviderUsageSample[];
   nextCursor: string | null;
   highWaterCursor?: string | null;
 }
 
-export interface ProviderUsageReaderDeps {
+interface ProviderUsageReaderDeps {
   provider: string;
   sourceId: string;
   session: { id: string; featureId: string; requestedModel: string; createdAt: string };

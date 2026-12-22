@@ -4,7 +4,7 @@ import type { IdGenerator } from '../kernel/id-generator.js';
 import type { CreateRepositoryInput, Repository } from './repo-contract.js';
 import type { RepoRepo } from './repo-repo-port.js';
 
-export interface RepoServiceDeps {
+interface RepoServiceDeps {
   repo: RepoRepo;
   ids: IdGenerator;
   clock: Clock;

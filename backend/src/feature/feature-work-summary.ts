@@ -6,7 +6,7 @@ import type {
   SessionWorkSummary,
 } from './feature-work-summary-contract.js';
 
-export interface FeatureWorkSummaryDeps {
+interface FeatureWorkSummaryDeps {
   sessions: SessionRepo;
   reader: Pick<CopilotHistoryReader, 'read'>;
   summaries: SessionSummaryStore;

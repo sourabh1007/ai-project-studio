@@ -41,7 +41,7 @@ export interface FileLogSinkFailure {
   suppressedCount: number;
 }
 
-export interface FileLogSinkDeps {
+interface FileLogSinkDeps {
   filePath: string;
   pathStrategy?: DailyLogPathStrategy;
   now?: () => Date;
@@ -59,7 +59,7 @@ export interface FileLogSinkDeps {
   writeFailureLine?: (line: string) => void;
 }
 
-export interface ManagedLogFile {
+interface ManagedLogFile {
   fileName: string;
   filePath: string;
   dateKey: string;
@@ -629,7 +629,7 @@ function buildManagedLogFile(
  * Returns true only when the line was appended; failure reports are de-duplicated, so callers needing
  * delivery proof must use this result rather than the failure hook.
  */
-export type FileLogLineWriter = (line: string, at: Date) => boolean;
+type FileLogLineWriter = (line: string, at: Date) => boolean;
 
 export function createFileLogSink(deps: FileLogSinkDeps): LogSink {
   return createFileLogEngine(deps).sink;

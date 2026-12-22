@@ -1,5 +1,5 @@
 /** Edges of an element along the tab strip's scroll axis (e.g. from getBoundingClientRect). */
-export interface HorizontalExtent {
+interface HorizontalExtent {
   left: number;
   right: number;
 }

@@ -3,21 +3,21 @@ import type { ImpactProject, SessionCodeGraph } from './types.js';
 /** Size and spacing of Code graph project boxes, in SVG units. */
 export const PROJECT_BOX = { width: 220, height: 62, gapX: 96, gapY: 16, pad: 24 } as const;
 
-export interface PlacedProject {
+interface PlacedProject {
   id: string;
   x: number;
   y: number;
   column: number;
 }
 
-export interface PlacedImpactEdge {
+interface PlacedImpactEdge {
   from: string;
   to: string;
   /** SVG path from the dependent project to the project it references. */
   path: string;
 }
 
-export interface ProjectGraphLayout {
+interface ProjectGraphLayout {
   nodes: PlacedProject[];
   edges: PlacedImpactEdge[];
   width: number;

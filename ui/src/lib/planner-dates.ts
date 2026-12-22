@@ -47,7 +47,7 @@ export function dayDiff(a: string, b: string): number {
   return Math.round((toUtc(a) - toUtc(b)) / 86_400_000);
 }
 
-export type PlannerSlideDirection = 'forward' | 'back' | 'none';
+type PlannerSlideDirection = 'forward' | 'back' | 'none';
 
 /** Direction to animate a day change; ISO days sort in calendar order. */
 export function plannerSlideDirection(

@@ -5,9 +5,9 @@ import { ValidationError } from '../kernel/error-types.js';
 import { z } from 'zod';
 import { isProviderExposed } from '../provider/default-provider-selection.js';
 
-export const STUDIO_CONTROL_TOKEN_HEADER = 'x-studio-control-token';
+const STUDIO_CONTROL_TOKEN_HEADER = 'x-studio-control-token';
 
-export interface McpUsageControllerDeps {
+interface McpUsageControllerDeps {
   microsoftSignedIn?: () => boolean;
   mcpUsage: McpUsageRepo;
   clock: Clock;

@@ -11,7 +11,7 @@ export type MetaUsageEventMap = {
   'meta.usage.updated': { featureId: string; operationId: string };
 };
 
-export interface MetaUsageCaptureDeps {
+interface MetaUsageCaptureDeps {
   operations: MetaUsageCaptureRepo;
   read(sessionId: string, operation: MetaOperationSummary, cursor: string | null, limit: number): UsageCaptureRead;
   now(): string;

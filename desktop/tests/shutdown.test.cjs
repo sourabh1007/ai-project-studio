@@ -42,7 +42,7 @@ function childProcess() {
 }
 
 function fixture({ stopError = false, httpAvailable = true, waitMs = 15, pageError = false, makeUpdater, loadPromise, closeResponse = 0,
-  quitResponse = 1, brandedIcon = false, env = {}, platform = 'win32' } = {}) {
+  quitResponse = 1, brandedIcon = false, env = {}, platform = 'win32', terminateResult, onTerminate } = {}) {
   const app = new EventEmitter();
   const notifications = [];
   const messages = [];
@@ -66,6 +66,7 @@ function fixture({ stopError = false, httpAvailable = true, waitMs = 15, pageErr
   const icon = { isEmpty: () => !brandedIcon };
   const startupRequests = [];
   const startupLogs = [];
+  const owned = { calls: [], deps: null, menus: [] };
   const shell = { openExternal: async (url) => {
     if (pageError) throw new Error('private page error');
     pages.push(url);
@@ -152,11 +153,11 @@ function fixture({ stopError = false, httpAvailable = true, waitMs = 15, pageErr
           return { response: await (typeof quitResponse === 'function' ? quitResponse() : quitResponse) };
         }
         closePrompts.push(options);
-        return { response: await closeResponse };
+        return { response: await (typeof closeResponse === 'function' ? closeResponse(options) : closeResponse) };
       },
     },
     BrowserWindow: FakeWindow, shell,
-    Menu: { setApplicationMenu() {}, buildFromTemplate: (template) => template },
+    Menu: { setApplicationMenu: (menu) => owned.menus.push(menu), buildFromTemplate: (template) => template },
     nativeImage: { createFromPath: () => icon },
     ipcMain,
   };
@@ -174,6 +175,19 @@ function fixture({ stopError = false, httpAvailable = true, waitMs = 15, pageErr
       if (name === './update-manager.cjs') return updater;
       if (name === './ipc-input.cjs') return {};
       if (name === './backend-identity.cjs') return require('../backend-identity.cjs');
+      if (name === './force-restart.cjs') return { createDesktopOwnedProcessControl: (deps) => {
+        owned.deps = deps;
+        return {
+          async terminate(request) {
+            owned.calls.push({ type: 'terminate', ...request, backendPid: request.backendPid ?? deps.getBackendPid() });
+            await onTerminate?.(request);
+            return terminateResult ?? { killed: 1, targeted: 1, survivors: [] };
+          },
+          async reapLeftovers(request) { owned.calls.push({ type: 'reap', ...request }); return null; },
+          async snapshot(request) { owned.calls.push({ type: 'snapshot', ...request }); },
+          async forgetLaunch(launchId) { owned.calls.push({ type: 'forget', launchId }); },
+        };
+      } };
       if (name === 'node:fs') return {
         readFileSync: () => { throw Error('fixture has no theme'); },
         mkdirSync() {},
@@ -226,7 +240,8 @@ function fixture({ stopError = false, httpAvailable = true, waitMs = 15, pageErr
   vm.runInContext(source('main.cjs') + `
     globalThis.owner = {
       startBackend, stopBackend, runAfterBackendStop, releaseFailedUpdateGate, createWindow, openPopoutWindow, waitForBackend,
-      reportStartupFailure, isBackendShutdownConfirmed,
+      reportStartupFailure, isBackendShutdownConfirmed, forceTerminate, installApplicationMenu, superviseBackendExit,
+      get forcing() { return forcing; },
       get backend() { return backend; },
       setSplash(splash) { startupSplash = splash; },
       supervise(port) { supervisedPort = port; },
@@ -247,7 +262,7 @@ function fixture({ stopError = false, httpAvailable = true, waitMs = 15, pageErr
   });
   return {
     app, owner: context.owner, updater, au, ipc, ipcMain, notifications, messages, exitWaitBudgets, windows, pages, shell, timers,
-    closePrompts, quitPrompts, icon, startupRequests, startupLogs,
+    closePrompts, quitPrompts, icon, startupRequests, startupLogs, owned,
     advanceTimers(ms) {
       const end = timerNow + ms;
       for (;;) {
@@ -675,7 +690,7 @@ test('production stop timeout keeps child owned and permits a deliberate retry, 
   assert.equal(await f.ipc['app:relaunch']({ trusted: true }), false);
   assert.equal(f.owner.backend, child);
   assert.deepEqual(f.counts(), { relaunches: 0, exits: 0, quits: 0, installs: 0, requests: 1 });
-  assert.match(f.notifications[0].message, /try again/);
+  assert.match(f.closePrompts[0].message, /try again/);
   assert.throws(() => f.spawn(), /still owned/);
   const retry = f.ipc['app:relaunch']({ trusted: true });
   await tick();
@@ -692,7 +707,7 @@ test('production stop rejection is handled without leaking details or exiting an
   assert.equal(f.owner.backend, child);
   assert.equal(f.counts().requests, 2);
   assert.equal(f.counts().relaunches, 0);
-  assert.equal(JSON.stringify(f.notifications).includes('private-path-secret'), false);
+  assert.equal(JSON.stringify(f.closePrompts).includes('private-path-secret'), false);
 });
 
 test('every before-quit request is prevented while pending; confirmed exit quits exactly once', async () => {
@@ -832,6 +847,8 @@ test('a hung backend can still be force closed instead of trapping the user', as
   assert.equal(f.counts().installs, 0);
   assert.equal(f.counts().relaunches, 0);
   assert.equal(f.owner.backend, null);
+  // The root alone would orphan its terminals and CLI workers on Windows.
+  assert.deepEqual(f.owned.calls, [{ type: 'terminate', kind: 'force-quit', reason: 'backend not responding', backendPid: 4242 }]);
 });
 
 test('a crashed backend is restarted automatically once it has proven ready', async () => {
@@ -961,7 +978,7 @@ for (const [code, signal, acknowledge] of [[1, null, true], [null, 'SIGKILL', tr
     assert.equal(f.counts().relaunches, 0);
     assert.equal(f.counts().exits, 0);
     assert.equal(f.counts().quits, 0);
-    assert.match(f.notifications[0].message, /without confirmed cooperative cleanup/);
+    assert.match(f.closePrompts[0].message, /without confirmed cooperative cleanup/);
   });
 }
 
@@ -1008,8 +1025,8 @@ test('IPC callback error is surfaced without releasing ownership and can be retr
   assert.equal(await f.ipc['app:relaunch']({ trusted: true }), false);
   assert.equal(f.owner.backend, child);
   assert.equal(f.counts().relaunches, 0);
-  assert.match(f.notifications[0].message, /not confirmed/);
-  assert.equal(JSON.stringify(f.notifications).includes('private IPC path'), false);
+  assert.match(f.closePrompts[0].message, /not confirmed/);
+  assert.equal(JSON.stringify(f.closePrompts).includes('private IPC path'), false);
   child.send = (message, callback) => {
     child.shutdownRequests.push(message);
     callback(null);
@@ -1033,7 +1050,7 @@ test('a queued IPC send without callback times out, remains owned, and does not 
   assert.equal(f.owner.backend, child);
   assert.equal(f.counts().relaunches, 0);
   assert.equal(f.counts().exits, 0);
-  assert.match(f.notifications[0].message, /not confirmed/);
+  assert.match(f.closePrompts[0].message, /not confirmed/);
 });
 
 test('last-window close remains visible through timeout and second-instance, then closes after a confirmed retry', async () => {
@@ -1223,4 +1240,220 @@ test('guided production manager cannot trigger the installed NSIS async failure/
   await tick();
   assert.equal(f.counts().quits, 0);
   assert.equal(f.au.spawnCalls, 0);
+});
+
+const FORCE_TITLES = new Set(['Force restart', 'Force quit', 'Shutdown not confirmed']);
+
+function recordLifecycle(f, order) {
+  const relaunch = f.app.relaunch;
+  const exit = f.app.exit;
+  f.app.relaunch = () => { order.push('relaunch'); relaunch(); };
+  f.app.exit = (code) => { order.push(`exit:${code}`); exit(code); };
+}
+
+test('force restart confirms natively, ends the owned tree, then relaunches without the cooperative gate', async () => {
+  const order = [];
+  const f = fixture({
+    closeResponse: (options) => { order.push(`prompt:${options.title}`); return 1; },
+    onTerminate: () => order.push('terminate'),
+  });
+  recordLifecycle(f, order);
+  const child = f.spawn();
+  f.owner.supervise(1234);
+  assert.equal(await f.ipc['app:forceRestart']({ trusted: false }), false);
+  assert.equal(f.closePrompts.length, 0);
+  assert.equal(await f.ipc['app:forceRestart']({ trusted: true }), true);
+  assert.deepEqual(order, ['prompt:Force restart', 'terminate', 'relaunch', 'exit:0']);
+  assert.match(f.closePrompts[0].detail, /every CLI, terminal, metasession and MCP process/);
+  assert.match(f.closePrompts[0].detail, /Running terminal work .* lost/);
+  assert.deepEqual(Array.from(f.closePrompts[0].buttons), ['Cancel', 'Force restart']);
+  assert.deepEqual(f.owned.calls, [{ type: 'terminate', kind: 'force-restart', reason: 'renderer', backendPid: 4242 }]);
+  // No cooperative shutdown request was needed.
+  assert.equal(f.counts().requests, 0);
+  assert.ok(f.messages.length === 0 || f.messages.every((m) => m.channel !== 'update:before-quit'));
+  // The killed backend is never respawned or recorded as a crash.
+  child.finish(null, 'SIGKILL', false);
+  f.advanceTimers(20000);
+  assert.equal(f.owner.restarts, 0);
+  assert.equal(f.owner.forcing, true);
+  assert.throws(() => f.spawn(), /still owned|shutdown is in progress/);
+});
+
+test('force quit ends the owned tree and exits without relaunching', async () => {
+  const f = fixture({ closeResponse: 1 });
+  f.spawn();
+  assert.equal(await f.ipc['app:forceQuit']({ trusted: false }), false);
+  assert.equal(await f.ipc['app:forceQuit']({ trusted: true }), true);
+  assert.equal(f.closePrompts[0].title, 'Force quit');
+  assert.equal(f.owned.calls[0].kind, 'force-quit');
+  assert.deepEqual([f.counts().relaunches, f.counts().exits], [0, 1]);
+});
+
+test('cancelling or failing the force confirmation changes nothing', async () => {
+  const f = fixture({ closeResponse: 0 });
+  const child = f.spawn();
+  assert.equal(await f.ipc['app:forceRestart']({ trusted: true }), false);
+  const g = fixture({ closeResponse: () => { throw new Error('no dialog'); } });
+  g.spawn();
+  assert.equal(await g.ipc['app:forceRestart']({ trusted: true }), false);
+  for (const fx of [f, g]) {
+    assert.deepEqual(fx.owned.calls, []);
+    assert.deepEqual([fx.counts().relaunches, fx.counts().exits], [0, 0]);
+    assert.equal(fx.owner.forcing, false);
+  }
+  assert.equal(f.owner.backend, child);
+});
+
+test('a cooperative stop that confirms during a force restart never runs its own relaunch or installer', async () => {
+  for (const action of ['relaunch', 'update']) {
+    let child;
+    let proceeded = false;
+    const f = fixture({ waitMs: 100, closeResponse: 1, onTerminate: () => child.finish() });
+    child = f.spawn();
+    const cooperative = f.owner.runAfterBackendStop(action, () => { proceeded = true; });
+    await tick();
+    assert.equal(await f.ipc['app:forceRestart']({ trusted: true }), true);
+    assert.equal(await cooperative, false);
+    await settle();
+    assert.equal(proceeded, false, `${action} follow-up must not run`);
+    assert.deepEqual([f.counts().relaunches, f.counts().exits, f.counts().installs], [1, 1, 0]);
+  }
+});
+
+test('a pending cooperative stop cannot block a force restart, and its failure prompt is suppressed', async () => {
+  const f = fixture({ waitMs: 100, closeResponse: 1 });
+  const child = f.spawn();
+  const cooperative = f.ipc['app:relaunch']({ trusted: true });
+  await tick();
+  const concurrent = f.ipc['app:forceRestart']({ trusted: true });
+  assert.equal(f.ipc['app:forceRestart']({ trusted: true }), concurrent);
+  assert.equal(await concurrent, true);
+  assert.deepEqual([f.counts().relaunches, f.counts().exits], [1, 1]);
+  assert.equal(await cooperative, false);
+  await settle();
+  assert.deepEqual(f.closePrompts.map((p) => p.title), ['Force restart']);
+  assert.equal(f.notifications.length, 0);
+  assert.equal(f.owner.backend, child);
+});
+
+test('a relaunch whose shutdown is not confirmed offers Force restart instead of an OK-only dead end', async () => {
+  const f = fixture({ closeResponse: (options) => (options.title === 'Shutdown not confirmed' ? 1 : 0) });
+  f.spawn();
+  assert.equal(await f.ipc['app:relaunch']({ trusted: true }), false);
+  await settle();
+  const [prompt] = f.closePrompts;
+  assert.equal(f.closePrompts.length, 1);
+  assert.match(prompt.message, /Cannot relaunch: backend shutdown was not confirmed[\s\S]*try again/);
+  assert.match(prompt.detail, /every CLI, terminal, metasession and MCP process/);
+  assert.deepEqual(Array.from(prompt.buttons), ['Cancel', 'Force restart']);
+  assert.equal(prompt.cancelId, 0);
+  assert.deepEqual(f.owned.calls.map((c) => [c.kind, c.reason]), [['force-restart', 'relaunch not confirmed']]);
+  assert.deepEqual([f.counts().relaunches, f.counts().exits], [1, 1]);
+  assert.equal(f.notifications.length, 0);
+});
+
+test('a quit during another shutdown only informs; the unconfirmed one offers force; an update only ever restarts', async () => {
+  const busy = fixture({ waitMs: 100, closeResponse: (options) => (FORCE_TITLES.has(options.title) ? 1 : 0) });
+  busy.spawn();
+  const pending = busy.owner.runAfterBackendStop('relaunch', () => assert.fail('never confirmed'));
+  assert.equal(await busy.owner.runAfterBackendStop('quit', () => assert.fail('never confirmed')), false);
+  await settle(10);
+  // The relaunch may still succeed: no force action may race it.
+  assert.equal(busy.closePrompts[0].title, 'Shutdown in progress');
+  assert.deepEqual(Array.from(busy.closePrompts[0].buttons), ['OK']);
+  assert.match(busy.closePrompts[0].message, /already finishing a relaunch/);
+  assert.deepEqual(busy.owned.calls, []);
+  await pending;
+  await settle(10);
+  const offer = busy.closePrompts.find((prompt) => prompt.title === 'Shutdown not confirmed');
+  assert.deepEqual(Array.from(offer.buttons), ['Cancel', 'Force restart']);
+  assert.equal(busy.owned.calls[0].kind, 'force-restart');
+
+  const update = fixture({ closeResponse: (options) => (FORCE_TITLES.has(options.title) ? 1 : 0) });
+  update.spawn();
+  update.au.emit('update-downloaded', {});
+  assert.equal(await update.owner.runAfterBackendStop('update', () => true), false);
+  await settle();
+  assert.deepEqual(Array.from(update.closePrompts[0].buttons), ['Cancel', 'Force restart']);
+  assert.match(update.closePrompts[0].message, /Cannot update/);
+  assert.deepEqual([update.counts().installs, update.counts().relaunches, update.counts().exits], [0, 1, 1]);
+});
+
+test('a failure dialog that cannot be shown falls back to the error box', async () => {
+  const f = fixture({ closeResponse: () => { throw new Error('dialog gone'); } });
+  f.spawn();
+  assert.equal(await f.ipc['app:relaunch']({ trusted: true }), false);
+  await settle();
+  assert.equal(f.notifications[0].title, 'Shutdown not confirmed');
+  assert.match(f.notifications[0].message, /not confirmed/);
+  assert.deepEqual(f.owned.calls, []);
+});
+
+test('Help ▸ Force Restart… runs in the main process, even with a frozen renderer', async () => {
+  const f = fixture({ closeResponse: 1 });
+  f.spawn();
+  f.owner.installApplicationMenu();
+  const help = f.owned.menus.at(-1).find((menu) => menu.role === 'help');
+  const item = help.submenu.find((entry) => entry.label === 'Force Restart…');
+  item.click();
+  await settle(10);
+  assert.equal(f.owned.calls[0].reason, 'menu');
+  assert.deepEqual([f.counts().relaunches, f.counts().exits], [1, 1]);
+});
+
+test('processes that survive are named to the user and logged, and the app still restarts', async () => {
+  const f = fixture({
+    closeResponse: 1,
+    terminateResult: { killed: 1, targeted: 3, survivors: [{ pid: 7, name: 'copilot.exe' }, { pid: 8, name: '' }] },
+  });
+  f.spawn();
+  assert.equal(await f.ipc['app:forceRestart']({ trusted: true }), true);
+  const notice = f.closePrompts.find((p) => p.title === 'Some processes could not be ended');
+  assert.match(notice.message, /^2 processes/);
+  assert.match(notice.detail, /copilot\.exe \(PID 7\)\nprocess \(PID 8\)/);
+  assert.match(notice.detail, /restarts anyway/);
+  assert.deepEqual([f.counts().relaunches, f.counts().exits], [1, 1]);
+  const single = fixture({
+    closeResponse: (options) => {
+      if (options.title === 'Some processes could not be ended') throw new Error('gone');
+      return 1;
+    },
+    terminateResult: { killed: 0, targeted: 1, survivors: [{ pid: 9, name: 'x' }] },
+  });
+  assert.equal(await single.ipc['app:forceQuit']({ trusted: true }), true);
+  assert.match(single.closePrompts.at(-1).message, /^1 process started/);
+  assert.deepEqual([single.counts().relaunches, single.counts().exits], [0, 1]);
+});
+
+test('a force restart that fails midway still relaunches with fresh processes', async () => {
+  const f = fixture({ closeResponse: 1, onTerminate: () => { throw new Error('listing exploded'); } });
+  f.spawn();
+  assert.equal(await f.ipc['app:forceRestart']({ trusted: true }), true);
+  assert.deepEqual([f.counts().relaunches, f.counts().exits], [1, 1]);
+});
+
+test('a force restart cancels a pending crash restart', async () => {
+  const f = fixture({ closeResponse: 1 });
+  const child = f.spawn();
+  f.owner.supervise(1234);
+  child.finish(1, null, false);
+  const restart = f.timers.find((timer) => timer.delay === 500);
+  assert.ok(restart);
+  assert.equal(await f.ipc['app:forceRestart']({ trusted: true }), true);
+  assert.equal(restart.cleared, true);
+  f.advanceTimers(1000);
+  assert.equal(f.owner.backend, null);
+});
+
+test('a cooperatively confirmed relaunch forgets that launch in the ledger before relaunching', async () => {
+  const order = [];
+  const f = fixture({ waitMs: 100 });
+  recordLifecycle(f, order);
+  const child = f.spawn();
+  const pending = f.ipc['app:relaunch']({ trusted: true });
+  await tick();
+  child.finish();
+  assert.equal(await pending, true);
+  assert.deepEqual(f.owned.calls, [{ type: 'forget', launchId: child.launchId }]);
+  assert.deepEqual(order, ['relaunch', 'exit:0']);
 });

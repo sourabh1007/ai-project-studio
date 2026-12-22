@@ -1,7 +1,7 @@
 import type { Logger } from '../kernel/logger.js';
 import type { MetaRequest, MetaRunner, MetaRunResult } from './meta-runner.js';
 
-export interface LoggingMetaRunnerDeps {
+interface LoggingMetaRunnerDeps {
   base: MetaRunner;
   logger: Pick<Logger, 'info' | 'warn' | 'error'>;
   now: () => number;

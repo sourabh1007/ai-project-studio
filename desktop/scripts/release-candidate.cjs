@@ -4,9 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { hashFile } = require('./smoke-helpers.cjs');
 
-async function writeCandidateManifest({ root, platform, arch = process.arch, sourceSha, runId, runAttempt }) {
+async function writeCandidateManifest({ root, platform, arch = process.arch, sourceSha, runId, runAttempt, qualification = 'pending' }) {
   if (!['win32', 'darwin'].includes(platform)) {
     throw new Error('Candidate provenance requires a shipped platform');
+  }
+  if (!['pending', 'passed'].includes(qualification)) {
+    throw new Error('Candidate qualification must be pending or passed');
   }
   if (!['x64', 'arm64'].includes(arch)) {
     throw new Error('Candidate provenance requires a supported architecture');
@@ -26,7 +29,7 @@ async function writeCandidateManifest({ root, platform, arch = process.arch, sou
   const metadata = JSON.parse(fs.readFileSync(path.join(root, 'desktop', 'package.json'), 'utf8'));
   const releaseDir = path.join(root, 'desktop', 'release');
   const names = fs.readdirSync(releaseDir)
-    .filter((name) => /\.(exe|dmg|blockmap|yml)$/.test(name))
+    .filter((name) => /\.(exe|dmg|zip|blockmap|yml)$/.test(name))
     .sort();
   const installerExtension = platform === 'win32' ? '.exe' : '.dmg';
   if (!names.some((name) => name.endsWith(installerExtension))) {
@@ -44,7 +47,9 @@ async function writeCandidateManifest({ root, platform, arch = process.arch, sou
   const manifest = {
     schemaVersion: 1,
     channel: 'internal',
-    qualification: 'pending',
+    // `passed` is recorded only by the release workflow's build job, which runs
+    // after the exact commit passed every platform's verification gate.
+    qualification,
     signatureVerification: 'pending',
     sourceSha,
     ci: { runId, runAttempt },
@@ -70,8 +75,9 @@ if (require.main === module) {
     sourceSha: process.env.GITHUB_SHA,
     runId: process.env.GITHUB_RUN_ID,
     runAttempt: process.env.GITHUB_RUN_ATTEMPT,
-  }).then(({ output }) => {
-    console.log(`Internal candidate recorded at ${output}; release qualification remains pending.`);
+    qualification: process.env.RELEASE_QUALIFICATION || 'pending',
+  }).then(({ output, manifest }) => {
+    console.log(`Candidate recorded at ${output}; qualification ${manifest.qualification}.`);
   }).catch((error) => {
     console.error(error.message);
     process.exitCode = 1;

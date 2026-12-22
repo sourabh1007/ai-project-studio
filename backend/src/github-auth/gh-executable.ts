@@ -1,6 +1,6 @@
 import { resolveExecutable } from '../terminal/executable-resolver.js';
 
-export interface ResolveGhDeps {
+interface ResolveGhDeps {
   executable?: string;
   /** PATH search string. Defaults to the process PATH. */
   pathEnv?: string;

@@ -2,7 +2,7 @@ export const INLINE_PASTE_BYTES = 4096;
 export const MAX_TEXT_PASTE_BYTES = 4 * 1024 * 1024;
 export const TEXT_PASTE_TIMEOUT_MS = 15_000;
 
-export type TextPasteKind = 'inline' | 'file' | 'too-large';
+type TextPasteKind = 'inline' | 'file' | 'too-large';
 export interface RetainedTextAttachment {
   attachmentId: string;
   name: string;

@@ -6,7 +6,7 @@
  * the next request, only by the user.
  */
 
-export interface OperationNoticeSnapshot {
+interface OperationNoticeSnapshot {
   message: string | null;
   /** How many notices arrived since the last dismissal. */
   count: number;

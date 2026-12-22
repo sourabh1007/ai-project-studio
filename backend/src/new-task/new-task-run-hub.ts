@@ -24,9 +24,9 @@ export type NewTaskStreamEvent =
   | { type: 'failed'; error: string }
   | { type: 'cancelled' };
 
-export type NewTaskStreamListener = (event: NewTaskStreamEvent) => void;
+type NewTaskStreamListener = (event: NewTaskStreamEvent) => void;
 
-export interface NewTaskRunHub {
+interface NewTaskRunHub {
   /** Start (or no-op if already running) a planning pass for the attachment. */
   startPlan(attachmentId: string, options?: NewTaskPlanOptions): void;
   /** Start (or no-op if already running) an implementation pass. */

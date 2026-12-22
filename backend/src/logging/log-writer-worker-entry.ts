@@ -5,7 +5,7 @@ import { createLogWriterCore, type LogWriterRequest } from './log-writer-core.js
 import { createLogWriterPort, type LogWriterPortOptions } from './log-writer-port.js';
 import type { LogWriterPort } from './queued-log-sink.js';
 
-export interface LogWriterWorkerOptions {
+interface LogWriterWorkerOptions {
   directory: string;
   filePrefix: string;
   maxFileBytes: number;

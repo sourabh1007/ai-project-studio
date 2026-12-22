@@ -4,7 +4,7 @@
  * to expose providers or select an active CLI.
  */
 
-export interface MicrosoftNetworkDetectorDeps {
+interface MicrosoftNetworkDetectorDeps {
   probe(): Promise<boolean>;
 }
 

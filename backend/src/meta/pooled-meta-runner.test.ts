@@ -189,18 +189,27 @@ describe('createPooledMetaRunner', () => {
     expect(warm.calls).toHaveLength(3);
   });
 
-  it('uses the cold runner while the pool has no live sessions yet (still warming)', async () => {
+  it('waits for a pool that is bringing sessions up instead of running the work cold out of sight', async () => {
     const warm = pool({ live: 0 });
     const cold = coldRunner('cold-text');
-    const runner = createPooledMetaRunner({
-      pool: warm,
-      defaultTimeoutMs: 100,
-      fallback: cold,
-    });
-    const out = await runner.run(req());
-    expect(out).toBe('cold-text');
-    expect(warm.calls).toHaveLength(0);
-    expect(cold.calls).toHaveLength(1);
+    const runner = createPooledMetaRunner({ pool: warm, defaultTimeoutMs: 100, fallback: cold });
+    expect(await runner.run(req())).toBe('warm');
+    expect(warm.calls).toHaveLength(1);
+    expect(cold.calls).toHaveLength(0);
+  });
+
+  it('uses the cold runner when the pool has nothing it can start', async () => {
+    const limited = { ...pool({ live: 0 }), stats: () => stats({ live: 0, idle: 0, ready: false,
+      capacityLimit: { kind: 'memory' as const, reason: 'Low memory.', actions: [], since: 0 } }) };
+    const failing = { ...pool({ live: 0 }), stats: () => stats({ live: 0, idle: 0, ready: false,
+      bootFailure: { sessionId: 's1', message: 'boot failed', at: 0, consecutive: 2, retryInMs: 1000 } }) };
+    const empty = { ...pool({ live: 0 }), stats: () => stats({ size: 0, live: 0, idle: 0, ready: false }) };
+    for (const warm of [limited, failing, empty]) {
+      const cold = coldRunner('cold-text');
+      const runner = createPooledMetaRunner({ pool: warm, defaultTimeoutMs: 100, fallback: cold });
+      expect(await runner.run(req())).toBe('cold-text');
+      expect(cold.calls).toHaveLength(1);
+    }
   });
 
   it('waits for a warm session instead of cold-spawning when the pool is live but saturated', async () => {

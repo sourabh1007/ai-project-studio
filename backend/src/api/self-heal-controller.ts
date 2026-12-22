@@ -1,7 +1,7 @@
 import type { SelfHealService } from '../self-heal/self-heal-contract.js';
 import type { Route } from './http-contract.js';
 
-export interface SelfHealControllerDeps {
+interface SelfHealControllerDeps {
   selfHeal: SelfHealService;
 }
 

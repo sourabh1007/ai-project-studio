@@ -56,7 +56,7 @@ describe('createPlannerSummaryRunner', () => {
         noTools: true,
         toolsOptional: true,
         purpose: 'planner-summary',
-        label: 'Planner summary',
+        label: 'Task Tracker summary',
       }),
     );
     expect(result).toEqual({

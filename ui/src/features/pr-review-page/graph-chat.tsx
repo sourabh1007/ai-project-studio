@@ -19,7 +19,7 @@ export type GraphChatSend = (
 ) => Promise<GraphChatReply>;
 
 /** Posts `body` as a comment on the PR; resolves `true` when it lands. */
-export type FindingCommentSend = (body: string) => Promise<boolean>;
+type FindingCommentSend = (body: string) => Promise<boolean>;
 
 /** The opening question the panel asks on its own so a diagram is explained up front. */
 const OVERVIEW_QUESTION =

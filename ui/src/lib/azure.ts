@@ -9,7 +9,7 @@
  * (host + org resolution) and additionally recovers the repository name from a
  * `.../_git/<repo>` URL so the pill can read "org / repo".
  */
-export interface AzureConnection {
+interface AzureConnection {
   /** The organization, when it could be resolved. */
   org: string | null;
   /** The project, when the input was a repo URL. */

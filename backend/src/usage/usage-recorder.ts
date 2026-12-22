@@ -9,7 +9,7 @@ export type UsageRecordedMap = {
   'usage.recorded': StoredUsage;
 };
 
-export interface UsageRecorderDeps {
+interface UsageRecorderDeps {
   calculator: CreditCalculator;
   repo: UsageRepo & UsageLookup;
   bus: EventBus<UsageRecordedMap>;

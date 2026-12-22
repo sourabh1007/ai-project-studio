@@ -29,7 +29,7 @@ import { DragHandle } from '../../components/ui.js';
 import { beginDragFx, endDragFx } from './drag-fx.js';
 
 /** A node currently being dragged in the feature tree. */
-export interface DragNode {
+interface DragNode {
   type: 'session' | 'group';
   id: string;
   featureId?: string;
@@ -44,7 +44,7 @@ export const ExplorerRevealContext = createContext<{
 
 /** Shared drag state so a node can be dragged from one feature and dropped in
  * another. */
-export interface NodeDragStore {
+interface NodeDragStore {
   dragging: DragNode | null;
   setDragging: (node: DragNode | null) => void;
 }

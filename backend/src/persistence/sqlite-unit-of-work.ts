@@ -6,7 +6,7 @@ import { UnitOfWorkPoisonedError, UnitOfWorkUncertainError, type UnitOfWork } fr
  * so a concurrent writer fails fast instead of deadlocking on upgrade, and
  * joins an enclosing transaction rather than nesting one.
  */
-export interface SqliteUnitOfWorkOptions {
+interface SqliteUnitOfWorkOptions {
   /**
    * Called once, after the poisoned flag is set, with the uncertain error. It lets
    * the owner quarantine the shared handle (for example close it); a throwing

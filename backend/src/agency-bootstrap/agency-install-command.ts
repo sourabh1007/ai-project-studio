@@ -5,7 +5,7 @@ import { agencyBootstrapDefaults, agencyBootstrapConfigSchema, type AgencyBootst
  * official 1ES InstallTool bootstrap (https://aka.ms/InstallTool). Pure so it is
  * fully unit-testable; the actual spawning happens through a ProcessSpawner.
  */
-export interface AgencyInstallPlan {
+interface AgencyInstallPlan {
   command: string;
   args: string[];
 }

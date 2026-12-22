@@ -9,9 +9,9 @@ import { ValidationError } from '../kernel/error-types.js';
 import type { MetaRunner } from '../meta/meta-runner.js';
 import { applyTemplate } from './new-task-prompt.js';
 
-export type LivePlanSuggestionKind = 'question' | 'next-step' | 'risk';
+type LivePlanSuggestionKind = 'question' | 'next-step' | 'risk';
 
-export interface LivePlanSuggestion {
+interface LivePlanSuggestion {
   kind: LivePlanSuggestionKind;
   /** Short label shown on the suggestion chip. */
   text: string;
@@ -19,7 +19,7 @@ export interface LivePlanSuggestion {
   prompt: string;
 }
 
-export interface LivePlanResult {
+interface LivePlanResult {
   title: string | null;
   summary: string | null;
   /** The problem statement distilled from the discussion. */
@@ -153,14 +153,14 @@ export function parseLivePlanResponse(raw: string): LivePlanResult {
   return { title: null, summary: null, problem: null, plan: clip(plan, MAX_LIVE_PLAN_CHARS), suggestions: [] };
 }
 
-export interface NewTaskLivePlannerDeps {
+interface NewTaskLivePlannerDeps {
   ai: Pick<MetaRunner, 'runDetailed'>;
   config: { livePlanPromptTemplate: string; livePlanMaxTranscriptChars: number; livePlanTimeoutMs: number };
   /** The live console transcript, or null when the session isn't this feature's or isn't running. */
   readTranscript(featureId: string, sessionId: string): string | null;
 }
 
-export interface LivePlanRequest {
+interface LivePlanRequest {
   featureId: string;
   attachmentId: string;
   sessionId?: string;
@@ -205,5 +205,3 @@ export function createNewTaskLivePlanner(deps: NewTaskLivePlannerDeps) {
     },
   };
 }
-
-export type NewTaskLivePlanner = ReturnType<typeof createNewTaskLivePlanner>;

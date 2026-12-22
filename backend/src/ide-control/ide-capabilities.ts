@@ -72,8 +72,8 @@ export const IDE_CAPABILITIES: readonly IdeCapabilityDefinition[] = [
     params: { featureId: { type: 'string', description: 'Feature id; defaults to this session\'s feature.' } },
   },
   {
-    id: 'create_planner_task', title: 'Create a Planner task', category: 'planner',
-    description: 'Add a task to the Planner.',
+    id: 'create_planner_task', title: 'Create a Task Tracker task', category: 'planner',
+    description: 'Add a task to the Task Tracker.',
     params: {
       title: { type: 'string', description: 'Task title.', required: true },
       description: { type: 'string', description: 'Task details.' },

@@ -24,11 +24,15 @@ Implement `IAIProvider` (`backend/src/provider/provider-contract.ts`). The essen
 | Member | Purpose |
 | --- | --- |
 | `id` | Unique provider id (its config namespace). |
+| `capabilities` *(optional)* | `warmTransport: 'acp'`, `planUsage: 'aic-panel'`, `interactiveBootstrap: 'command'`. |
 | `listModels()` | Models the tool exposes (for the model picker / resolver). |
 | `startSession(spec)` | Launch a one-shot (non-interactive) run and return a running session handle. |
 | `buildInteractiveCommand(spec)` | Return `{ command, args, env }` for the interactive TUI the terminal will spawn in a PTY. |
-| `buildWarmCommand(spec, extraArgs, disabledMcpServers)` *(optional)* | Return the provider-owned persistent ACP command/env and advertise `warmTransport: 'acp'`. |
+| `prepareInteractiveSession()` *(optional)* | Await non-billable native readiness checks before the interactive command is built. |
+| `buildWarmCommand(spec, extraArgs, disabledMcpServers)` *(optional)* | Return the provider-owned persistent ACP command/env (with `warmTransport: 'acp'`). |
+| `createOutputScanner` / `createModelChangeScanner` / `createMcpErrorScanner` / `createRestartScanner` *(optional)* | Parse interactive output for file edits, model switches, MCP connection failures and CLI restart requests. |
 | `listImportableSessions()` *(optional)* | Expose past provider-native sessions for import. |
+| `mcp` *(optional)* | `McpSupport`: expose MCP configuration to the MCP management view. |
 
 Look at the three existing adapters as templates:
 - `provider/copilot-adapter/` — `copilot-provider.ts`, `copilot-cmd-builder.ts`, `copilot-env-mapper.ts`, `copilot-model-lister.ts`.
@@ -49,6 +53,9 @@ Look at the three existing adapters as templates:
    construct/register the provider, and connect installation detection,
    readiness/health and execution availability. Advertise only supported
    capabilities; registration alone is not complete onboarding.
+   Spawn headless runs through `provider/process-kernel/` (below-normal
+   priority, tree-first kill) and the shared `ProcessAdmission`; see
+   [process governance](backend-modules.md#process-governance).
 3. **Usage ingestion:** if the tool emits telemetry in a different location/format, add a reader under `provider/cli-store/` (or a new store) and feed it through `usage/` — keep `usage-recorder`/`credit`/`aggregation` unchanged by conforming to the existing `UsageEvent` shape.
 4. **Tests:** unit-test the command builder, env mapper, model lister, and provider (mirror the Copilot/Agency tests), and apply the shared [contract suite](#contract-suite). Maintain 100% backend coverage.
 
@@ -92,7 +99,9 @@ and Claude through its supported configured platform installer. Bootstrap
 installation/version deadlines belong to their module config; detection must
 use the configured executable and version argv, not a hardcoded alternate CLI.
 
-### Headless execution policy
+<a id="headless-execution-policy"></a>
+
+### Headless tool isolation
 
 `mcp.headlessPolicies` is an editable provider-to-policy map in Settings.
 Defaults are `copilot: isolated`, `agency: native`, `claude: native`; unlisted
@@ -153,8 +162,6 @@ tool-free warm workers use the selected provider's headless policy. Agency
 workers preserve native MCP/sign-in and initialize their native session before
 becoming idle; explicitly enabling prewarming may start native MCP servers.
 Strict warm reviews never fall back to cold execution.
-Agency's informational Copilot passthrough skips Agency's real MCP/plugin setup,
-so its plain Copilot listing cannot certify isolated Agency launches.
 Claude's native version/sign-in checks run after explicit selection; readiness
 must wait for those checks and preserve their failure reasons, rather than
 infer missing credentials for an unselected provider or readiness from API
@@ -178,7 +185,9 @@ pages into the same capture protocol. Parse and discover logs in bounded,
 cancellable background workers; API readers only access cached snapshots.
 Capture identities include provider, native session, scope and message ID, so
 duplicate blocks, subagents and resumed sessions do not depend on log position.
-Native attribution cannot be changed by later corrections.
+Native attribution cannot be changed by later corrections. Captured usage is
+attributed to the session's current feature and moves with it (see
+[usage accounting](backend-modules.md#usage-accounting)).
 
 `UsageEvent.cost`, `nanoAiu`, and persisted `credits` are nullable: **unavailable
 is not zero**. Never derive native AIC from tokens or USD. Explicit
@@ -194,14 +203,11 @@ Native usage samples define `inputTokens` as uncached input. Optional
 added once to canonical input totals. Cumulative session-result token counts
 are not added to message-level input, including their cache counts.
 
-The accounting migration atomically rebuilds the usage and retained-usage
-tables with nullable native amounts. Existing provider identities and numerical
-amounts (including reported zero) are copied unchanged. Historical native
-charges receive reported/AIC provenance; no historical provider is relabelled.
-
 When adding user-facing behavior (session UX, "update available" banners, health checks, etc.), put it behind a **generic capability** on the provider/registry, not an `if (tool === 'agency')` branch. Preferred pattern:
 
-- Add an optional capability method to `IAIProvider` (e.g. `checkForUpdate()`, `readiness()`), default it in a base/no-op, and let each adapter opt in.
+- Add an optional capability method to `IAIProvider` (like the existing
+  `prepareInteractiveSession()` or `create*Scanner()` hooks), treat its absence
+  as "not supported", and let each adapter opt in.
 - The UI/API consumes the capability generically via the registry, so any tool can supply it.
 
 This keeps the IDE independent of any single CLI while still surfacing rich, tool-specific experiences when a provider offers them.
@@ -259,9 +265,9 @@ then verifies every lease has released before persisting the new choice.
 Running background AI requests, stale revisions, unconfirmed native exits, or
 persistence failures refuse the switch without changing provider identity.
 Stopping an interactive terminal preserves its transcript and session record;
-it never deletes a session. The legacy `PUT /providers/preferences` contract
-remains available to custom hosts with an injected preference handler; the
-desktop composition root no longer configures that manual opt-in endpoint.
+it never deletes a session. `PUT /providers/preferences` only works when a host
+injects `updateInternalAgencyOptIn`; `main.ts` does not, so it returns a
+validation error.
 
 Providers may expose `prepareInteractiveSession()` to await their non-billable
 native readiness checks before command construction. The terminal retains its
@@ -293,9 +299,8 @@ The suite checks the following:
   skipped or reported, never invented.
 - Recorded failures. The suite replays each one through `startSession`,
   expects a non-zero exit, and classifies it with `classifyMetaFailure`. The
-  fixtures must cover the auth, quota, network and unknown categories. There
-  is no dedicated network kind, so record the kind the classifier actually
-  returns.
+  fixtures must cover the `auth`, `quota`, `network` and `unknown` categories;
+  record the kind the classifier actually returns.
 - A planted secret never appears in argv, install commands or logs.
 - Version parsing.
 - Install detection and installation through the bootstrap port. Install

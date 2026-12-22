@@ -2,13 +2,13 @@ import type { Session } from '../session/session-contract.js';
 import type { ContextConfig } from './config.js';
 import type { ContextMerger } from './context-merge-runner.js';
 
-export interface ContextMergeAutoDeps {
+interface ContextMergeAutoDeps {
   merger: ContextMerger;
   config: Pick<ContextConfig, 'autoMergeEnabled'>;
   logger: { error: (message: string, data?: unknown) => void };
 }
 
-export interface ContextMergeAutoTrigger {
+interface ContextMergeAutoTrigger {
   /** Handler for the `session.ended` event. */
   onSessionEnded(session: Session, signal?: AbortSignal): Promise<void>;
 }

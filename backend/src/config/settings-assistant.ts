@@ -23,7 +23,7 @@ export interface SettingsAssistant {
   ask(request: SettingsAssistantRequest, context: string): Promise<string>;
 }
 
-export interface SettingsAssistantDeps {
+interface SettingsAssistantDeps {
   /** The AI primitive used to answer; only `run` is needed. */
   ai: Pick<MetaRunner, 'run'>;
   /** Optional per-request timeout override (ms) for the explanation turn. */

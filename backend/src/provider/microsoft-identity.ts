@@ -8,7 +8,7 @@
  * loop, so Agency appears and disappears live as the user signs in or out, with
  * no IDE restart. Pure and side-effect free; all IO stays at the edges.
  */
-export interface MicrosoftIdentity {
+interface MicrosoftIdentity {
   /** True when signed in with a Microsoft identity (Azure DevOps authenticated). */
   isSignedIn(): boolean;
   /**

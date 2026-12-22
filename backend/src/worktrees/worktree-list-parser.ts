@@ -1,5 +1,5 @@
 /** A single worktree entry parsed from `git worktree list --porcelain`. */
-export interface ParsedWorktree {
+interface ParsedWorktree {
   /** Absolute checkout path. */
   path: string;
   /** Short branch name, or null when the worktree is detached. */

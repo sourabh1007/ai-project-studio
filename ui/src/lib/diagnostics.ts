@@ -11,7 +11,7 @@
 import type { FailureEntry } from './failure-log';
 import type { BackendFailure } from './backend-failure.js';
 
-export interface DiagnosticsInput {
+interface DiagnosticsInput {
   /** App version from the desktop bridge, if available. */
   readonly version: string | null;
   /** Coarse platform string (e.g. navigator.platform). */
@@ -36,7 +36,7 @@ export interface DiagnosticsInput {
   readonly now: string;
 }
 
-export interface DiagnosticsReport {
+interface DiagnosticsReport {
   readonly generatedAt: string;
   readonly app: { readonly version: string };
   readonly environment: {

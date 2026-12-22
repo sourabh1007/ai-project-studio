@@ -44,9 +44,6 @@ export function refineImportPulls(
  * item in their notes. All functions are deterministic and side-effect free.
  */
 
-/** The kind of provider item an import row represents. */
-export type ImportKind = 'work-item' | 'issue' | 'pull';
-
 /** The default work-item import filter: the signed-in user's active items. */
 export const defaultWorkItemFilter: WorkItemFilter = {
   assignedTo: 'me',

@@ -63,7 +63,7 @@ export function serviceHue(name: string): number {
   return Math.round((hash / 10 + 200) % 360);
 }
 
-export type MetaLaneId = 'ide' | 'agent' | 'other';
+type MetaLaneId = 'ide' | 'agent' | 'other';
 
 /** How each kind of CLI capacity is named, tagged and explained everywhere it is shown. */
 export const LANE_INFO: Record<MetaLaneId, { title: string; tag: string; description: string }> = {
@@ -107,7 +107,7 @@ export function sessionWork(session: MetaSessionInfo, lane: 'ide' | 'agent'): st
 }
 
 /** Lifecycle notices (a replaced session) stay visible this long, then stop cluttering the view. */
-export const NOTICE_WINDOW_MS = 2 * 60_000;
+const NOTICE_WINDOW_MS = 2 * 60_000;
 
 export function isRecent(at: number, now: number, windowMs = NOTICE_WINDOW_MS): boolean {
   return now - at < windowMs;

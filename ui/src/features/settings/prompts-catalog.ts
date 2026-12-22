@@ -35,7 +35,7 @@ export interface PromptCatalogReadOnly {
   command?: boolean;
 }
 
-export interface PromptCatalogSection {
+interface PromptCatalogSection {
   id: string;
   title: string;
   description: string;

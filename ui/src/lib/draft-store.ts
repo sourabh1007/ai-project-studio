@@ -43,7 +43,7 @@ export function isDirty(value: string, base: string): boolean {
 }
 
 /** The outcome of reconciling a persisted draft with the saved base value. */
-export interface DraftResolution {
+interface DraftResolution {
   /** The text the editor should show. */
   readonly value: string;
   /** True when a newer unsaved draft was restored over the base. */

@@ -92,4 +92,4 @@ function createStartupSplash({ BrowserWindow, ipcMain, icon, theme, version, can
   };
 }
 
-module.exports = { createStartupSplash, STAGES };
+module.exports = { createStartupSplash };

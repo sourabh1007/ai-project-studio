@@ -24,12 +24,6 @@ export type AutomationStatus =
   | 'failed'
   | 'cancelled';
 
-/** What a monitor's check reads. */
-export type CheckType = 'shell' | 'http' | 'ai' | 'ci-pipeline';
-
-/** What a monitor does when its condition matches. */
-export type ActionType = 'metasession' | 'subagent' | 'report' | 'command';
-
 /** Where an automation was created from (for context + usage attribution). */
 export interface AutomationOrigin {
   sessionId: string | null;

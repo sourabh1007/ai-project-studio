@@ -5,7 +5,7 @@ import { Button, ErrorText, Modal } from '../../components/ui.js';
 import type { McpServerEntry } from '../../lib/types.js';
 import { useMcpAuthentication } from './use-mcp-authentication.js';
 
-export interface McpAuthenticationBatchProps {
+interface McpAuthenticationBatchProps {
   providerId: string;
   servers: McpServerEntry[];
   onClose: () => void;

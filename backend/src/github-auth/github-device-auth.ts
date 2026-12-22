@@ -26,7 +26,7 @@ export interface DeviceHttpResponse {
 }
 
 /** Posts a form-encoded body and returns the JSON response GitHub sends back. */
-export type DeviceHttpPost = (
+type DeviceHttpPost = (
   url: string,
   form: Record<string, string>,
 ) => Promise<DeviceHttpResponse>;
@@ -52,7 +52,7 @@ export type DevicePollResult =
   | { status: 'success' }
   | { status: 'error'; message: string };
 
-export interface GithubDeviceAuth {
+interface GithubDeviceAuth {
   /** Begins a device-flow sign-in and returns the code to show the user. */
   start(): Promise<DeviceCodeStart>;
   /** Polls once for completion; call repeatedly while it returns `pending`. */

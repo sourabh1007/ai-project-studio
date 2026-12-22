@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import type { ImportableSession } from '../provider-contract.js';
 
-export interface CliSessionStoreDeps {
+interface CliSessionStoreDeps {
   /** Absolute path to the CLI's session-store.db. */
   databasePath: string;
   /** Provider id stamped onto each importable session. */

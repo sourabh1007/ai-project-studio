@@ -26,7 +26,7 @@ export interface SelfRecoveryCoordinatorDeps {
   report: (message: string) => void;
 }
 
-export interface SelfRecoveryCoordinator {
+interface SelfRecoveryCoordinator {
   /**
    * Escalates a recoverable failure whose in-session re-submits are spent:
    * optionally analyze it via a metasession (surfacing the diagnosis), then

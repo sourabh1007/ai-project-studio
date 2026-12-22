@@ -20,9 +20,9 @@ export interface ProgressStage {
   readonly status: StageStatus;
 }
 
-export type ProgressState = 'idle' | 'running' | 'complete' | 'failed';
+type ProgressState = 'idle' | 'running' | 'complete' | 'failed';
 
-export interface ProgressSummary {
+interface ProgressSummary {
   /** Total number of stages. */
   readonly total: number;
   /** Stages that have completed successfully. */

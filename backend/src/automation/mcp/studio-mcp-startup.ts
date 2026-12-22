@@ -1,7 +1,7 @@
 import { STUDIO_CONTROL_TOKEN_HEADER } from './studio-mcp-tools.js';
 
-export const STUDIO_MCP_SERVER_NAME = 'ai-project-studio';
-export const STUDIO_MCP_CONFIG_HINT = '~/.copilot/mcp-config.json';
+const STUDIO_MCP_SERVER_NAME = 'ai-project-studio';
+const STUDIO_MCP_CONFIG_HINT = '~/.copilot/mcp-config.json';
 
 export function studioMcpMissingConfigMessage(): string {
   return 'AI Project Studio MCP is missing STUDIO_API_BASE or STUDIO_CONTROL_TOKEN. ' +
@@ -13,7 +13,7 @@ export function studioMcpUnavailableMessage(apiBase: string): string {
     `Start or restart AI Project Studio to enable its MCP tools, or remove the "${STUDIO_MCP_SERVER_NAME}" entry from ${STUDIO_MCP_CONFIG_HINT}.`;
 }
 
-export interface StudioApiAvailabilityDeps {
+interface StudioApiAvailabilityDeps {
   apiBase: string;
   controlToken: string;
   fetch: typeof fetch;

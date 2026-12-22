@@ -23,7 +23,7 @@ export function useMotion(): Motion {
 }
 
 /** Duration tokens (design-tokens.css) that time an exit before unmounting. */
-export type MotionExitToken =
+type MotionExitToken =
   | '--motion-panel-duration'
   | '--motion-overlay-duration'
   | '--motion-modal-exit'
@@ -66,7 +66,7 @@ export function useAnimatedPresence(
 }
 
 /** A motion token's duration in ms; production CSS may rewrite ms as seconds. */
-export function motionDurationMs(token: MotionExitToken): number {
+function motionDurationMs(token: MotionExitToken): number {
   const raw = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
   return (Number.parseFloat(raw) || 0) * (raw.endsWith('ms') ? 1 : 1000);
 }

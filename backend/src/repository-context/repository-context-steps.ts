@@ -14,7 +14,7 @@ export const REPOSITORY_CONTEXT_STEPS = [
 ] as const;
 
 /** Step key type derived from the ordered pipeline definition. */
-export type RepositoryContextStepKey =
+type RepositoryContextStepKey =
   (typeof REPOSITORY_CONTEXT_STEPS)[number]['key'];
 
 function errorDetail(error: unknown): string {
@@ -37,7 +37,7 @@ export function initialRepositoryContextSteps(): RepositoryContextStep[] {
 }
 
 /** Runs pipeline stages while recording per-step status, detail, and timing. */
-export interface RepositoryContextStepTracker {
+interface RepositoryContextStepTracker {
   /** Current immutable snapshot of every tracked step. */
   snapshot(): RepositoryContextStep[];
   /** The step that failed, if any. */

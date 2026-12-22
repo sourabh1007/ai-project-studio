@@ -4,7 +4,7 @@ import { Button, Modal, StatusBadge } from '../../components/ui.js';
 import { RefreshIcon } from '../../components/icons.js';
 import type { MetaOperation, MetaOperationPage, MetaOperationSummary } from './meta-operation-types.js';
 
-export interface MetaOperationsSectionProps {
+interface MetaOperationsSectionProps {
   featureId?: string;
   sessionId?: string;
   automationId?: string;

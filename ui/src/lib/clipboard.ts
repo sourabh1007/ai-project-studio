@@ -19,7 +19,7 @@ export interface ClipboardKeyEvent {
 }
 
 /** A copy or cut intent. */
-export type ClipboardAction = 'copy' | 'cut';
+type ClipboardAction = 'copy' | 'cut';
 
 /**
  * Classifies a keydown as a plain Ctrl/Cmd+C (copy) or Ctrl/Cmd+X (cut) chord,
@@ -44,7 +44,7 @@ export function classifyCopyCut(
 }
 
 /** The selectable subset of an `<input>` / `<textarea>` element. */
-export interface SelectableField {
+interface SelectableField {
   value: string;
   selectionStart: number | null;
   selectionEnd: number | null;
@@ -216,7 +216,7 @@ export interface DesktopClipboardBridge {
   readImage?: (request: { sessionId: string }) => Promise<ClipboardAttachmentResult>;
 }
 
-export interface ClipboardWriters {
+interface ClipboardWriters {
   native?: (text: string) => Promise<ClipboardResult>;
   browser?: (text: string) => Promise<ClipboardResult>;
   legacy: (text: string) => ClipboardResult;

@@ -5,7 +5,7 @@
  * resolver returns a concrete existing path, or null when the command cannot be
  * found.
  */
-export interface CopilotDetectorDeps {
+interface CopilotDetectorDeps {
   /** Executable name or absolute path of the Copilot CLI (e.g. `copilot`). */
   executable: string;
   /**

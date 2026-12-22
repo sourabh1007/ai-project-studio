@@ -8,7 +8,7 @@ import type { SkillsService } from '../skills/skills-service.js';
 import type { ContextService } from '../context-store/context-service.js';
 import type { Logger } from '../kernel/logger.js';
 
-export interface SessionBootstrapDeps {
+interface SessionBootstrapDeps {
   features: Pick<FeatureService, 'get'>;
   sessions: Pick<SessionRepo, 'get' | 'listByFeature'>;
   summaries: Pick<SessionSummaryStore, 'load'>;

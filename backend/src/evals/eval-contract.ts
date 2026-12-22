@@ -130,7 +130,7 @@ export const evalCheckSchema = z.discriminatedUnion('type', [
 export type EvalCheck = z.infer<typeof evalCheckSchema>;
 export type EvalCheckType = EvalCheck['type'];
 
-export const recordedOutputSchema = z.object({
+const recordedOutputSchema = z.object({
   text: z.string(),
   latencyMs: z.number().nonnegative().optional(),
   inputTokens: z.number().int().nonnegative().optional(),
@@ -139,7 +139,6 @@ export const recordedOutputSchema = z.object({
   model: z.string().optional(),
   capturedAt: z.string().optional(),
 }).strict();
-export type RecordedOutput = z.infer<typeof recordedOutputSchema>;
 
 export const evalCaseSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/),
@@ -153,7 +152,7 @@ export const evalCaseSchema = z.object({
 }).strict();
 export type EvalCase = z.infer<typeof evalCaseSchema>;
 
-export const evalThresholdsSchema = z.object({
+const evalThresholdsSchema = z.object({
   minPassRate: z.number().min(0).max(1).default(1),
   minMeanScore: z.number().min(0).max(1).default(0.9),
   minCases: z.number().int().positive().default(3),

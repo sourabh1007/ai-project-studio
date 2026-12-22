@@ -25,7 +25,7 @@ function useDocumentHidden(): boolean {
   return hidden;
 }
 
-export interface ToasterOffset {
+interface ToasterOffset {
   x: number;
   y: number;
 }

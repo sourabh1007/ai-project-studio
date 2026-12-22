@@ -249,7 +249,6 @@ const GIT_SPEC = {
 module.exports = {
   createToolProvisioner,
   toolArch,
-  runsOk,
   GH_SPEC,
   GIT_SPEC,
   GH_VERSION,

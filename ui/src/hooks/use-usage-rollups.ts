@@ -9,7 +9,7 @@ import type {
 } from '../lib/types.js';
 
 /** A loaded date-window snapshot and its daily/monthly grouping. */
-export interface UsageExplorerState {
+interface UsageExplorerState {
   granularity: UsageGranularity;
   window: UsageWindow;
   workspace: UsageRollup | null;

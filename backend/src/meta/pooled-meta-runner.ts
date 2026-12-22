@@ -16,7 +16,7 @@ export interface WarmPool {
   runDetailed(request: MetaRequest): Promise<MetaRunResult>;
 }
 
-export interface PooledMetaRunnerDeps {
+interface PooledMetaRunnerDeps {
   physicalOwnership?: MetaOperationPhysicalRegistration;
   /** The shared warm pool every request leases from. */
   pool: WarmPool;
@@ -117,17 +117,21 @@ export function createPooledMetaRunner(deps: PooledMetaRunnerDeps): MetaRunner {
     }
     deps.demand?.begin();
     try {
-      // Route warm whenever the pool has a live session. `pool.runDetailed`
-      // leases one, waiting in the pool's bounded queue (capped by the request
-      // deadline) when they are all busy — so an eligible turn waits for a free
-      // warm session instead of cold-spawning. Only spill to cold when the pool
-      // has no live sessions yet (still warming from a cold start, or failed to
-      // start), so the IDE always responds.
+      // Route warm whenever the pool has a live session, or is bringing one up
+      // toward a positive target with no capacity limit or failing boot (for
+      // example right after idle workers were released and restored on demand).
+      // `pool.runDetailed` leases a session, waiting in the pool's bounded queue
+      // (capped by the request deadline). Only spill to cold when the pool has
+      // nothing it can start (resources refuse growth, boots keep failing, or
+      // the target is zero), so the IDE always responds — but a warm pool never
+      // sits idle while the same work runs in a hidden one-off CLI.
       const supported = deps.supportsWarm?.(bounded) ?? true;
       if (bounded.requireWarm && !supported) {
         throw new Error('The warm pool cannot honor this review provider, model or tool policy. Restart the pool with the selected review settings.');
       }
-      if (supported && (bounded.requireWarm || deps.pool.stats().live > 0)) {
+      const stats = deps.pool.stats();
+      const warmComing = stats.size > 0 && !stats.capacityLimit && !stats.bootFailure;
+      if (supported && (bounded.requireWarm || stats.live > 0 || warmComing)) {
         try {
           return await deps.pool.runDetailed(bounded);
         } catch (error) {

@@ -41,7 +41,7 @@ export type StatusGlyph =
   | 'circle';
 
 /** A fully-resolved, render-ready description of a status. */
-export interface StatusDescriptor {
+interface StatusDescriptor {
   /** The canonical tone (drives colour + animation). */
   tone: StatusTone;
   /** Whether the indicator should animate (only running does). */

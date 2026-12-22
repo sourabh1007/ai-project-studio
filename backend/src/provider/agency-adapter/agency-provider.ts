@@ -27,7 +27,7 @@ import { createCopilotRestartScanner } from '../copilot-adapter/copilot-restart-
 import { createCopilotMcpSupport } from '../copilot-adapter/copilot-mcp-support.js';
 import { ValidationError } from '../../kernel/error-types.js';
 
-export interface AgencyAdapterDeps {
+interface AgencyAdapterDeps {
   spawner: ProcessSpawner;
   baseEnv: Record<string, string | undefined>;
   /** Source of past CLI sessions available to import into a feature. */

@@ -5,7 +5,7 @@ export interface IdeUsageService {
   read(): IdeUsage;
 }
 
-export interface IdeUsageServiceDeps {
+interface IdeUsageServiceDeps {
   reader: IdeUsageReader;
 }
 

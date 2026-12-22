@@ -5,7 +5,7 @@ import type { PlanUsageProbeCommand } from './plan-usage-command.js';
 import { parsePlanUsage } from './plan-usage-parser.js';
 import { ConflictError } from '../kernel/error-types.js';
 
-export interface PtyPlanUsageProbeDeps {
+interface PtyPlanUsageProbeDeps {
   spawner: PtySpawner;
   /**
    * Resolves the executable + args for a fresh probe TUI. Called once per spawn
@@ -45,7 +45,7 @@ interface LiveProbe {
   execution: { release(): void } | null;
 }
 
-export interface ManagedPlanUsageProbe extends PlanUsageProbe {
+interface ManagedPlanUsageProbe extends PlanUsageProbe {
   stop(): void;
   shutdown(): void;
   isCapturing(): boolean;

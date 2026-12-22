@@ -4,7 +4,7 @@ import type { ContextScope } from '../context-store/context-contract.js';
 import type { Route } from './http-contract.js';
 import { parseInput } from './request-validation.js';
 
-export interface ContextControllerDeps {
+interface ContextControllerDeps {
   context: Pick<ContextService, 'get' | 'setContent' | 'remember'>;
 }
 

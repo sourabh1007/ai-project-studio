@@ -7,7 +7,7 @@ import type {
   SessionTranscript,
 } from './summarizer-contract.js';
 
-export interface TranscriptCollectorDeps {
+interface TranscriptCollectorDeps {
   features: FeatureService;
   sessions: SessionRepo;
   transcripts: TranscriptStore;

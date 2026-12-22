@@ -28,7 +28,7 @@ export function isProviderExposed(id: string, microsoftSignedIn: boolean): boole
   return microsoftSignedIn || !MICROSOFT_ONLY_PROVIDER_IDS.has(id);
 }
 
-export interface DefaultProviderInput {
+interface DefaultProviderInput {
   /** True when running on the Microsoft corporate network. */
   microsoftNetwork: boolean;
   /** Enabled provider ids, in registration order. Must be non-empty. */

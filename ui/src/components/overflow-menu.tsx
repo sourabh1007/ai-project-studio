@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { MoreIcon } from './icons.js';
 import { useAnimatedPresence } from '../hooks/use-motion.js';
 
-export interface OverflowAction {
+interface OverflowAction {
   label: string;
   icon?: ReactNode;
   onSelect: () => void;

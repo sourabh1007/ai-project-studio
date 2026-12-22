@@ -13,7 +13,7 @@ import type {
 } from './planner-contract.js';
 import type { PlannerRepo } from './planner-repo-port.js';
 
-export interface PlannerServiceDeps {
+interface PlannerServiceDeps {
   repo: PlannerRepo;
   ids: IdGenerator;
   clock: Clock;

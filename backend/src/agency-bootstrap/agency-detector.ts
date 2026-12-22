@@ -3,7 +3,7 @@
  * set of candidate install paths via an injected existence check so it stays
  * decoupled from the filesystem and fully unit-testable.
  */
-export interface AgencyDetectorDeps {
+interface AgencyDetectorDeps {
   configuredExecutable?: () => string;
   resolveExecutable?: (command: string) => string;
   /**

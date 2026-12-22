@@ -1,65 +1,70 @@
 # MCP servers — Model Context Protocol
 
-The **MCP Servers** view inspects and, where supported, edits documented MCP
-configuration sources. It is not a complete inventory of tools in an active CLI.
+The **MCP Servers** view shows and, where the source supports it, edits each
+provider's MCP configuration. It is not a complete inventory of the tools an
+active CLI has loaded.
 
 ## Where to find it
 
-Click **MCP** in the activity bar. Choose **Copilot**, authorized optional
-**Agency**, **Claude**, or **This App**. These are management categories, not an
-instruction to switch the active execution provider.
+Click **MCP Servers** in the activity bar and choose a provider tab: **Copilot**,
+**Agency** (Microsoft internal only), **Claude**, or **This App** (the app's own
+`ai-project-studio` server). Choosing a tab does not change the active CLI.
 
-Cards identify source scope and provenance. Workspace trust, overlays, inherited
-configuration and managed policy can affect what the CLI ultimately loads.
-Inherited/resolved sources can be read-only; a native provider can own settings
-that this app cannot safely edit. Use only actions the selected source advertises.
-**This App** describes the app's own tools, not a vendor's effective inventory.
+Cards show the server's name, source scope/provenance and connection status
+(**Not checked**, **Checking…**, **Auth required**, **Connection failed**,
+**Disabled**). Workspace trust, overlays, inherited configuration and managed
+policy can change what the CLI actually loads.
 
-## Manage configuration
+## Supported operations
 
-For writable sources, **Add MCP server** and **Edit** accept a structured server
-specification (transport, command/arguments or URL as supported). Keep each
-argument separate, including Windows paths containing spaces. Avoid placing
-credentials in command text; use the source's supported environment/auth mechanism.
+Every operation is gated per source. Open **Supported operations and
+limitations** on a card to see which apply and why others are unavailable:
 
-Empty files load as unconfigured; UTF-8 BOM JSON is supported. Malformed nonempty
-files produce a repairable error, not a silent reset, and sensitive raw contents
-are withheld. Writes atomically replace the complete configuration.
+| Operation | Notes |
+| --- | --- |
+| Add servers / Edit configuration / Remove configuration | Read-only sources (inherited, resolved, app-owned) refuse edits. Agency built-ins can't be added or deleted, only disabled. |
+| Enable / disable | Only where the source has a supported enabled field or native toggle. |
+| Inspect tools | Independent discovery connection (see below). |
+| Enable / disable tools | Only where the provider supports a tools allow-list; otherwise use native tool permissions. |
+| Reconnect live sessions | Where supported, sends the provider's live-reload command to open sessions. |
 
-## Inspect tools
-
-**Tools** shows a verified tool inventory and descriptions where discovery is
-supported. **Refresh tools** makes an independent, bounded discovery connection.
-It does **not** restart a running CLI, reconnect its existing server, or prove
-that a native session has enabled those tools. There are no generic per-tool
-enable/disable checkboxes. Unsupported inspection remains explicitly unavailable.
-
-Authentication and permissions remain provider/server-owned. A probe can report
-that sign-in is required and show a safe supported sign-in link; this is not a
-promise that every OAuth flow can finish inside the app. Raw discovery output
-and credentials are not displayed. Retry after completing native authentication.
-Inspection uses the backend-reported discovery budget plus cleanup headroom;
-a timeout is a failed inspection, not proof of an authentication failure.
-
-On Windows, the metering proxy and tool inspector resolve installed `npm` /
-`npx` shims to their verified npm JavaScript entrypoints and launch native
-Node directly. Structured arguments, including paths and quoted text, stay
-separate; no implicit batch shell is used. Other `.cmd` / `.bat` launchers
-still require an explicit trusted launcher or the underlying executable.
-Missing npm entrypoints remain a configuration error. Servers reporting
-sign-in required still need native authentication; a launcher repair does
-not grant access.
+**Add server** and **Edit** take a structured specification (transport,
+command and separate arguments, or URL). Keep each argument separate, including
+Windows paths with spaces. Don't put credentials in command text; use the
+source's environment/auth mechanism. Empty files load as unconfigured; UTF-8 BOM
+JSON is accepted; malformed non-empty files produce a repairable error rather
+than a silent reset. Writes atomically replace the whole file.
 
 ## When changes apply
 
-Ordinary configuration edits apply to **subsequent CLI launches**, not all open
-sessions. Explicit **Agency global built-in** changes have their own supported
-session-recycling path and report failures. Do not equate that exception with
-generic live reload, server restart, or Claude tool allow-list support.
+Saved changes apply to **new** CLI sessions. When running sessions still use the
+previous configuration, the view says how many and offers **Restart running
+sessions** (or **Later** / **Keep them running**). Restarting interrupts any
+running turn in those sessions.
+
+## Inspect tools and sign-in
+
+**Inspect tools** opens a dialog that connects independently and requests
+`tools/list`; **Refresh tools** (or **Retry discovery**) repeats it. This probe
+does not restart a running CLI or prove that a native session enabled those
+tools. Inspection is bounded by the backend's discovery budget; a timeout is a
+failed inspection, not an authentication verdict.
+
+Authentication stays provider/server-owned. When a server reports sign-in is
+required, the dialog can open a supported sign-in page or device-code flow; the
+app never collects credentials. Complete sign-in, then **Check again**. For
+Agency, **Check all configured servers** runs the check across every configured
+server.
+
+On Windows, stdio servers launch only native `.exe`/`.com` executables. Installed
+`npm`/`npx` shims are resolved to npm's JavaScript entry point and run with
+native Node; other `.cmd`/`.bat` launchers require an explicit trusted
+`cmd /d /s /c` command or the underlying executable. No implicit shell is used.
 
 ## Related
 
 - [Sessions](sessions.md) — active CLI selection and native authentication.
+- [Console control](console-control.md) — the app's own MCP tools.
 - [Backend module reference](../backend-modules.md) — MCP service boundaries.
 - [Integration qualification](../integration-qualification.md) — deterministic
   coverage versus real server/authentication qualification.

@@ -330,7 +330,7 @@ export function matchesQuery(
 }
 
 /** A named group of related config namespaces, rendered as one tab. */
-export interface ConfigTab {
+interface ConfigTab {
   id: string;
   label: string;
   namespaces: string[];

@@ -10,7 +10,7 @@ import {
   type SessionPrompt,
 } from './copilot-history-contract.js';
 
-export interface CopilotHistoryReaderDeps {
+interface CopilotHistoryReaderDeps {
   source: CopilotHistorySource;
   config: CopilotHistoryConfig;
   /**

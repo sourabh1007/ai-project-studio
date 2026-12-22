@@ -141,7 +141,7 @@ export const NETWORK_INTEGRATIONS: readonly NetworkIntegration[] = [
   },
 ];
 
-export interface ProviderGroup {
+interface ProviderGroup {
   readonly provider: string;
   readonly integrations: readonly NetworkIntegration[];
 }
@@ -170,7 +170,7 @@ export function groupIntegrationsByProvider(
   return groups;
 }
 
-export interface EgressSummary {
+interface EgressSummary {
   /** Total number of catalogued integrations. */
   readonly total: number;
   /** How many transmit credentials/tokens. */
@@ -250,7 +250,7 @@ export const SENSITIVITY_ORDER: readonly DataSensitivity[] = [
 ];
 
 /** Active filters for the Network Activity Center (Phase 5c). */
-export interface NetworkActivityFilter {
+interface NetworkActivityFilter {
   /** Free-text query matched against provider, purpose, data, and endpoints. */
   readonly query?: string;
   /** Restrict to one category, or `'all'`/undefined for every category. */

@@ -246,7 +246,11 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: desktop/release
 
-      - name: Record internal candidate provenance
+      - name: Record candidate provenance
+        # This job needs the verify matrix, so the exact commit already passed every
+        # platform's gates; the in-app updater installs only qualified candidates.
+        env:
+          RELEASE_QUALIFICATION: passed
         run: node desktop/scripts/release-candidate.cjs
 
       - name: Upload internal candidate artifacts
@@ -256,6 +260,7 @@ jobs:
           path: |
             desktop/release/*.exe
             desktop/release/*.dmg
+            desktop/release/*.zip
             desktop/release/*.blockmap
             desktop/release/*.yml
             desktop/release/candidate-*.json
@@ -317,5 +322,5 @@ jobs:
           gh release create "$tag" --verify-tag --draft --prerelease \
             --title "$tag (unsigned prerelease)" \
             --notes-file "docs/releases/${tag#v}.md"
-          gh release upload "$tag" artifacts/*/*.exe artifacts/*/*.dmg artifacts/*/candidate-*.json
+          gh release upload "$tag" artifacts/*/*.exe artifacts/*/*.dmg artifacts/*/*.zip artifacts/*/candidate-*.json
           gh release edit "$tag" --draft=false --prerelease --latest=false

@@ -313,7 +313,9 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
                       ariaLabel={`${provider.installed ? 'Use installed CLI' : 'Install and use'} — ${provider.label ?? providerLabel(provider.id)}`}
                       disabled={phase === 'selecting' || (!provider.installed && (provider.installAvailable === false || Boolean(info.blockers?.length)))}
                       onClick={() => {
-                        if (provider.installed && info.blockers?.length) setSwitchTarget(provider);
+                        // Idle startup workers are the app's own, not user work: stop them without asking.
+                        const userWork = info.blockers?.some((blocker) => !/warm|probe|pool/i.test(blocker.kind));
+                        if (provider.installed && userWork) setSwitchTarget(provider);
                         else void choose(provider);
                       }}
                     >

@@ -3,7 +3,7 @@ import type { SessionRepo } from '../session/session-repo-port.js';
 import type { ContextConfig } from './config.js';
 import type { ContextDocument, ContextScope } from './context-contract.js';
 
-export interface ContextBroadcasterDeps {
+interface ContextBroadcasterDeps {
   features: Pick<FeatureService, 'list'>;
   sessions: Pick<SessionRepo, 'listByFeature'>;
   /** Live-push vehicle; returns false when the session has no live terminal. */
@@ -11,7 +11,7 @@ export interface ContextBroadcasterDeps {
   config: Pick<ContextConfig, 'livePushNoteTemplate'>;
 }
 
-export interface ContextBroadcaster {
+interface ContextBroadcaster {
   /** Handler for context writes; pushes a short note into affected sessions. */
   onUpdated(doc: ContextDocument): void;
 }

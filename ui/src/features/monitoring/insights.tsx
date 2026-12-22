@@ -103,7 +103,7 @@ export function HistoryChart({ title, unit, points, maxGapMs = Infinity, explain
   </section>;
 }
 
-export interface TimelineItem {
+interface TimelineItem {
   id: string; label: string; status: string; start: number | null; end: number | null;
   durationMs?: number | null; select?: () => void;
 }

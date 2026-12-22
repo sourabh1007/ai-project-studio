@@ -197,7 +197,7 @@ function extractValue<T>(body: unknown): T[] {
   return [];
 }
 
-export interface AzurePullDeps {
+interface AzurePullDeps {
   token: AzureTokenGetter;
   httpGet: AzureHttpGetter;
 }

@@ -6,7 +6,7 @@ import { optionalCommandArgsSchema } from '../command-options.js';
  * The subset of flag toggles that shape the Copilot CLI argument vector. The
  * Agency adapter satisfies this same shape so it can reuse {@link buildCopilotArgs}.
  */
-export interface CopilotFlagOptions {
+interface CopilotFlagOptions {
   allowAllTools: boolean;
   silent: boolean;
   extraArgs: string[];

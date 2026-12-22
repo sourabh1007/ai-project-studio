@@ -6,7 +6,7 @@
  * the React hook/component layer feeds it live scroll metrics.
  */
 
-export interface VirtualWindowParams {
+interface VirtualWindowParams {
   /** Current scrollTop of the scroll container, in pixels. */
   scrollTop: number;
   /** Visible height of the scroll container, in pixels. */

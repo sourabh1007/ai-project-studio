@@ -9,7 +9,7 @@ import type { Route } from './http-contract.js';
 import { parseInput } from './request-validation.js';
 import { searchSettings, settingsSearchSchema } from '../config/settings-search.js';
 
-export interface SettingsAssistantControllerDeps {
+interface SettingsAssistantControllerDeps {
   assistant: SettingsAssistant;
   /**
    * Lazily yields per-namespace schema metadata (descriptions, bounds, enum

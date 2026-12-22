@@ -2,12 +2,12 @@ import { createContext, useContext, useMemo, useRef, useSyncExternalStore, type 
 import { applyStreamEvent, initialLiveState, type LiveState, type StreamEvent } from './stream.js';
 
 /** A read-only source of the reduced live stream state. */
-export interface LiveStore {
+interface LiveStore {
   getState(): LiveState;
   subscribe(listener: () => void): () => void;
 }
 
-export interface MutableLiveStore extends LiveStore {
+interface MutableLiveStore extends LiveStore {
   /** Reduces an event now; subscribers are notified once per batch window. */
   dispatch(event: StreamEvent): void;
   /** Publishes pending events immediately. */
@@ -57,7 +57,7 @@ export const liveStore = createLiveStore();
 const noSubscription = () => () => {};
 
 /** A store that always reports one snapshot (explicit `live` props, tests). */
-export function fixedLiveStore(state: LiveState): LiveStore {
+function fixedLiveStore(state: LiveState): LiveStore {
   return { getState: () => state, subscribe: noSubscription };
 }
 
@@ -75,7 +75,7 @@ export function LiveStoreProvider({ live, children }: { live?: LiveState; childr
   return <LiveStoreContext.Provider value={useLiveStore(live)}>{children}</LiveStoreContext.Provider>;
 }
 
-export interface LiveSelectorOptions<T> {
+interface LiveSelectorOptions<T> {
   /** Explicit snapshot to read instead of the store (legacy `live` props). */
   live?: LiveState;
   /** Treats equal selections as unchanged so the component does not re-render. */

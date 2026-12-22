@@ -20,7 +20,7 @@ export interface FeatureBranchReader {
   read(cwd: string): Promise<string | null>;
 }
 
-export interface FeatureEnvironmentResolverDeps {
+interface FeatureEnvironmentResolverDeps {
   /**
    * Resolves a feature's working directory (the PR worktree, else the repo
    * checkout), returning undefined for repo-less features.
@@ -30,7 +30,7 @@ export interface FeatureEnvironmentResolverDeps {
   choices?: (featureId: string) => SessionWorktreeChoice[];
 }
 
-export interface FeatureEnvironmentResolver {
+interface FeatureEnvironmentResolver {
   resolve(featureId: string): Promise<FeatureEnvironment>;
 }
 

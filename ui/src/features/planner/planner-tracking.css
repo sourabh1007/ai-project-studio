@@ -139,3 +139,8 @@
 .planner-tracking-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: var(--panel-inset); border-top: 1px solid var(--border); }
 .planner-tracking-footer > span { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10px; }
 .planner-tracking-footer > button { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+
+/* Tasks | Meetings switch beside the Task Tracker title. */
+.planner-tabs { margin-left: var(--space-3); }
+.planner-tabs .usage-tab { padding: 4px 10px; font-size: 12px; }
+

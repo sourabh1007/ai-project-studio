@@ -17,12 +17,12 @@ export const INTERRUPTED_STEP_MESSAGE =
  * resolves. On startup we transition every such orphaned step to `failed` with
  * a clear message so the page offers a retry instead of hanging forever.
  */
-export interface PrReviewReconciler {
+interface PrReviewReconciler {
   /** Reconciles orphaned reviews, returning how many were updated. */
   reconcileOrphans(): number;
 }
 
-export interface PrReviewReconcilerDeps {
+interface PrReviewReconcilerDeps {
   reviews: PrReviewRepo;
   clock: Clock;
   /**

@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
 import { applySchema, type ApplySchemaOptions, DATABASE_GROUPS } from './schema.js';
 
-export interface DatabaseOptions {
+interface DatabaseOptions {
   databasePath: string;
 }
 

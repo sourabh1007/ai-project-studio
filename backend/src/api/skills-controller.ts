@@ -23,7 +23,7 @@ const tagSkillSchema = z.object({
   targetId: z.string().min(1),
 });
 
-export interface SkillsControllerDeps {
+interface SkillsControllerDeps {
   skills: SkillsService;
   /**
    * Applies a freshly-tagged session skill to that session's live terminal, if

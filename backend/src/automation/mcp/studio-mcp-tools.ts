@@ -10,11 +10,11 @@ export interface StudioApiRequest {
   body?: unknown;
 }
 
-export interface StudioApiClient {
+interface StudioApiClient {
   request(input: StudioApiRequest): Promise<unknown>;
 }
 
-export interface StudioApiClientDeps {
+interface StudioApiClientDeps {
   baseUrl: string;
   controlToken: string;
   fetch: typeof fetch;

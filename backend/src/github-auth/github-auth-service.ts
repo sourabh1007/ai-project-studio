@@ -28,7 +28,7 @@ export interface GithubAccount {
 
 export const GITHUB_LOGIN_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/;
 
-export interface GithubAuth {
+interface GithubAuth {
   /**
    * Whether `gh` reports an authenticated account, and its login name. A
    * transient GitHub outage that fails token *validation* still counts as

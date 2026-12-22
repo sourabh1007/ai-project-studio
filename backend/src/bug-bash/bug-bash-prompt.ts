@@ -336,7 +336,7 @@ export function buildTesterPrompt(
 }
 
 /** Human-readable label for each blocked-reason category. */
-export const BLOCKED_REASON_LABEL: Record<BugBashBlockedReason, string> = {
+const BLOCKED_REASON_LABEL: Record<BugBashBlockedReason, string> = {
   permission: 'needs access',
   environment: 'environment not ready',
   tooling: 'tooling missing',

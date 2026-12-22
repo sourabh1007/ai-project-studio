@@ -21,7 +21,7 @@ export interface BackendIdentity {
   protocolVersion: number;
 }
 
-export interface IdentityControllerDeps {
+interface IdentityControllerDeps {
   /** Launch id issued by the desktop shell; absent outside the desktop. */
   launchId?: string | null;
   /** Process id of this backend. */

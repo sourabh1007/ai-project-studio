@@ -126,4 +126,4 @@ function attachRendererRecovery({
   return dispose;
 }
 
-module.exports = { attachRendererRecovery, MAX_RECOVERIES, RESET_AFTER_MS, RECOVERY_DELAY_MS };
+module.exports = { attachRendererRecovery, RESET_AFTER_MS, RECOVERY_DELAY_MS };

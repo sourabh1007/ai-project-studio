@@ -1,7 +1,7 @@
 import type { IdeUsageService } from '../ide-usage/ide-usage-service.js';
 import type { Route } from './http-contract.js';
 
-export interface IdeUsageControllerDeps {
+interface IdeUsageControllerDeps {
   ideUsage: IdeUsageService;
 }
 

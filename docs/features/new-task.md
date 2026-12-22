@@ -5,14 +5,15 @@ repository end to end: it **plans** the change for you to review, then — on yo
 approval — **implements** it with a team of parallel agents, opens a **pull
 request**, and hands the result to the [Review Board](pr-reviews.md).
 
-> New Task is an [agent](../agents.md). Attach it from a feature that has a
-> linked repository; several can run on one feature, each solving a distinct
-> problem.
+> New Task is an [agent](../agents.md). Attach it with **Add agent** in the
+> `⋯` menu of a feature that has a linked repository (or launch it from a
+> [Task Tracker](task-tracker.md) task); several can run on one feature, each solving a
+> distinct problem.
 
-New Task requires an active CLI that supports safe **metasessions**. Use
-Copilot, or Claude with safe/nonmanaged configuration and supported API/cloud
-credentials. Agency is currently interactive-only for IDE-launched AI
-automation; attaching New Task does not bypass that restriction.
+New Task runs as **metasessions** on the active CLI (Copilot, Agency or Claude
+Code) and follows its
+[headless execution policy](../adding-a-provider.md#headless-tool-isolation);
+attaching the agent does not bypass a refused launch.
 
 ## The flow
 
@@ -106,7 +107,7 @@ a large change land quickly instead of one file at a time.
 
 ## Cancel & reset
 
-An in-flight run can be **cancelled** from the page: it aborts the background
+**Cancel & reset** on an in-flight run aborts the background
 metasessions (terminating any attached process) and resets the task to a clean
 draft. Switching windows does **not** stop planning or implementation — they run
 in the background and the page reconnects to the live logs when you return.
@@ -119,25 +120,22 @@ how the file diffs stay viewable. See
 [backend-modules.md](../backend-modules.md) (`new-task/`) and
 [metasessions.md](../metasessions.md) for the internals.
 
-Interactive sessions under a feature with one planned New Task reuse that
-task's existing worktree and branch; they do not create per-session copies or
-switch the primary checkout. Once the feature becomes a PR review, sessions
-share its PR review checkout. An explicitly bound session keeps its recorded
-worktree. If a feature has several task worktrees and the session is not bound
-to one, its terminal asks which checkout to use, showing each branch and path.
-The selection is saved on the session and reused after reconnects and app
-restarts. Cancelling does not launch a CLI or select a default. If a task is
-removed or replanned while the picker is open, launch rejects the stale choice
-instead of using a different checkout.
-Moving a session to another feature clears its binding without removing files,
-and the move dialog asks for a destination checkout when needed. Headless API
-launches accept a `taskCheckoutId` rather than guessing an ambiguous checkout.
+### Sessions and task checkouts
 
-Existing managed checkouts keep their current branch and all local files,
-without a replacement prompt. Deleted checkouts are restored through Git at
-their last recorded HEAD, including detached commits, or their saved branch.
-When neither is available locally, recovery fetches the saved ref, falling
-back to remote `master`, and adds a detached worktree at the original path.
-Deleted uncommitted files cannot be restored. Recovery never removes a
-directory, unlocks a worktree, or replaces the primary clone; Git and fetch
-failures remain visible. Queued terminal input is not replayed after recovery.
+- Interactive sessions under a feature with one planned New Task reuse that
+  task's worktree and branch; they never create per-session copies or switch
+  the primary checkout. Once the feature becomes a PR review, sessions share
+  its PR-review checkout. An explicitly bound session keeps its worktree.
+- With several task worktrees and no binding, the terminal asks which checkout
+  to use (branch and path). The choice is saved on the session and reused after
+  reconnects and restarts; cancelling launches nothing. A stale choice (task
+  removed or replanned meanwhile) is rejected.
+- Moving a session to another feature clears its binding without deleting
+  files; the move dialog asks for a destination checkout when needed. Headless
+  API launches pass `taskCheckoutId` instead of guessing.
+- Existing checkouts keep their branch and local files. A deleted checkout is
+  restored through Git at its last recorded HEAD or saved branch; if neither is
+  local, recovery fetches the saved ref (falling back to remote `master`) and
+  adds a detached worktree at the original path. Deleted uncommitted files
+  cannot be restored. Recovery never removes directories, unlocks worktrees or
+  replaces the primary clone, and queued terminal input is not replayed.

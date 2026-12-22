@@ -3,7 +3,7 @@ import type { AzureRepoTarget } from './azure-pr-lister.js';
 import type { AzureWorkItemDeps } from './azure-workitem-lister.js';
 import { htmlToText } from './azure-workitem-lister.js';
 
-export interface LinkedReviewRequirement {
+interface LinkedReviewRequirement {
   source: string;
   content: string;
 }

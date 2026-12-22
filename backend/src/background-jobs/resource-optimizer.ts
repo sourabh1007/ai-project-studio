@@ -55,7 +55,9 @@ export function createResourceOptimizer(deps: {
         if (idle === 0) continue;
         if (!targets.has(pool)) targets.set(pool, { target: status.size, applied: status.size });
         const saved = targets.get(pool)!;
-        saved.applied = Math.max(0, Math.min(status.size, status.sessions.filter((session) => !session.retiring).length) - idle);
+        // Keep one warm agent session so the next review starts on a warm worker at once.
+        saved.applied = Math.max(Math.min(MIN_WARM_UNDER_MEMORY_PRESSURE, status.size),
+          Math.min(status.size, status.sessions.filter((session) => !session.retiring).length) - idle);
         pool.resize(saved.applied);
       }
       for (const pool of targets.keys()) if (![...deps.pools()].includes(pool)) targets.delete(pool);

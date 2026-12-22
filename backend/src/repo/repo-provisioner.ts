@@ -1,17 +1,17 @@
 import { ValidationError } from '../kernel/error-types.js';
 import type { CreateRepositoryInput, RepoProvider } from './repo-contract.js';
 
-export interface CloneRequest {
+interface CloneRequest {
   remoteUrl: string;
   targetPath: string;
 }
 
 /** Runs `git clone <remoteUrl> <targetPath>`; resolves on success. */
-export type GitCloneRunner = (
+type GitCloneRunner = (
   request: CloneRequest,
 ) => Promise<{ code: number; stdout: string; stderr: string }>;
 
-export interface RepoProvisionerDeps {
+interface RepoProvisionerDeps {
   clone: GitCloneRunner;
   /** Whether a directory already exists on disk. */
   pathExists: (path: string) => boolean;

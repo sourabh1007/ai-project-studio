@@ -40,6 +40,11 @@ export interface MetaPoolsControllerDeps {
   recycleSession: (sessionId: string) => MetaPoolsStatus;
   /** Cancels one session's running turn and replaces it. Throws NotFoundError for an unknown id. */
   stopSession: (sessionId: string) => MetaPoolsStatus;
+  /**
+   * Runs one prompt on that exact metasession (the session console) and
+   * resolves with its reply. Rejects with a conflict when it is not idle.
+   */
+  promptSession?: (sessionId: string, prompt: string) => Promise<{ text: string }>;
   /** Pins (or un-pins with `auto`) the credential metasessions sign in with, then re-verifies. */
   setCredentialSource: (source: MetaCredentialSourceSetting) => MetaPoolsStatus;
   /** Metasession usage grouped by IDE service over the last `hours`. */
@@ -55,6 +60,15 @@ export interface MetaPoolLimits {
 export type MetaCredentialSourceSetting = 'auto' | 'ide-token' | 'provider-default';
 const SOURCES: readonly MetaCredentialSourceSetting[] = ['auto', 'ide-token', 'provider-default'];
 const MAX_USAGE_HOURS = 24 * 30;
+const MAX_CONSOLE_PROMPT_CHARS = 20_000;
+
+function assertPrompt(body: unknown): string {
+  const prompt = (body as { prompt?: unknown } | null)?.prompt;
+  if (typeof prompt !== 'string' || prompt.trim().length === 0 || prompt.length > MAX_CONSOLE_PROMPT_CHARS) {
+    throw new ValidationError(`prompt must be non-empty text of at most ${MAX_CONSOLE_PROMPT_CHARS} characters`);
+  }
+  return prompt;
+}
 
 function assertSource(body: unknown): MetaCredentialSourceSetting {
   const source = (body as { source?: unknown } | null)?.source;
@@ -149,6 +163,12 @@ export function createMetaPoolsRoutes(deps: MetaPoolsControllerDeps): Route[] {
       path: '/meta/pools/sessions/:id/stop',
       handler: (req) => respond(deps.stopSession(req.params.id)),
     },
+    ...(deps.promptSession ? [{
+      method: 'post' as const,
+      path: '/meta/pools/sessions/:id/prompt',
+      handler: async (req: Parameters<Route['handler']>[0]) =>
+        ({ status: 200, body: await deps.promptSession!(req.params.id, assertPrompt(req.body)) }),
+    }] : []),
     {
       method: 'put',
       path: '/meta/pools/credential-source',

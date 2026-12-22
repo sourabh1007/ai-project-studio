@@ -114,7 +114,7 @@ export function argNumber(command: IdeCommand, name: string): number | undefined
 }
 
 /** Work the command host hands to the workspace, which owns its tabs. */
-export type WorkspaceAction =
+type WorkspaceAction =
   | { type: 'open-file'; session: Session; path: string; mode?: 'preview' | 'source'; popOut?: boolean }
   | { type: 'open-session-view'; session: Session; view: IdeSessionView; path?: string | null };
 
@@ -137,7 +137,7 @@ export function subscribeWorkspaceActions(listener: () => void): () => void {
 }
 
 /** What the IDE is showing, kept current by the app and the workspace for `describe_screen`. */
-export interface IdeScreen {
+interface IdeScreen {
   view: string | null;
   activeTab: string | null;
   splitTab: string | null;
@@ -164,7 +164,7 @@ export function isWebUrl(value: string): boolean {
   }
 }
 
-export const METASESSION_POOL_LIMIT = 32;
+const METASESSION_POOL_LIMIT = 32;
 
 /** A whole number of warm metasessions within what the pool allows, or null. */
 export function poolSize(value: number | undefined): number | null {

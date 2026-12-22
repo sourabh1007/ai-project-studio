@@ -17,7 +17,7 @@ import './changes.css';
 export const SESSION_FILES_POLL_MS = 3_000;
 
 /** Source → target branch, totals, and a link to the hosted compare page. */
-export function PreviewSummary({ data, live = false }: { data: PullRequestPreview; live?: boolean }) {
+function PreviewSummary({ data, live = false }: { data: PullRequestPreview; live?: boolean }) {
   const provider = data.compare?.provider === 'azure-devops' ? 'Azure DevOps' : 'GitHub';
   const uncommitted = data.files.filter((file) => file.uncommitted).length;
   return (
@@ -106,7 +106,7 @@ export function PreviewFileList({ files, selectedPath, onSelect, scope = '' }: {
 }
 
 /** The branch's commits since the target, newest first. */
-export function PreviewCommits({ commits, total }: { commits: PreviewCommit[]; total: number }) {
+function PreviewCommits({ commits, total }: { commits: PreviewCommit[]; total: number }) {
   if (total === 0) return null;
   return (
     <details className="preview-commits">

@@ -14,7 +14,7 @@ interface SessionModelUsageObservation {
   startedAt: string;
 }
 
-export interface SessionModelResolverDeps {
+interface SessionModelResolverDeps {
   sessions: Pick<{ get(id: string): Session | null; save(session: Session): void }, 'get' | 'save'>;
   usage: Pick<UsageRepo, 'listBySession'>;
   publish?: (session: Session) => void;

@@ -1,7 +1,7 @@
 import type { Clock } from '../kernel/clock.js';
 import type { MetaOperationRepo } from './meta-operation-contract.js';
 
-export interface MetaOperationRecoveryDeps {
+interface MetaOperationRecoveryDeps {
   operations: Pick<MetaOperationRepo, 'listUnfinishedPage' | 'update'>;
   clock: Clock;
 }

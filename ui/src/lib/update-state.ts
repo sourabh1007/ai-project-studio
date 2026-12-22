@@ -130,7 +130,7 @@ export interface UpdateUi {
   canCheck: boolean;
   canDownload: boolean;
   canInstall: boolean;
-  /** True on platforms where install happens in-app (Windows, signed). */
+  /** True when this release can be installed in place (Windows or macOS, verified manifest). */
   autoInstall: boolean;
   /** True while an update operation is in flight (for spinners). */
   busy: boolean;

@@ -36,7 +36,7 @@ export interface StoppedCaptureRecoveryDeps {
   scheduler?: CaptureRecoveryScheduler;
 }
 
-export interface StoppedCaptureRecovery {
+interface StoppedCaptureRecovery {
   start(): void;
   stop(): void;
   finalize(): void;

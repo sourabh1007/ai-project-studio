@@ -23,7 +23,7 @@ import type {
 const MAX_CHECK_FILES = 8;
 
 /** The evidence a perspective always carries once analysed. */
-export interface PerspectiveEvidenceFloor {
+interface PerspectiveEvidenceFloor {
   summary: string;
   rationale: RationalePoint[];
   checks: PerspectiveCheck[];

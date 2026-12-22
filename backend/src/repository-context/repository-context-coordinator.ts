@@ -28,7 +28,7 @@ export interface RepositoryContextCoordinator {
   remove(repositoryId: string): void;
 }
 
-export interface RepositoryContextCoordinatorDeps {
+interface RepositoryContextCoordinatorDeps {
   repositories: RepoService;
   contexts: RepositoryContextRepo;
   revisions: RepositoryRevisionLookup;

@@ -15,7 +15,7 @@ import {
 import { changedTestMethodNames } from './test-method-diff.js';
 
 /** Shared budgets for the text embedded in review prompts. */
-export interface PrReviewPromptBudget {
+interface PrReviewPromptBudget {
   /** Character budget for the embedded repository context. */
   maxContextChars: number;
 }

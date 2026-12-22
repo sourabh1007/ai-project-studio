@@ -8,7 +8,7 @@
  */
 
 /** The modifier + key combination that triggers a shortcut. */
-export interface KeyChord {
+interface KeyChord {
   /** The `KeyboardEvent.key` value, compared case-insensitively (e.g. 'k'). */
   key: string;
   /** Requires Ctrl (or Cmd on macOS) to be held. */

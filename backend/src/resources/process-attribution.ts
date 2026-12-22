@@ -1,6 +1,6 @@
 import type { AppResources, ProcessReading, ProcessSample } from './resources-contract.js';
 
-export const processIdentity = (p: ProcessReading): string => `${p.pid}:${p.startedAt}`;
+const processIdentity = (p: ProcessReading): string => `${p.pid}:${p.startedAt}`;
 
 export function createProcessAttribution(backendPid: number, desktopPid: number, staleAfterMs: number) {
   let previous: ProcessSample | undefined;

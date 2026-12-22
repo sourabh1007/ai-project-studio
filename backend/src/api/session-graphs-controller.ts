@@ -2,7 +2,7 @@ import { ValidationError } from '../kernel/error-types.js';
 import type { SessionGraphsService } from '../session-graphs/session-graphs-contract.js';
 import type { Route } from './http-contract.js';
 
-export interface SessionGraphsControllerDeps {
+interface SessionGraphsControllerDeps {
   sessionGraphs: SessionGraphsService;
 }
 

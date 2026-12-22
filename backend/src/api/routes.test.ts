@@ -130,6 +130,13 @@ it('registers optional incremental Planner tracking routes', () => {
   expect(routes.some((route) => route.path === '/planner/tasks/:taskId/evidence')).toBe(true);
 });
 
+it('registers optional Teams meeting routes', () => {
+  const routes = createApiRoutes({ ...deps(), meetings: { tracker: {} as never, query: {} as never, runNow: () => {} } });
+  expect(routes.filter((route) => route.path.startsWith('/meetings')).map((route) => `${route.method} ${route.path}`)).toEqual([
+    'get /meetings/status', 'put /meetings/status', 'post /meetings/sync', 'get /meetings', 'get /meetings/stats',
+  ]);
+});
+
 it('registers prompt usage with composition-owned storage and the configured history bound', () => {
   const routes = createApiRoutes({ ...deps(), promptUsage: {} as never });
   expect(routes.some((route) => route.method === 'get' && route.path === '/prompt-usage')).toBe(true);

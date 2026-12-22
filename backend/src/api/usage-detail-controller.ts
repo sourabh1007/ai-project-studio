@@ -1,7 +1,7 @@
 import type { UsageDetailService } from '../usage-detail/usage-detail-service.js';
 import type { HttpRequest, Route } from './http-contract.js';
 
-export interface UsageDetailControllerDeps {
+interface UsageDetailControllerDeps {
   usageDetail: UsageDetailService;
 }
 

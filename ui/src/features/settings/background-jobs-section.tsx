@@ -6,7 +6,7 @@ import { formatDateTime } from '../../lib/format.js';
 import type { BackgroundJob, BackgroundJobsSnapshot } from './background-job-types.js';
 
 const categories: Record<BackgroundJob['category'], string> = {
-  system: 'System jobs', usage: 'Usage collection', tracker: 'Planner trackers',
+  system: 'System jobs', usage: 'Usage collection', tracker: 'Task Tracker jobs',
   metasession: 'Metasessions', automation: 'Automations', analysis: 'Analysis workers',
 };
 const time = (at: number | null) => at === null ? 'Not yet' : formatDateTime(new Date(at).toISOString());

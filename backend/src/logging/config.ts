@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { defaultWorkspaceDataDir } from '../workspace/workspace-paths.js';
 
 export const LOGGING_NAMESPACE = 'logging';
-export const MAX_LOG_AGE_MS = 86400000;
+const MAX_LOG_AGE_MS = 86400000;
 /** Expire closed daily files before the current UTC day; active files stay protected. */
 export function logRetentionCutoff(now: number): number {
   return Math.floor(now / MAX_LOG_AGE_MS) * MAX_LOG_AGE_MS;
@@ -111,7 +111,7 @@ export const loggingConfigSchema = loggingConfigObjectSchema
 
 export type LoggingConfig = z.infer<typeof loggingConfigSchema>;
 
-export interface LoggingFileRetentionConfig {
+interface LoggingFileRetentionConfig {
   maxFileBytes: number;
   retainedFileCount: number;
   maxRecordBytes: number;

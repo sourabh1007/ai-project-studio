@@ -29,7 +29,7 @@ export interface CreateFromPullResult {
   alreadyImported: boolean;
 }
 
-export interface PrFeatureServiceDeps {
+interface PrFeatureServiceDeps {
   repos: Pick<RepoService, 'get'>;
   /** Lists a subset of a repository's open pull requests (provider-dispatched). */
   listPulls: (

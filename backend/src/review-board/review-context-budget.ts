@@ -1,12 +1,12 @@
 /** A guidance skill as it is sent to the model. */
-export interface PromptSkill {
+interface PromptSkill {
   id: string;
   name: string;
   source: string;
   content: string;
 }
 
-export interface FittedReviewContext {
+interface FittedReviewContext {
   evidence: string;
   skills: PromptSkill[];
   /** Plain statements of what was left out, for the model and the activity log. */

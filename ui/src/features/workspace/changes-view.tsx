@@ -175,7 +175,7 @@ export function FileDiffPanel({ sessionId, path, revision, onChanged }: {
 }
 
 /** What the list knows about a file; the open diff reloads when it changes. */
-export function fileSignature(file: object): string {
+function fileSignature(file: object): string {
   return JSON.stringify(file);
 }
 

@@ -43,7 +43,7 @@ const defaultExecutor: GitCommandExecutor = {
   },
 };
 
-export interface GitRepositoryAdapter
+interface GitRepositoryAdapter
   extends RepositoryRevisionLookup,
     RepositoryTrackedFileLookup {}
 

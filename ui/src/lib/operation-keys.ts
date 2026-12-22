@@ -17,7 +17,7 @@ export const OPERATION_KEYS_STORAGE_KEY = 'aps.operationKeys.v1';
  * store only on a confirmed result, a definite rejection or an explicitly edited
  * intent; at capacity new intents are refused instead.
  */
-export const DEFAULT_OPERATION_KEY_CAPACITY = 32;
+const DEFAULT_OPERATION_KEY_CAPACITY = 32;
 
 const KEY_PATTERN = /^[A-Za-z0-9._:~-]{8,128}$/;
 const FIELD_PATTERN = /^[A-Za-z0-9._:~-]{1,128}$/;
@@ -38,7 +38,7 @@ export class OperationKeyStoreError extends Error {
   }
 }
 
-export interface OperationKeyStoreOptions {
+interface OperationKeyStoreOptions {
   storage: Pick<Storage, 'getItem' | 'setItem'>;
   now?: () => number;
   newKey?: () => string;

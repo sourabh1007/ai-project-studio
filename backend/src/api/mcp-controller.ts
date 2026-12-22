@@ -13,7 +13,7 @@ const setToolSchema = z.object({
   enabled: z.boolean(),
 });
 
-export interface McpControllerDeps {
+interface McpControllerDeps {
   mcp: McpService;
   controlToken?: string;
 }

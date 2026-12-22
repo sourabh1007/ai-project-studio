@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useConnectionStatus } from '../hooks/use-connection-status.js';
 import { desktopBridge } from '../lib/desktop-bridge.js';
+import { requestForceRestart } from '../lib/force-restart.js';
 import type { ConnectionStatus } from '../lib/connection-status.js';
 import { TransientNotice } from './transient-notice.js';
 
@@ -76,6 +77,17 @@ function ConnectionBannerContent({
           }}
         >
           Restart app
+        </button>
+      )}
+      {(stopped || status.state === 'backend-down') &&
+        typeof desktopBridge()?.forceRestart === 'function' && (
+        <button
+          type="button"
+          className="connection-banner-action connection-banner-action--danger"
+          title="End every process the app started, including hung ones, and start fresh"
+          onClick={() => void requestForceRestart()}
+        >
+          Force restart
         </button>
       )}
     </div>

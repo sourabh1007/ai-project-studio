@@ -306,7 +306,7 @@ export function PlannerImportDialog({
       }
       setError(`${created} task(s) added. ${err instanceof Error ? err.message : 'Failed to add tasks.'} ${
         uncertain
-          ? 'The last task may have been created. Check Planner before importing it again; it is excluded from retry.'
+          ? 'The last task may have been created. Check the Task Tracker before importing it again; it is excluded from retry.'
           : 'The rejected task and unattempted tasks can be retried.'
       }`);
     } finally {
@@ -376,7 +376,7 @@ export function PlannerImportDialog({
           ))}
         </div>
         {(createdCount > 0 || unknownCount > 0) && <p role="status">
-          {createdCount} task(s) added in this batch. {unknownCount > 0 && `${unknownCount} outcome(s) remain unconfirmed. Check Planner before importing those tasks again.`} Confirmed and unconfirmed tasks are excluded from retry.
+          {createdCount} task(s) added in this batch. {unknownCount > 0 && `${unknownCount} outcome(s) remain unconfirmed. Check the Task Tracker before importing those tasks again.`} Confirmed and unconfirmed tasks are excluded from retry.
         </p>}
 
         {eligibleRepos.length === 0 ? (
@@ -644,7 +644,7 @@ export function PlannerImportDialog({
           >
             {adding
               ? 'Adding…'
-              : `Add ${selected.size || ''} to Planner`.replace('  ', ' ')}
+              : `Add ${selected.size || ''} to Task Tracker`.replace('  ', ' ')}
           </button>
         </div>
       </div>

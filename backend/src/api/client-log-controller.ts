@@ -2,7 +2,7 @@ import type { Route } from './http-contract.js';
 import type { Logger } from '../kernel/logger.js';
 import { ValidationError } from '../kernel/error-types.js';
 
-export interface ClientLogControllerDeps {
+interface ClientLogControllerDeps {
   logger: Pick<Logger, 'error' | 'warn'>;
   now: () => number;
   /** Entries accepted per minute across all windows; the rest are counted and dropped. */

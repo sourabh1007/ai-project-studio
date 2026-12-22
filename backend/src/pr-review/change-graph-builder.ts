@@ -24,7 +24,7 @@ export interface BuiltChangeGraph {
   edges: ChangeGraphEdge[];
 }
 
-export interface BuildChangeGraphInput {
+interface BuildChangeGraphInput {
   worktreePath: string;
   entries: PrDiffEntry[];
   registry: LanguageAnalyzerRegistry;

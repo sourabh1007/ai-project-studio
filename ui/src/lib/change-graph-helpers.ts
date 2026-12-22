@@ -18,7 +18,7 @@ export const LEGEND_KINDS: PrChangeKind[] = [
 ];
 
 /** A positioned rectangle used to compute the graph's content extent. */
-export interface ExtentRect {
+interface ExtentRect {
   x: number;
   y: number;
   w: number;

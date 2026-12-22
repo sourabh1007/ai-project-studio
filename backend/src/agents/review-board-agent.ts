@@ -7,7 +7,7 @@ import {
 } from '../review-board/review-board-perspective-prompts.js';
 
 /** Dependencies for the Review Board agent definition. */
-export interface ReviewBoardAgentDeps {
+interface ReviewBoardAgentDeps {
   /**
    * True when the feature has a PR review the board can analyse. Wired in
    * `main.ts` to the non-throwing PR-review lookup, so the prerequisite is a

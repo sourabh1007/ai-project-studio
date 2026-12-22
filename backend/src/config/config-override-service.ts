@@ -6,7 +6,7 @@ import { deepMerge } from './config-loader.js';
 import type { ConfigSchemaRegistry } from './config-schema-registry.js';
 import type { ConfigOverrideStore } from './config-override-store.js';
 
-export interface ConfigOverrideServiceDeps {
+interface ConfigOverrideServiceDeps {
   store: ConfigOverrideStore;
   registry: ConfigSchemaRegistry;
   clock: Clock;
@@ -15,7 +15,7 @@ export interface ConfigOverrideServiceDeps {
 }
 
 /** The effective, validated value of one namespace after applying overrides. */
-export interface NamespaceConfigResult {
+interface NamespaceConfigResult {
   namespace: string;
   /** The validated, effective config (defaults deep-merged with the override). */
   effective: ConfigObject;

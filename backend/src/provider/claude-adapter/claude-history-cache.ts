@@ -9,12 +9,12 @@ export interface ClaudeHistoryFile {
   jsonl: string;
 }
 
-export interface ClaudeHistoryDiscovery {
+interface ClaudeHistoryDiscovery {
   /** Must bound directory traversal, byte reads and execution off the API loop. */
   read(request: { directory: string; maxSessions: number; maxBytes: number; signal: AbortSignal }): Promise<ClaudeHistoryFile[]>;
 }
 
-export interface ClaudeHistoryCache extends CopilotHistoryReader {
+interface ClaudeHistoryCache extends CopilotHistoryReader {
   recentPrompts(sessionId: string, limit: number): SessionPrompt[];
   refresh(signal: AbortSignal): Promise<void>;
   listImportable(): ImportableSession[];

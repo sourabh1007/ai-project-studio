@@ -1,7 +1,7 @@
 import type { AgencyStatus } from '../agency-bootstrap/agency-bootstrapper.js';
 import type { Route } from './http-contract.js';
 
-export interface AgencyControllerDeps {
+interface AgencyControllerDeps {
   agencyStatus: () => AgencyStatus;
 }
 

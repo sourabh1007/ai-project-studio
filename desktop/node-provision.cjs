@@ -236,13 +236,9 @@ module.exports = {
   createNodeProvisioner,
   // Exported for unit tests and reuse:
   PINNED_VERSION,
-  REQUIRED_MAJOR,
-  distPlatform,
-  distArch,
   archiveName,
   binarySubPath,
   parseVersion,
   isAcceptableMajor,
   checksumFor,
-  readNodeVersion,
 };

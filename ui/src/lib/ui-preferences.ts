@@ -35,7 +35,6 @@ export {
   accentWasAdjusted,
   isAccentKey,
   parseAccentValue,
-  resolveAccent,
   type AccentKey,
   type AccentValue,
 } from './accent.js';

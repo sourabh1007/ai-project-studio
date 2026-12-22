@@ -5,7 +5,7 @@
  * strictly in arrival order; a later batch waits until earlier work frees a
  * slot. A cancelled wait never starts its task.
  */
-export interface SharedLane {
+interface SharedLane {
   run<T>(limit: () => number, task: () => Promise<T>, signal?: AbortSignal): Promise<T>;
   stats(): { active: number; waiting: number };
 }

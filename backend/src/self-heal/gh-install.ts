@@ -6,7 +6,7 @@ import { selfHealDefaults, selfHealConfigSchema, type SelfHealConfig } from './c
  * in the composition root.
  */
 
-export interface GhInstallPlan {
+interface GhInstallPlan {
   /** Whether an automated install is available on this platform. */
   supported: boolean;
   /** Executable to run (when supported). */

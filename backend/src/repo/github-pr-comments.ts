@@ -53,7 +53,7 @@ const REACTION_GROUPS_SELECTION =
  * The GraphQL query listing a PR's review threads with their comments. Kept as a
  * single-line string so it can be passed as `-f query=…` to `gh api graphql`.
  */
-export const LIST_THREADS_QUERY =
+const LIST_THREADS_QUERY =
   'query($owner:String!,$name:String!,$number:Int!){' +
   'repository(owner:$owner,name:$name){pullRequest(number:$number){' +
   'id reviewThreads(first:100){nodes{id isResolved path line ' +
@@ -61,36 +61,36 @@ export const LIST_THREADS_QUERY =
   REACTION_GROUPS_SELECTION + '}}}}}}}';
 
 /** `mutation` resolving a review thread by node id. */
-export const RESOLVE_THREAD_MUTATION =
+const RESOLVE_THREAD_MUTATION =
   'mutation($threadId:ID!){resolveReviewThread(input:{threadId:$threadId})' +
   '{thread{id isResolved}}}';
 
 /** `mutation` reopening a resolved review thread by node id. */
-export const UNRESOLVE_THREAD_MUTATION =
+const UNRESOLVE_THREAD_MUTATION =
   'mutation($threadId:ID!){unresolveReviewThread(input:{threadId:$threadId})' +
   '{thread{id isResolved}}}';
 
 /** `mutation` creating a new inline review thread anchored to a file + line. */
-export const ADD_THREAD_MUTATION =
+const ADD_THREAD_MUTATION =
   'mutation($pullRequestId:ID!,$path:String!,$line:Int!,$body:String!){' +
   'addPullRequestReviewThread(input:{pullRequestId:$pullRequestId,' +
   'path:$path,line:$line,side:RIGHT,body:$body}){thread{id isResolved path line ' +
   'comments(first:100){nodes{id body path line createdAt author{login}}}}}}';
 
 /** `mutation` posting a PR-level (unanchored) comment to the conversation. */
-export const ADD_PR_COMMENT_MUTATION =
+const ADD_PR_COMMENT_MUTATION =
   'mutation($subjectId:ID!,$body:String!){' +
   'addComment(input:{subjectId:$subjectId,body:$body}){' +
   'commentEdge{node{id body createdAt author{login}}}}}';
 
 /** `mutation` adding a reaction to a comment, returning its reaction groups. */
-export const ADD_REACTION_MUTATION =
+const ADD_REACTION_MUTATION =
   'mutation($subjectId:ID!,$content:ReactionContent!){' +
   'addReaction(input:{subjectId:$subjectId,content:$content}){' +
   'subject{' + REACTION_GROUPS_SELECTION + '}}}';
 
 /** `mutation` removing a reaction from a comment, returning its reaction groups. */
-export const REMOVE_REACTION_MUTATION =
+const REMOVE_REACTION_MUTATION =
   'mutation($subjectId:ID!,$content:ReactionContent!){' +
   'removeReaction(input:{subjectId:$subjectId,content:$content}){' +
   'subject{' + REACTION_GROUPS_SELECTION + '}}}';

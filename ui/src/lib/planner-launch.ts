@@ -39,7 +39,7 @@ export type PlannerReopenApi = Pick<
 >;
 
 /** The persisted link recorded on a task after it is launched. */
-export interface PlannerLaunchLink {
+interface PlannerLaunchLink {
   launchKind: PlannerLaunchKind;
   featureId: string | null;
   sessionId: string | null;
@@ -234,7 +234,7 @@ export function isMissingLaunchTarget(error: unknown): boolean {
 export const MAX_RETAINED_LAUNCHES = 8;
 
 /** What every mounted planner sees about the launch in progress. */
-export interface LaunchSnapshot {
+interface LaunchSnapshot {
   active: { taskId: string; phase: string } | null;
   error: string | null;
   /** Increments each time a launch ends so mounted views refresh task links. */
@@ -247,7 +247,7 @@ export interface LaunchSnapshot {
  * It is keyed by API client (see `launchRegistryFor`), so a view that is
  * unmounted and remounted mid-launch sees the same slot and records.
  */
-export interface LaunchRegistry {
+interface LaunchRegistry {
   readonly retained: Map<string, LaunchRetention>;
   getSnapshot(): LaunchSnapshot;
   subscribe(listener: () => void): () => void;
@@ -399,7 +399,7 @@ export function featureNameForTask(task: PlannerTask): string {
       .find((line) => line.length > 0) ?? '';
   const cleaned = firstLine.replace(/[.\s]+$/, '');
   if (!cleaned) {
-    return 'Planner task';
+    return 'Task Tracker task';
   }
   const cased = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
   return cased.length > MAX_FEATURE_NAME

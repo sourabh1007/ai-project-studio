@@ -115,6 +115,7 @@ import { useApplyUiPreferences } from './hooks/use-ui-preferences.js';
 import { isOneOf } from './lib/persisted-state.js';
 import { hasOpenModalDialog } from './lib/focus-ownership.js';
 import { desktopBridge } from './lib/desktop-bridge.js';
+import { forceRestartCommands } from './lib/force-restart.js';
 import type { PoppableTab } from './features/workspace/tab-popout.js';
 import type { WorkspaceLaunchIntent } from './lib/planner-launch.js';
 import {
@@ -420,9 +421,9 @@ export function App() {
       },
       {
         id: 'view-planner',
-        title: 'Open Planner',
+        title: 'Open Task Tracker',
         section: 'Navigation',
-        keywords: ['tasks', 'checklist', 'todo', 'priority'],
+        keywords: ['tasks', 'checklist', 'todo', 'priority', 'planner', 'tracker', 'meetings'],
         run: goto('planner'),
       },
       {
@@ -512,6 +513,7 @@ export function App() {
         shortcut: 'Ctrl+/',
         run: () => setShortcutsOpen(true),
       },
+      ...forceRestartCommands(),
     ];
   }, [mode, cycle, cliShortcut]);
 
@@ -579,12 +581,12 @@ export function App() {
               <FilesIcon size={22} />
             </button>
             </Tooltip>
-            <Tooltip label="Planner">
+            <Tooltip label="Task Tracker">
             <button
               type="button"
               className={`activity-item ${view === 'planner' ? 'is-active' : ''}`.trim()}
-              title="Planner"
-              aria-label="Planner"
+              title="Task Tracker"
+              aria-label="Task Tracker"
               {...prefetchView('planner')}
               aria-current={view === 'planner' ? 'page' : undefined}
               onClick={() => setView('planner')}
@@ -783,7 +785,7 @@ export function App() {
             {view === 'workspace'
               ? 'Workspace'
               : view === 'planner'
-                ? 'Planner'
+                ? 'Task Tracker'
                 : view === 'skills'
                 ? 'Skills'
                 : view === 'mcp'

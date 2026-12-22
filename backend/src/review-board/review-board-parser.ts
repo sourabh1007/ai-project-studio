@@ -231,7 +231,7 @@ function parseRationale(value: unknown): RationalePoint[] {
 }
 
 /** The parsed outcome of a single-perspective AI review. */
-export interface ParsedPerspectiveAnalysis {
+interface ParsedPerspectiveAnalysis {
   requirements?: PerspectiveAnalysis['requirements'];
   assessment?: 'concerns' | 'no-concerns' | 'insufficient-evidence' | 'not-applicable';
   findings: ReviewFinding[];
@@ -418,7 +418,7 @@ export function capPerspectiveFindings(
 }
 
 /** The parsed outcome of a review-agent chat turn. */
-export interface ParsedChatReply {
+interface ParsedChatReply {
   answer: string;
   ratingChange: ReviewBoardRatingChange | null;
 }

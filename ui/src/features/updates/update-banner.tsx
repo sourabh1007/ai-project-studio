@@ -6,8 +6,8 @@ import { TransientNotice } from '../../components/transient-notice.js';
 /**
  * A slim, dismissible top-of-app banner that surfaces an available/downloading/
  * ready update. Renders nothing unless the desktop bridge reports an actionable
- * update. Actions map to the electron-updater flow (download → install), with a
- * guided-install fallback on unsigned platforms (macOS).
+ * update. Verified releases download and install in place on Windows and macOS;
+ * anything the updater cannot verify falls back to opening the release page.
  */
 export function UpdateBanner() {
   const { ui, supported, download, install } = useAppUpdates();

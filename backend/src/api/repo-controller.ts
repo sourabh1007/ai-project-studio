@@ -62,7 +62,7 @@ function cleanQuery(value: string | undefined): string | undefined {
 }
 
 /** Builds a work-item filter from the import query params, defaulting to @Me. */
-export function workItemFilterFromQuery(
+function workItemFilterFromQuery(
   query: Record<string, string | undefined>,
 ): WorkItemFilter {
   return {
@@ -74,7 +74,7 @@ export function workItemFilterFromQuery(
   };
 }
 
-export interface RepoControllerDeps {
+interface RepoControllerDeps {
   repos: RepoService;
   repositoryContexts: RepositoryContextCoordinator;
   repoInsights: RepoInsightsService;

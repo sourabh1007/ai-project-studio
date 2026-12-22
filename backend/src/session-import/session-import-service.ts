@@ -11,7 +11,7 @@ import type {
   SessionImportService,
 } from './session-import-contract.js';
 
-export interface SessionImportServiceDeps {
+interface SessionImportServiceDeps {
   providers: ProviderRegistry;
   sessions: SessionRepo;
   features: FeatureService;

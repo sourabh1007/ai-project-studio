@@ -56,7 +56,7 @@ export interface NewTaskTeamResult {
 }
 
 /** Dependencies for {@link createNewTaskTeam}. */
-export interface NewTaskTeamDeps {
+interface NewTaskTeamDeps {
   ai: Pick<MetaRunner, 'runDetailed'>;
   clock: Clock;
   config: NewTaskConfig;

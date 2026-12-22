@@ -9,6 +9,10 @@ import { MAX_PARALLEL_META_TURNS, MAX_PARALLEL_READS } from './meta-concurrency.
 import type {
   PlannerWorkProvenance,
   PlannerTrackingStatus,
+  MeetingGranularity,
+  MeetingStats,
+  MeetingView,
+  MeetingsStatus,
   ConfigResponse,
   CommandCatalogEntry,
   ConfigUpdateResult,
@@ -170,7 +174,7 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-export interface ApiClientOptions {
+interface ApiClientOptions {
   baseUrl?: string;
   fetchImpl?: FetchLike;
   /** Timeout (ms) applied to idempotent GET reads. Defaults to 20s. */
@@ -208,10 +212,10 @@ export class ApiError extends Error {
 }
 
 /** `ApiError.code` of a client-side timeout. */
-export const REQUEST_TIMEOUT_CODE = 'request_timeout';
+const REQUEST_TIMEOUT_CODE = 'request_timeout';
 
 /** Header carrying a client operation key that makes a create safe to retry. */
-export const OPERATION_KEY_HEADER = 'Idempotency-Key';
+const OPERATION_KEY_HEADER = 'Idempotency-Key';
 
 /** Optional per-call options for creates that support durable operation keys. */
 export interface OperationOptions {
@@ -1512,6 +1516,13 @@ export function createApiClient(options: ApiClientOptions = {}) {
     plannerTrackingStatus: () => request<PlannerTrackingStatus>('/planner/tracking'),
     setPlannerTracking: (enabled: boolean) => request<PlannerTrackingStatus>('/planner/tracking', putBody({ enabled })),
     plannerTaskEvidence: (taskId: string) => request<PlannerWorkProvenance | null>(`/planner/tasks/${taskId}/evidence`),
+    meetingsStatus: () => request<MeetingsStatus>('/meetings/status'),
+    setMeetingsEnabled: (enabled: boolean) => request<MeetingsStatus>('/meetings/status', putBody({ enabled })),
+    syncMeetings: () => request<MeetingsStatus>('/meetings/sync', jsonBody({})),
+    listMeetings: (from: string, to: string) =>
+      request<MeetingView[]>(`/meetings?${new URLSearchParams({ from, to })}`),
+    meetingStats: (from: string, to: string, granularity: MeetingGranularity) =>
+      request<MeetingStats>(`/meetings/stats?${new URLSearchParams({ from, to, granularity })}`),
     createPlannerTask: (input: CreatePlannerTaskInput) =>
       request<PlannerTask>('/planner/tasks', jsonBody(input)),
     updatePlannerTask: (taskId: string, input: UpdatePlannerTaskInput) =>
@@ -1573,6 +1584,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request<MetaPoolsStatus>(`/meta/pools/sessions/${encodeURIComponent(sessionId)}/recycle`, jsonBody({}), validateMetaPoolsStatus),
     stopMetaSession: (sessionId: string) =>
       request<MetaPoolsStatus>(`/meta/pools/sessions/${encodeURIComponent(sessionId)}/stop`, jsonBody({}), validateMetaPoolsStatus),
+    promptMetaSession: (sessionId: string, prompt: string) =>
+      request<{ text: string }>(`/meta/pools/sessions/${encodeURIComponent(sessionId)}/prompt`, jsonBody({ prompt }), undefined, 10 * 60_000),
     setMetaCredentialSource: (source: 'auto' | MetaCredentialSource) =>
       request<MetaPoolsStatus>('/meta/pools/credential-source', putBody({ source }), validateMetaPoolsStatus),
     getMetaUsage: (hours = 24) =>
@@ -1687,7 +1700,7 @@ export const LONG_REQUEST_METHODS = [
   'planNewTask', 'implementNewTask', 'streamNewTask', 'refineNewTask', 'clarifyNewTask', 'livePlanNewTask',
   'generateBugBash', 'runBugBash', 'streamBugBash', 'refineBugBash',
   'explainPrReviewFile', 'chatPrReviewGraph', 'explainSessionChange', 'explainSessionImpact',
-  'searchSettings', 'improvePrompt',
+  'searchSettings', 'improvePrompt', 'promptMetaSession',
 ] as const;
 
 /** Runs the named client methods through `lane`; a trailing AbortSignal argument cancels a queued wait. */

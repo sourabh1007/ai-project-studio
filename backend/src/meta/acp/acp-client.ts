@@ -36,7 +36,7 @@ export interface AcpProcess {
   kill(): void;
 }
 
-export interface AcpClientConfig {
+interface AcpClientConfig {
   noTools?: boolean;
   /** Initialize native session/MCP state before advertising an idle worker. */
   warmCwd?: string;

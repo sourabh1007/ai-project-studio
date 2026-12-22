@@ -10,7 +10,7 @@ import { nativeAuthenticationRequired } from './native-mcp-auth.js';
 
 const URL_PATTERN = /https?:\/\/[^\s"'<>)\]]+/gi;
 
-export interface McpAuthClassification {
+interface McpAuthClassification {
   authRequired: boolean;
   authUrl: string | null;
 }

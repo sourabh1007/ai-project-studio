@@ -94,6 +94,16 @@ contextBridge.exposeInMainWorld('desktop', {
     return ipcRenderer.invoke('app:relaunch');
   },
   /**
+   * Ends every process the app started (after a native confirmation in the
+   * main process) and starts fresh. Resolves false when cancelled.
+   */
+  forceRestart() {
+    return ipcRenderer.invoke('app:forceRestart');
+  },
+  forceQuit() {
+    return ipcRenderer.invoke('app:forceQuit');
+  },
+  /**
    * Opens a native folder picker for choosing a local checkout/clone
    * directory. Resolves to the selected absolute path, or null if dismissed.
    * @param {{ title?: string, defaultPath?: string }} [options]

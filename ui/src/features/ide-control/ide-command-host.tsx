@@ -148,7 +148,7 @@ export function IdeCommandHost({ controls }: { controls: IdeCommandHostControls 
       case 'create_planner_task': {
         const description = argText(command, 'description');
         const task = await api.createPlannerTask({ title: argText(command, 'title') ?? '', ...(description ? { notes: description } : {}) });
-        return { status: 'done', message: `Added "${task.title}" to the Planner.`, data: { id: task.id } };
+        return { status: 'done', message: `Added "${task.title}" to the Task Tracker.`, data: { id: task.id } };
       }
       case 'set_metasession_pool_size': {
         const size = poolSize(argNumber(command, 'size'));

@@ -37,6 +37,8 @@ for (const platform of ['win32', 'darwin']) {
     assert.deepEqual(JSON.parse(fs.readFileSync(output, 'utf8')), manifest);
     assert.equal(manifest.channel, 'internal');
     assert.equal(manifest.qualification, 'pending');
+  assert.equal((await writeCandidateManifest({ ...f.options, qualification: 'passed' })).manifest.qualification, 'passed');
+  await assert.rejects(writeCandidateManifest({ ...f.options, qualification: 'maybe' }), /pending or passed/);
     assert.equal(manifest.signatureVerification, 'pending');
     assert.equal(manifest.packagedRuntimeVerification, 'pending');
     assert.equal(manifest.platform, platform);
@@ -121,7 +123,10 @@ test('release workflow gates prereleases without publishing stable updates', () 
   assert.match(script, /manifest\.sourceSha !== process\.env\.GITHUB_SHA/);
   assert.match(script, /digest\('hex'\) !== artifact\.sha256/);
   const upload = script.split('\n').find((line) => line.includes('gh release upload'));
-  assert.match(upload, /artifacts\/\*\/\*\.exe artifacts\/\*\/\*\.dmg artifacts\/\*\/candidate-\*\.json/);
+  assert.match(upload, /artifacts\/\*\/\*\.exe artifacts\/\*\/\*\.dmg artifacts\/\*\/\*\.zip artifacts\/\*\/candidate-\*\.json/);
+  const record = parsed.jobs.build.steps.find((step) => step.run === 'node desktop/scripts/release-candidate.cjs');
+  // Only the build job, which needs every verify job, records qualified candidates.
+  assert.deepEqual(record.env, { RELEASE_QUALIFICATION: 'passed' });
   assert.doesNotMatch(upload, /\.yml|\.blockmap/);
   const root = path.join(__dirname, '..', '..');
   const config = yaml.load(fs.readFileSync(path.join(root, 'desktop', 'electron-builder.yml'), 'utf8'));

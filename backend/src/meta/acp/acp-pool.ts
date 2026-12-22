@@ -7,6 +7,14 @@ import type { GrowthDecision, GrowthRefusal } from '../agent-capacity.js';
 /** IDE background jobs and agents lease from separate pools so neither starves the other. */
 export type MetaPoolLane = 'ide' | 'agent';
 
+/** A specific session was asked to run a turn while it is not idle and ready. */
+export class MetaSessionBusyError extends Error {
+  constructor(readonly sessionId: string) {
+    super(`Metasession ${sessionId} is not idle. Wait for its current turn to finish, then retry.`);
+    this.name = 'MetaSessionBusyError';
+  }
+}
+
 export class MetaPoolCloseError extends AggregateError {
   constructor(errors: unknown[]) {
     super(errors, 'ACP process termination requests failed');
@@ -192,6 +200,8 @@ export interface MetaSessionLiveTurn {
   prompt: string;
   /** Assistant text streamed back so far; grows as the turn runs (AI → IDE). */
   response: string;
+  /** Tool-call and thinking lines streamed so far (most recent last, bounded). */
+  activity?: string[];
   /** Epoch ms the turn began running. */
   startedAt: number;
 }
@@ -278,7 +288,7 @@ interface Waiter {
   bypassHold?: boolean;
 }
 
-export interface PooledClientLease {
+interface PooledClientLease {
   readonly client: PooledClient;
   readonly id: number;
 }
@@ -306,6 +316,9 @@ interface SessionRecord {
   /** Stops the running turn through its own signal (manual stop). */
   abortTurn: (() => void) | null;
 }
+
+/** Live tool/activity lines kept for the in-flight turn of one session. */
+const MAX_LIVE_ACTIVITY_LINES = 200;
 
 /** Longest per-session usage history retained (older turns are dropped). */
 const MAX_HISTORY = 25;
@@ -336,7 +349,7 @@ function preview(text: string, max: number): string {
 }
 
 /** Context a caller attaches to a warm turn so its usage can be attributed. */
-export interface MetaTurnContext {
+interface MetaTurnContext {
   operationId?: string;
   /** Routing purpose the turn is serving (its "where in the IDE"). */
   purpose?: string;
@@ -479,6 +492,18 @@ export class MetaSessionPool {
     });
   }
 
+  /**
+   * Leases one specific idle session (the metasession console). Throws when
+   * that session is not idle and ready, instead of queueing behind other work.
+   */
+  private acquireSession(sessionId: string): PooledClientLease {
+    if (this.closed) throw new Error('MetaSessionPool is closed');
+    const client = this.idle.find((candidate) => this.records.get(candidate)?.id === sessionId);
+    if (!client || this.held) throw new MetaSessionBusyError(sessionId);
+    this.idle.splice(this.idle.indexOf(client), 1);
+    return this.markBusy(client);
+  }
+
   /** Returns a leased session to the pool (or discards it if it has died). */
   release(lease: PooledClientLease): void {
     this.checkIn(lease);
@@ -488,7 +513,7 @@ export class MetaSessionPool {
   async run(
     request: AcpTurnRequest,
     context?: MetaTurnContext,
-    options: { bypassHold?: boolean } = {},
+    options: { bypassHold?: boolean; sessionId?: string } = {},
   ): Promise<AcpTurnResult> {
     const physical = this.config.physicalOwnership;
     if (!context?.operationId || !physical) return this.runAttempt(request, context, undefined, options);
@@ -552,7 +577,7 @@ export class MetaSessionPool {
       dispatched(): void;
       released(responded: boolean): void;
     },
-    options: { bypassHold?: boolean } = {},
+    options: { bypassHold?: boolean; sessionId?: string } = {},
   ): Promise<AcpTurnResult> {
     const deadlineAt =
       request.deadlineAt ??
@@ -570,7 +595,9 @@ export class MetaSessionPool {
     let lease: PooledClientLease;
     try {
       request.onExecutionPhase?.('admission');
-      lease = await this.acquire(controller?.signal ?? request.signal, options);
+      lease = options.sessionId !== undefined
+        ? this.acquireSession(options.sessionId)
+        : await this.acquire(controller?.signal ?? request.signal, options);
     } catch (error) {
       if (deadlineAt !== undefined && this.now() >= deadlineAt) {
         throw new MetaAbortError({
@@ -631,6 +658,11 @@ export class MetaSessionPool {
       onActivity: (text: string): void => {
         live.response += text;
         request.onActivity?.(text);
+      },
+      // Tool calls and thinking lines, kept per session so its console can show them.
+      onNotice: (line: string): void => {
+        live.activity = [...(live.activity ?? []), line].slice(-MAX_LIVE_ACTIVITY_LINES);
+        request.onNotice?.(line);
       },
     };
     let responded = false;
@@ -807,6 +839,11 @@ export class MetaSessionPool {
    * Replaces one session: at once when idle or warming, after its current turn
    * when busy. Returns false when no active session has that id.
    */
+  /** Whether this pool owns the live session with that id. */
+  hasSession(sessionId: string): boolean {
+    return [...this.records.values()].some((record) => record.id === sessionId && record.active);
+  }
+
   recycleSession(sessionId: string, reason = 'Recycled by the user.'): boolean {
     const entry = [...this.records].find(([, record]) => record.id === sessionId && record.active);
     if (!entry) return false;
@@ -968,7 +1005,7 @@ export class MetaSessionPool {
         inputTokens: record.inputTokens,
         outputTokens: record.outputTokens,
         history: [...record.history],
-        ...(record.live ? { live: { ...record.live } } : {}),
+        ...(record.live ? { live: { ...record.live, ...(record.live.activity ? { activity: [...record.live.activity] } : {}) } } : {}),
       }));
     return {
       size: this.targetSize,

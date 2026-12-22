@@ -17,7 +17,7 @@ export type MarkdownFormat =
   | 'quote';
 
 /** The rewritten value and the selection range to restore after applying it. */
-export interface MarkdownFormatResult {
+interface MarkdownFormatResult {
   value: string;
   selectionStart: number;
   selectionEnd: number;

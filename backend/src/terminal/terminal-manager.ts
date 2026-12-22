@@ -41,7 +41,7 @@ interface ProviderAttempt {
 /** Max bytes of recent (ANSI-stripped) output scanned for the ready prompt. */
 const READY_SCAN_BYTES = 8192;
 
-export interface TerminalManagerDeps {
+interface TerminalManagerDeps {
   executionPolicy?: ProviderExecutionPolicy;
   environment?: (session: Session, env: Record<string, string>) => Promise<Record<string, string>>;
   logger: Pick<Logger, 'error'> & Partial<Pick<Logger, 'warn' | 'info'>>;
@@ -183,7 +183,7 @@ export interface TerminalManager {
   shutdown(): void;
 }
 
-export interface ManagedTerminalManager extends TerminalManager {
+interface ManagedTerminalManager extends TerminalManager {
   drainForProviderSwitch(timeoutMs: number): Promise<boolean>;
   waitForIdle(timeoutMs: number): Promise<boolean>;
   quiesceSession(sessionId: string, timeoutMs: number): Promise<boolean>;

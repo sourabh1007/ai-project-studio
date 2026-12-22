@@ -22,7 +22,7 @@ import {
   truncate,
 } from './frontmatter.js';
 
-export interface RepoInsightsServiceDeps {
+interface RepoInsightsServiceDeps {
   /** Resolves a repository by id (throws when unknown). */
   repos: { get(id: string): Repository };
   git: RepoInsightsGit;

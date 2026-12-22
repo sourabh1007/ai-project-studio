@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { ChevronDownIcon } from './icons.js';
 import { useAnimatedPresence } from '../hooks/use-motion.js';
 
-export interface RichSelectGroup<T extends string> {
+interface RichSelectGroup<T extends string> {
   label?: string;
   options: readonly T[];
 }

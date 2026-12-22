@@ -37,7 +37,7 @@ export interface SessionRefResolverDeps {
   getTaskCheckouts?: (featureId: string, repoLocalPath: string) => SessionWorktreeChoice[];
 }
 
-export interface SessionRefResolver {
+interface SessionRefResolver {
   /** Same checkout selection for API launches and feature-move previews. */
   resolveCwd(featureId: string, taskCheckoutId?: string): string | undefined;
   choices(featureId: string): SessionWorktreeChoice[];

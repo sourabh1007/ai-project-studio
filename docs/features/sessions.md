@@ -1,89 +1,77 @@
 # Sessions — running the AI CLI
 
-A **Session** is a single interactive run of an AI coding CLI (GitHub Copilot,
-optional Agency, or native Claude Code v2) inside AI Project Studio. Each session runs the real CLI chat TUI in
-an embedded terminal, streams its output live, and records the credits, tokens,
-cost, and time it uses.
+A **session** is one interactive run of an AI coding CLI — GitHub Copilot,
+Agency (Microsoft internal only) or native Claude Code v2 — in an embedded
+terminal. It records the credits (AIC), tokens and time the provider reports.
 
 ## Where to find it
 
-Sessions live under a **Feature** in the **Explorer** (Files icon). Expand a
-feature to see its sessions; each has a colored status dot and a live metrics
-readout.
+Sessions live under a feature in the **Explorer**. Each row shows a status dot,
+the provider badge, a **Usage breakdown** button, and an overflow (`⋯`) menu
+with **Reopen as administrator** (Windows), **Rename**, **Manage skills** and
+**Delete**.
+
+## Choose the active CLI
+
+One CLI is active at a time. Pick it with **Choose active CLI** at the bottom of
+the activity bar (or its keyboard shortcut) or in **Settings › AI & tools ›
+Tools & CLIs**.
+
+- A detected CLI offers **Use CLI**; a missing one offers **Install and use** —
+  nothing is installed until you choose it.
+- **Remember me** keeps the choice across backend restarts.
+- Switching asks for confirmation and safely shuts down affected interactive
+  work; running background work can block the switch.
+- Agency appears only on the Microsoft network and still needs its own sign-in.
+- Native sign-in, models and permissions stay owned by each CLI; the app never
+  collects credentials.
 
 ## Start a session
 
-1. In the Explorer, expand the **Feature** (or Group) you want to work under.
-2. Click the **`+` (new session)** button on that feature.
-3. Select/install the global **active CLI** in **Settings → CLI** or the CLI
-   picker. The new-session form uses that eligible installed CLI and accepts an
-   optional initial prompt. Pick the interactive **model inside the native
-   shell**, not a model field in this form.
-   - Repository context builds in the background; a pending or failed summary
-     does not by itself disable session creation.
-4. The session opens as an **editor tab** with an embedded terminal filling the
-   pane — chat with the AI exactly as you would in the CLI.
+1. In the Explorer, click **New session** (`+`) on the feature.
+2. Optionally enter an **Initial prompt** (sent when the session opens).
+3. The session opens as an editor tab running the real CLI TUI. Pick the model
+   inside the CLI.
 
-**Remember me** controls whether the global CLI choice survives backend restart.
-Switching CLI requires confirmation and safe shutdown of affected interactive
-work; background execution can block switching without deleting sessions.
-Installing requires an explicit **Install and use** action, not mere detection.
-Agency additionally requires authorized-user opt-in in Settings → CLI.
-
-Claude supports recognized native **v2** builds. Native subscription sign-in is
-for interactive use; app-driven headless summaries, planners and agents require
-operator-owned supported API/cloud credentials. Interactive sign-in does not
-grant headless entitlement.
-
-Headless work has additional safety gates: automated **Agency** summaries,
-planners and agents are currently blocked because native tool defaults/overlays
-cannot be safely isolated; interactive Agency sessions are unaffected.
-Copilot/Claude can refuse automated runs when native configuration cannot be
-safely inspected or suppressed. Follow the actionable native/admin guidance
-or select another eligible provider; installing or signing in does not bypass
-these gates.
+Repository context builds in the background; a pending or failed context does
+not block session creation. If the CLI asks a startup question (trust folder,
+press Enter, `[y/N]`), answer it in the terminal or configure automatic answers
+in [Console control](console-control.md#setup-questions).
 
 ## Working in the terminal
 
-- The terminal is a full `xterm.js` terminal wired to the CLI over a WebSocket.
-- Multiple sessions open as separate tabs; the tab strip scrolls when full.
-- On launch the backend seeds a **context bootstrap** into the session — the
-  ready repository summary, the feature name/description, summaries of prior
-  completed sessions, and any effective [skills](skills.md) — so the CLI starts
-  with the right background. You don't paste this yourself.
+- The terminal is `xterm.js` connected to the CLI over a WebSocket; each session
+  is its own tab.
+- On launch the backend seeds a **bootstrap** into the session: the ready
+  repository summary, Shared Context, the feature name/description, summaries of
+  prior sessions and effective [skills](skills.md).
+- Consoles can open files, previews and other IDE views — see
+  [Console control](console-control.md).
 
 ## Live metrics
 
-While a session runs, its **live credit meter** shows credits (AIC), tokens, and
-time as reported by the provider. Unreported AIC/quota is unavailable, not zero;
-separately labelled USD estimates are not AIC. Totals roll up to the
-feature and workspace. See [Usage & cost](usage-and-cost.md).
+Each session reports provider-measured AIC, tokens and time, rolled up to its
+feature and the workspace. Unreported AIC or quota is shown as unavailable, not
+zero. See [Usage & cost](usage-and-cost.md).
 
 ## Summaries
 
-When a session ends, the app can automatically generate a concise **session
-summary**. Feature-level **work summaries** combine those into an overview of
-everything done under a feature. Both appear in the feature dashboard.
+Session **summaries** and feature-level **work summaries** are generated by
+metasessions and shown on the feature dashboard (**Refresh work summary**
+regenerates the latter). Their cost counts as **IDE AI**.
 
 ## Import past sessions
 
-Where the provider advertises history import (including Agency and Claude), you
-can pull native past sessions into the workspace. Do not assume every registered
-provider has a standalone import hook:
-
-1. Open the **Import session** panel from the Explorer.
-2. Pick the past sessions to import; they become workspace sessions under a
-   feature so their transcripts and usage are visible alongside new work.
-
-## Rename & delete
-
-Use a session's overflow (`⋯`) menu to rename or delete it. Session names persist
-across restarts.
+For providers that support history import, open the feature's `⋯` menu →
+**Import session**, filter the list and pick native past sessions. They become
+workspace sessions under that feature with their transcripts and usage.
 
 ## Related
 
 - [Feature categories](feature-categories.md) — where sessions live.
-- [Skills](skills.md) — instructions auto-seeded into a session's first prompt.
+- [Skills](skills.md) — instructions seeded into a session.
 - [Usage & cost](usage-and-cost.md) — live meters and dashboards.
+- [Headless execution policy](../adding-a-provider.md#headless-tool-isolation)
+  — how automated AI differs from interactive sessions.
 - [Architecture](../architecture.md#running-an-interactive-session) — PTY,
-  bootstrap timing, and transcript capture internals.
+  bootstrap timing and transcript capture internals.

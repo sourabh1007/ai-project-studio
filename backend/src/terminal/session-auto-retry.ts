@@ -6,7 +6,7 @@ const OUTPUT_SCAN_CAP = 16384;
 /** Cancels one scheduled retry callback. */
 type CancelTimer = () => void;
 
-export interface SessionAutoRetryDeps {
+interface SessionAutoRetryDeps {
   /**
    * True when a completed output line signals a recoverable provider/session
    * failure (for example an upstream 5xx / 429 / network reset, or another

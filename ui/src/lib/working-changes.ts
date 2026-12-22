@@ -32,7 +32,7 @@ export function filterChangeFiles(files: readonly WorkingChangeFile[], scope: Ch
     (scope === 'all' || file.touchedBySession) && (!needle || file.path.toLowerCase().includes(needle)));
 }
 
-export interface ChangeCounts {
+interface ChangeCounts {
   total: number;
   staged: number;
   unstaged: number;

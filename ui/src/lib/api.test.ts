@@ -104,6 +104,20 @@ describe('createApiClient', () => {
     expect(calls[1][1]).toMatchObject({ method: 'PUT', body: '{"enabled":false}' });
     expect(calls[2][0]).toBe('/api/planner/tasks/task/evidence');
   });
+  it('reads meeting status, lists and stats, and opts in or syncs explicitly', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({ enabled: true }));
+    const client = createApiClient({ fetchImpl });
+    await client.meetingsStatus();
+    await client.setMeetingsEnabled(true);
+    await client.syncMeetings();
+    await client.listMeetings('2026-12-01', '2026-12-08');
+    await client.meetingStats('2026-12-01', '2027-01-01', 'week');
+    expect(calls.map((call) => [call[0], call[1]?.method])).toEqual([
+      ['/api/meetings/status', undefined], ['/api/meetings/status', 'PUT'], ['/api/meetings/sync', 'POST'],
+      ['/api/meetings?from=2026-12-01&to=2026-12-08', undefined],
+      ['/api/meetings/stats?from=2026-12-01&to=2027-01-01&granularity=week', undefined],
+    ]);
+  });
   it('explicitly loads business context through an encoded cancellable POST', async () => {
     const result = { featureId: 'one/two' };
     const { fetchImpl, calls } = mockFetch(jsonResponse(result));
@@ -1704,12 +1718,15 @@ describe('long request lane', () => {
     await client.setMetaCredentialSource('provider-default');
     await client.getMetaUsage();
     await client.getMetaUsage(168);
+    await client.promptMetaSession('s2', 'ping');
     expect(calls.map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)).toEqual([
       'POST /api/meta/pools/recover', 'POST /api/meta/pools/restart', 'POST /api/meta/pools/sessions/s%201/recycle',
       'POST /api/meta/pools/sessions/s2/stop', 'PUT /api/meta/pools/credential-source',
       'GET /api/meta/pools/usage?hours=24', 'GET /api/meta/pools/usage?hours=168',
+      'POST /api/meta/pools/sessions/s2/prompt',
     ]);
     expect(calls[4][1]?.body).toBe(JSON.stringify({ source: 'provider-default' }));
+    expect(calls[7][1]?.body).toBe(JSON.stringify({ prompt: 'ping' }));
   });
   it('starts and polls background repository clones', async () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse({ id: 'job 1' }));

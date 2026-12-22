@@ -7,7 +7,7 @@ export interface PromptImprover {
   improve(draft: string): Promise<string>;
 }
 
-export interface PromptImproverDeps {
+interface PromptImproverDeps {
   ai: Pick<MetaRunner, 'run'>;
   config: () => PromptImproverConfig;
 }

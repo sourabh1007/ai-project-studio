@@ -35,7 +35,7 @@ export function mergeSources(sources: ConfigSource[]): ConfigObject {
  * with typed schemas (numbers, booleans, null, arrays/objects). Values that are
  * not valid JSON (plain identifiers, secret references) are kept as strings.
  */
-export function coerceEnvValue(raw: string): unknown {
+function coerceEnvValue(raw: string): unknown {
   try {
     return JSON.parse(raw);
   } catch {

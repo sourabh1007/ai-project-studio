@@ -13,7 +13,7 @@ export function isWithin(path: string, directory: string): boolean {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 export const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
-export const categoryDefinitions = [
+const categoryDefinitions = [
   ['logs', 'Logs'], ['cache', 'Cache'], ['app', 'Application files (other categories excluded)'],
   ['provider', 'Provider files (shared with other apps)'], ['worktrees', 'Managed worktrees'],
 ] as const;
@@ -42,7 +42,7 @@ export async function assertRealPath(fs: ResourceFileSystem, path: string): Prom
   }
 }
 
-export interface StorageScanDeps {
+interface StorageScanDeps {
   fs: ResourceFileSystem;
   now(): number;
   roots(signal: AbortSignal, reportError: (message: string) => void): Promise<StorageRoot[]>;

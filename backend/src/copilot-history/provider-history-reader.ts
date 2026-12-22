@@ -1,6 +1,6 @@
 import { PromptHistoryUnavailableError, type PromptHistoryReader } from './copilot-history-contract.js';
 
-export interface ProviderHistoryReaderDeps {
+interface ProviderHistoryReaderDeps {
   sessions: { get(id: string): { provider: string } | null };
   readers: ReadonlyMap<string, PromptHistoryReader>;
 }

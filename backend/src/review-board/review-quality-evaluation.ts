@@ -3,7 +3,7 @@ import type { PerspectiveAnalysis, ReviewEvidence, ReviewFinding } from './revie
 import type { ReviewRequirement } from './review-run-contract.js';
 import { groupReviewFindings } from './review-run.js';
 
-export const REVIEW_QUALITY_EVALUATION_LABEL =
+const REVIEW_QUALITY_EVALUATION_LABEL =
   'Deterministic labelled synthetic captured-output replay; NOT a live vendor/model benchmark';
 
 export interface ReviewQualityCapture {
@@ -13,7 +13,7 @@ export interface ReviewQualityCapture {
   duplicatePairs: Array<{ findingIds: [string, string]; sameIssue: boolean }>;
 }
 
-export interface ReviewQualityFixture {
+interface ReviewQualityFixture {
   id: string;
   description: string;
   capturedFiles: Array<{ path: string; lines: number[] }>;
@@ -37,7 +37,7 @@ export interface ReviewQualityMetrics {
   falsePolicyPasses: number;
 }
 
-export interface ReviewQualityEvaluation {
+interface ReviewQualityEvaluation {
   label: typeof REVIEW_QUALITY_EVALUATION_LABEL;
   fixtureId: string;
   baseline: ReviewQualityMetrics;

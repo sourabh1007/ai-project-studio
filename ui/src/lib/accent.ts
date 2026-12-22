@@ -71,7 +71,7 @@ const ON_ACCENT: Record<ResolvedTheme, readonly string[]> = {
 /** WCAG AA for normal text. */
 export const MIN_ACCENT_CONTRAST = 4.5;
 
-export interface ResolvedAccent {
+interface ResolvedAccent {
   /** The colour applied to `--accent`. */
   color: string;
   /** The colour applied to `--accent-contrast`, readable on `color`. */

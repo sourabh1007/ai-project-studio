@@ -213,4 +213,18 @@ describe('createMetaPoolsRoutes', () => {
       expect(() => call('get', '/meta/pools/usage', { query: { hours } })).toThrow('hours must be a whole number from 1 to 720');
     }
   });
+
+  it('sends a console prompt to one session and validates the prompt', async () => {
+    const calls: string[] = [];
+    const route = routesWith({
+      promptSession: async (id, prompt) => { calls.push(`${id}:${prompt}`); return { text: 'pong' }; },
+    }).find((r) => r.path === '/meta/pools/sessions/:id/prompt')!;
+    expect(route.method).toBe('post');
+    await expect(route.handler({ params: { id: 's1' }, body: { prompt: 'ping' } } as never))
+      .resolves.toEqual({ status: 200, body: { text: 'pong' } });
+    expect(calls).toEqual(['s1:ping']);
+    for (const body of [null, {}, { prompt: '   ' }, { prompt: 'x'.repeat(20_001) }]) {
+      await expect(route.handler({ params: { id: 's1' }, body } as never)).rejects.toThrow(ValidationError);
+    }
+  });
 });

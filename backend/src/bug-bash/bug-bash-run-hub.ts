@@ -24,9 +24,9 @@ export type BugBashStreamEvent =
   | { type: 'failed'; error: string }
   | { type: 'cancelled' };
 
-export type BugBashStreamListener = (event: BugBashStreamEvent) => void;
+type BugBashStreamListener = (event: BugBashStreamEvent) => void;
 
-export interface BugBashRunHub {
+interface BugBashRunHub {
   /** Start (or no-op if already running) a scenario-generation pass. */
   startGenerate(attachmentId: string): void;
   /** Start (or no-op if already running) a scenario-execution pass. */

@@ -1,7 +1,7 @@
 import { ApiError } from './api.js';
 import type { Feature } from './types.js';
 
-export interface FeatureDeletionJob {
+interface FeatureDeletionJob {
   id: string;
   name: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed';

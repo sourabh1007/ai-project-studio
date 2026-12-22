@@ -8,7 +8,7 @@ import type { Route } from './http-contract.js';
 import { parseInput } from './request-validation.js';
 import { NotFoundError } from '../kernel/error-types.js';
 
-export interface ConfigControllerDeps {
+interface ConfigControllerDeps {
   registry: ConfigSchemaRegistry;
   /** The effective, merged configuration currently in use. */
   current: ConfigObject;

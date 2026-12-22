@@ -14,7 +14,7 @@ import {
 import type { EvalJudgePort } from './eval-judge.js';
 import { resolvePath, scoreCheck, skippedOutcome, textOf, type ScoreContext } from './eval-scorers.js';
 
-export interface RunEvalOptions {
+interface RunEvalOptions {
   mode: EvalMode;
   datasets: readonly EvalDataset[];
   adapters: ReadonlyMap<string, FeatureAdapter>;

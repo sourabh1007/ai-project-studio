@@ -135,7 +135,7 @@ function summarize(samples) {
   };
 }
 
-export async function runPerformance(options) {
+async function runPerformance(options) {
   const report = {
     schemaVersion: 1, mode: options.baseline ? 'baseline' : 'gate',
     environment: {

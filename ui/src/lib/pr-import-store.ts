@@ -84,7 +84,7 @@ interface PersistedState {
   batches: (Pick<PrImportBatch, 'id' | 'repoId' | 'repoName'> & BatchMeta)[];
 }
 
-export interface PrImportRequest {
+interface PrImportRequest {
   repo: { id: string; name: string };
   pulls: { number: number; title: string; importOptions?: ReviewImportOptions }[];
   parentFeatureId?: string | null;
@@ -93,7 +93,7 @@ export interface PrImportRequest {
   batchName: string;
 }
 
-export interface PrImportEnqueueResult {
+interface PrImportEnqueueResult {
   accepted: string[];
   skipped: { number: number; reason: 'duplicate' | 'in-progress' | 'imported' | 'queue-full' }[];
 }

@@ -12,7 +12,7 @@ import type { LivePromptSource, LivePromptTurn } from './copilot-history-contrac
 import { toVisiblePrompt } from './copilot-history-reader.js';
 import { parseLatestLivePrompt } from './copilot-live-prompt-parser.js';
 
-export interface LivePromptFsReaderDeps {
+interface LivePromptFsReaderDeps {
   /** Absolute path to the CLI's per-session state directory. */
   sessionStateDir: string;
   /** Event-log file name inside each session's directory. */
@@ -36,7 +36,7 @@ export interface LiveScanInput {
   maxScanBytes: number;
 }
 
-export interface LivePromptFsReader extends LivePromptSource {
+interface LivePromptFsReader extends LivePromptSource {
   latest(sessionId: string, signal?: AbortSignal): Promise<LivePromptTurn | null>;
   /** Cancels queued/running scans and resolves once every worker has stopped. */
   close(): Promise<void>;

@@ -12,7 +12,7 @@ import type {
 } from './summarizer-contract.js';
 import type { SummaryStore } from './summary-store-port.js';
 
-export interface SummaryRunnerDeps {
+interface SummaryRunnerDeps {
   collector: TranscriptCollector;
   launcher: SessionLauncher;
   transcripts: TranscriptStore;

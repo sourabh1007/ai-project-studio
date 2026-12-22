@@ -17,7 +17,7 @@
 export type HealLevel = 'info' | 'success' | 'error';
 
 /** Sink for human-readable self-healing progress, shown in the terminal. */
-export type HealEmit = (level: HealLevel, message: string) => void;
+type HealEmit = (level: HealLevel, message: string) => void;
 
 /** Minimal filesystem port: existence checks and best-effort directory create. */
 export interface HealFsPort {
@@ -27,7 +27,7 @@ export interface HealFsPort {
   ensureDir(path: string): boolean;
 }
 
-export interface HealDecisionInput {
+interface HealDecisionInput {
   /** The working directory the failed launch used (or was resolved to). */
   cwd: string;
   /** A always-valid fallback directory (the workspace/process cwd). */
@@ -44,7 +44,7 @@ export interface HealDecisionInput {
 }
 
 /** A repaired working directory to retry the launch in. */
-export interface HealDecision {
+interface HealDecision {
   cwd: string;
 }
 
@@ -107,7 +107,7 @@ export function healErrorText(error: unknown): string {
  * known problems, and reserve the (slow, fragile) AI diagnosis for genuinely
  * unknown failures.
  */
-export type LaunchFailureCause =
+type LaunchFailureCause =
   | 'missing-cwd'
   | 'missing-cli'
   | 'permission'
@@ -184,7 +184,7 @@ export function suggestLaunchFix(cause: LaunchFailureCause): string | null {
   }
 }
 
-export interface SelfHealingLaunchDeps<T> {
+interface SelfHealingLaunchDeps<T> {
   /** Repository-backed sessions must never recreate an empty or shared cwd. */
   allowCwdRepair?: boolean;
   /** Launches (or reattaches) the terminal in the given working directory. */

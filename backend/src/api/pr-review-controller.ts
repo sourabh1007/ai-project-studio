@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { parseInput } from './request-validation.js';
 import type { Route } from './http-contract.js';
 
-export interface PrReviewControllerDeps {
+interface PrReviewControllerDeps {
   prReviews: PrReviewService;
   prComments: PrCommentsService;
   prApprovals: PrApprovalService;

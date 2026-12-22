@@ -228,3 +228,20 @@ it('reports an initial load failure without a previous snapshot', async () => {
   await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'IDE metasessions' })); });
   expect(screen.getByText('No metasession activity captured yet.')).toBeInTheDocument();
 });
+
+it('compacts large totals with exact titles, draws period sparklines and labels single sessions', async () => {
+  const api = client();
+  vi.mocked(api.getUsageRollup).mockImplementation(async (granularity: UsageGranularity, window?: UsageWindow) => {
+    const data = rollup(granularity, window!);
+    const day = (key: string, sessions: number) => ({ ...data.periods[0]!, key, label: key, sessions });
+    return { ...data, totals: { ...data.totals, inputTokens: 671_092_248 }, periods: [day('2026-11-01', 1), day('2026-11-02', 3)] };
+  });
+  const { container } = await mount(api);
+  const input = screen.getByRole('group', { name: 'Input tokens: 671,092,248' });
+  expect(input).toHaveAttribute('title', '671,092,248');
+  expect(input.querySelector('.dash-kpi-value')).toHaveTextContent('671.1M');
+  expect(input.querySelector('.usage-spark')).not.toBeNull();
+  expect(container.querySelectorAll('.usage-kpis .usage-spark')).toHaveLength(5);
+  expect(screen.getByText('1 session')).toBeVisible();
+  expect(screen.getByText('3 sessions')).toBeVisible();
+});

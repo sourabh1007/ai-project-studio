@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import type { UsageEvent } from '../../usage/usage-contract.js';
 import type { UsageCaptureRead } from '../../usage/usage-capture-contract.js';
 
-export interface CliUsageStoreDeps {
+interface CliUsageStoreDeps {
   /** Absolute path to the CLI's session-store.db. */
   databasePath: string;
 }
@@ -57,7 +57,7 @@ export interface CliUsageContext {
  * successful captures. The provider does not expose an authoritative finality
  * marker, so even an exhausted scan remains recoverable.
  */
-export interface CliUsageStore {
+interface CliUsageStore {
   readonly sourceId: string;
   available(): boolean;
   /** Legacy full snapshot reader; never use its ordinals as capture checkpoints. */

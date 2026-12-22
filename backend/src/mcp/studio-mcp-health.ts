@@ -3,7 +3,7 @@ import type { McpConfigWrites } from './mcp-config-writes.js';
 
 const SERVER = 'ai-project-studio';
 type Spec = Record<string, unknown>;
-export interface StudioMcpHealthDeps {
+interface StudioMcpHealthDeps {
   /** Always rebuilt from the current app lifecycle, never from an arbitrary provider entry. */
   launch: () => Spec | null;
   tools: McpToolInspector;
@@ -14,7 +14,7 @@ export interface StudioMcpHealthDeps {
   hostGet: (url: string, token: string, timeoutMs: number) => Promise<{ status: number; body: unknown }>;
 }
 
-export interface StudioMcpRegistrationDeps {
+interface StudioMcpRegistrationDeps {
   files: McpConfigFileStore;
   writes: McpConfigWrites;
   registrationPaths: string[];

@@ -9,7 +9,7 @@ import type {
 import type { FeatureRepo } from './feature-repo-port.js';
 import { passthroughUnitOfWork, type UnitOfWork } from '../persistence/unit-of-work.js';
 
-export interface FeatureServiceDeps {
+interface FeatureServiceDeps {
   repo: FeatureRepo;
   ids: IdGenerator;
   clock: Clock;

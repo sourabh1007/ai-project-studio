@@ -10,7 +10,7 @@
  */
 
 /** A JSON-RPC request line to send to the agent. */
-export interface AcpRequest {
+interface AcpRequest {
   jsonrpc: '2.0';
   id: number;
   method: string;
@@ -18,7 +18,7 @@ export interface AcpRequest {
 }
 
 /** A parsed response to one of our requests. */
-export interface AcpResponseMessage {
+interface AcpResponseMessage {
   kind: 'response';
   id: number;
   result: Record<string, unknown> | null;
@@ -26,7 +26,7 @@ export interface AcpResponseMessage {
 }
 
 /** A parsed server-initiated notification (e.g. streaming `session/update`). */
-export interface AcpNotification {
+interface AcpNotification {
   kind: 'notification';
   method: string;
   params: Record<string, unknown> | null;
@@ -46,7 +46,7 @@ export interface AcpAgentRequest {
   params: Record<string, unknown> | null;
 }
 
-export type AcpIncoming =
+type AcpIncoming =
   | AcpResponseMessage
   | AcpNotification
   | AcpAgentRequest;

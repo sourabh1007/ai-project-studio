@@ -36,7 +36,7 @@ function idKey(id: unknown): string | null {
   return null;
 }
 
-export interface McpMeter {
+interface McpMeter {
   /** Account for a chunk flowing client→server (stdin). */
   onClientData(chunk: Buffer): void;
   /** Account for a chunk flowing server→client (stdout). */

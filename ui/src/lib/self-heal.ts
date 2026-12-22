@@ -58,7 +58,7 @@ export function reduceSelfHeal(
 }
 
 /** Presentation derived from the state: a status for the badge + a headline. */
-export interface SelfHealUi {
+interface SelfHealUi {
   /** Status token understood by {@link classifyStatus}/StatusBadge. */
   status: string;
   /** Short human headline for the current phase. */

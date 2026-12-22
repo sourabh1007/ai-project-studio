@@ -119,8 +119,33 @@ describe('createAzureApprovalGateway', () => {
       ] }) : resp(200, { status: 'active', lastMergeSourceCommit: { commitId: 'head' },
         lastMergeTargetCommit: { commitId: 'stale' }, targetRefName: 'refs/heads/main' });
     } }), TARGET);
-    expect(await gateway.getRevisions!()).toEqual({ headSha: 'head', baseSha: 'base', targetBranch: 'main' });
+    expect(await gateway.getRevisions!()).toEqual({ headSha: 'head', baseSha: 'base', targetBranch: 'main', active: true });
     expect(calls[1]).toContain('/refs?filter=heads%2Fmain');
+  });
+  it('pins a completed pull request to its final source head and merge target, without reading live refs', async () => {
+    const calls: string[] = [];
+    const gateway = createAzureApprovalGateway(deps({ httpGet: async (url) => {
+      calls.push(url);
+      return resp(200, { status: 'completed', lastMergeSourceCommit: { commitId: 'final' },
+        lastMergeTargetCommit: { commitId: 'merged-into' }, targetRefName: 'refs/heads/main' });
+    } }), TARGET);
+    expect(await gateway.getRevisions!()).toEqual({ headSha: 'final', baseSha: 'merged-into', targetBranch: 'main', active: false });
+    expect(calls).toHaveLength(1);
+    await expect(gateway.getHeadSha()).rejects.toThrow('inactive');
+  });
+  it.each([
+    { lastMergeSourceCommit: { commitId: '' }, lastMergeTargetCommit: { commitId: 'b' }, targetRefName: 'refs/heads/main' },
+    { lastMergeSourceCommit: { commitId: 'h' }, targetRefName: 'refs/heads/main' },
+    { lastMergeSourceCommit: { commitId: 'h' }, lastMergeTargetCommit: { commitId: 'b' }, targetRefName: 'main' },
+    { lastMergeSourceCommit: { commitId: 'h' }, lastMergeTargetCommit: { commitId: 'b' } },
+  ])('rejects unverifiable completed revisions %j', async (detail) => {
+    const gateway = createAzureApprovalGateway(deps({ httpGet: async () => resp(200, { status: 'completed', ...detail }) }), TARGET);
+    await expect(gateway.getRevisions!()).rejects.toThrow('completed Azure DevOps pull request');
+  });
+  it('still refuses abandoned pull requests', async () => {
+    const gateway = createAzureApprovalGateway(deps({ httpGet: async () => resp(200, { status: 'abandoned',
+      lastMergeSourceCommit: { commitId: 'h' }, targetRefName: 'refs/heads/main' }) }), TARGET);
+    await expect(gateway.getRevisions!()).rejects.toThrow('inactive');
   });
   it.each([undefined, null, '', 'main', 'refs/heads/'])('rejects unverifiable target ref %j', async (targetRefName) => {
     const gateway = createAzureApprovalGateway(deps({ httpGet: router({ detail: resp(200, {

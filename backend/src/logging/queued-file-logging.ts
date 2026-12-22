@@ -7,7 +7,7 @@ import {
   type QueuedLogSink,
 } from './queued-log-sink.js';
 
-export interface QueuedFileLoggingDeps {
+interface QueuedFileLoggingDeps {
   config: Pick<
     LoggingConfig,
     'queueMaxRecords' | 'queueMaxBytes' | 'flushIntervalMs' | 'maxBatchRecords' | 'writerAckTimeoutMs' | 'maxWriterRestarts' | 'maxRecordBytes'

@@ -10,9 +10,9 @@ export function errorText(cause: unknown): string {
 /** Refresh cadence while the view is visible; doubled (up to 4x) after failures. */
 export const CHANGES_POLL_MS = 5000;
 /** Delay that coalesces a burst of reported file edits into one refresh. */
-export const LIVE_REFRESH_DEBOUNCE_MS = 300;
+const LIVE_REFRESH_DEBOUNCE_MS = 300;
 /** How long after the last reported edit a view shows that it is updating live. */
-export const LIVE_INDICATOR_MS = 10_000;
+const LIVE_INDICATOR_MS = 10_000;
 
 interface Snapshot<T> {
   key: string;

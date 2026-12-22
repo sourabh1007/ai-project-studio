@@ -4,7 +4,7 @@
  * dev-proxy, e.g. `/api`) and an absolute base (`http(s)://host/api`), mapping
  * the scheme to `ws`/`wss`. Pure and injectable for testing.
  */
-export interface WsLocation {
+interface WsLocation {
   protocol: string;
   host: string;
 }

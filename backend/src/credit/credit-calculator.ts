@@ -2,7 +2,7 @@ import { ConfigError } from '../kernel/error-types.js';
 import type { UsageEvent } from '../usage/usage-contract.js';
 import type { CreditStrategy, CreditResult } from './credit-contract.js';
 
-export interface CreditCalculatorConfig {
+interface CreditCalculatorConfig {
   activeStrategy: string;
   unit: string;
 }

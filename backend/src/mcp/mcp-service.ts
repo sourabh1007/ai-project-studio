@@ -23,7 +23,7 @@ import type {
   ProviderMcpConfig,
 } from './mcp-contract.js';
 
-export interface McpServiceDeps {
+interface McpServiceDeps {
   registry: ProviderRegistry;
   /** Used to discover a provider's config-file path via a headless session. */
   meta: MetaRunner;

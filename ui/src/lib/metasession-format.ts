@@ -8,7 +8,7 @@ import type {
  * for the usage/turn views — not routing keys: every turn draws from the one
  * shared pool.
  */
-export const KNOWN_PURPOSES: Array<{
+const KNOWN_PURPOSES: Array<{
   purpose: string;
   label: string;
   hint: string;
@@ -34,8 +34,8 @@ export interface WarmPoolConfig {
 }
 
 /** Defaults the backend applies when a saved config predates these limits. */
-export const DEFAULT_RESERVED_SIZE = 2;
-export const DEFAULT_SESSION_MEMORY_MB = 400;
+const DEFAULT_RESERVED_SIZE = 2;
+const DEFAULT_SESSION_MEMORY_MB = 400;
 export const MAX_RESERVED_SIZE = 4;
 export const MIN_SESSION_MEMORY_MB = 64;
 export const MAX_SESSION_MEMORY_MB = 8192;

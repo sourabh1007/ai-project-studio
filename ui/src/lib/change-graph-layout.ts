@@ -195,13 +195,6 @@ export function computeFlowRoles(
   }
   return roles;
 }
-/**
- * A module/project box is collapsed to a single tile once it holds more than
- * this many nodes of the rendered category, so a change that touches many files
- * in one module (or is referenced by many callers) shows as one module box the
- * user can expand on demand instead of flooding the canvas.
- */
-export const COLLAPSE_MIN_NODES = 2;
 /** Height of a collapsed module tile (title row plus a compact hint row). */
 export const COLLAPSED_BOX_H = 46;
 const FOCUSED_COL_GAP = 96;
@@ -272,7 +265,7 @@ export function nodeCenter(node: PlacedNode): { x: number; y: number } {
 }
 
 /** A rectangle described by its centre and half extents, for edge clipping. */
-export interface AnchorRect {
+interface AnchorRect {
   /** Centre coordinates of the rectangle. */
   x: number;
   y: number;
@@ -389,7 +382,7 @@ function planBox(
 }
 
 /** Options controlling which project boxes render collapsed to a module tile. */
-export interface ChangeGraphLayoutOptions {
+interface ChangeGraphLayoutOptions {
   /** Project ids to render as a single collapsed module tile. */
   collapsed?: ReadonlySet<string>;
 }

@@ -25,9 +25,9 @@ import { createFindingEvent, managedReviewFindings, parseFindingAction, parseRev
 import { fitSerializedReviewContext } from './review-context-budget.js';
 
 /** Captured context never shrinks below this, even when the base prompt is large. */
-export const MIN_REVIEW_CONTEXT_CHARS = 40_000;
+const MIN_REVIEW_CONTEXT_CHARS = 40_000;
 /** Room for the fixed instructions wrapped around the captured context. */
-export const PROMPT_FRAMING_RESERVE_CHARS = 2_000;
+const PROMPT_FRAMING_RESERVE_CHARS = 2_000;
 import { buildReviewRequirementMatrix, buildReviewSynthesis } from './review-context.js';
 import type { PrReview } from '../pr-review/pr-review-contract.js';
 import { reviewEvidenceRevision } from '../pr-review/pr-review-contract.js';

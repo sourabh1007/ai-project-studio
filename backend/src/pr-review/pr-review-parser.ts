@@ -30,7 +30,7 @@ function stripHeading(text: string, heading: string): string {
 }
 
 /** A parsed problem statement plus whether the description was sufficient. */
-export interface ParsedProblemStatement {
+interface ParsedProblemStatement {
   content: string | null;
   sufficient: boolean;
 }
@@ -188,7 +188,7 @@ export function isFileExplained(file: {
 }
 
 /** A per-file English explanation produced on demand from that file's diff. */
-export interface ParsedFileExplanation {
+interface ParsedFileExplanation {
   whatItDoes: string;
   whatChanged: string;
   /**
@@ -204,7 +204,7 @@ export interface ParsedFileExplanation {
 }
 
 /** One entry of the model's per-test-method breakdown. */
-export interface ParsedTestMethod {
+interface ParsedTestMethod {
   name: string;
   whatChanged: string;
 }

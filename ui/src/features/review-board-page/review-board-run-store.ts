@@ -71,7 +71,7 @@ const PREP_TIMEOUT_MS = 600_000;
 const BULK_REVIEW_CONCURRENCY = 3;
 
 /** The subset of the API client the store drives. */
-export interface ReviewBoardRunApi {
+interface ReviewBoardRunApi {
   getReviewBoard(featureId: string): Promise<ReviewBoard>;
   configureReviewBoard?(featureId: string, options: ReviewOptions): Promise<ReviewBoard>;
   analyzeReviewBoardPerspective(
@@ -218,7 +218,7 @@ function isAbort(error: unknown): boolean {
   );
 }
 
-export class ReviewBoardRunStore {
+class ReviewBoardRunStore {
   private readonly records = new Map<string, FeatureRecord>();
   private readonly listeners = new Map<string, Set<() => void>>();
   private bulkQueue: { featureId: string; api: ReviewBoardRunApi; retry: boolean }[] = [];

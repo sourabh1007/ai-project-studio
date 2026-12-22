@@ -7,7 +7,7 @@ import type {
 import { parseAvailableModels } from './model-catalog-parser.js';
 import type { ProcessAdmission } from '../../kernel/process-admission.js';
 
-export interface AcpModelCatalogProbeOptions {
+interface AcpModelCatalogProbeOptions {
   /** Absolute path to the copilot executable driving the ACP process. */
   executable: string;
   resolveCommand?: AcpSpawnOptions['resolveCommand'];

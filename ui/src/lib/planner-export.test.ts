@@ -36,8 +36,8 @@ describe('exportPlannerTasks', () => {
       'Today',
     );
     expect(result.mime).toBe('text/markdown');
-    expect(result.filename).toBe('planner-today.md');
-    expect(result.content).toContain('# Planner — Today');
+    expect(result.filename).toBe('task-tracker-today.md');
+    expect(result.content).toContain('# Task Tracker — Today');
     expect(result.content).toContain('## 2026-02-09');
     expect(result.content).toContain('- [ ] Review it _(P2, PR)_');
     expect(result.content).toContain('- [ ] Deferred _(P2, backlog)_');
@@ -50,15 +50,15 @@ describe('exportPlannerTasks', () => {
 
   it('renders an empty markdown document', () => {
     const result = exportPlannerTasks([], 'md', 'All tasks');
-    expect(result.content).toBe('# Planner — All tasks\n\n_No tasks._');
-    expect(result.filename).toBe('planner-all-tasks.md');
+    expect(result.content).toBe('# Task Tracker — All tasks\n\n_No tasks._');
+    expect(result.filename).toBe('task-tracker-all-tasks.md');
   });
 
   it('serializes JSON', () => {
     const tasks = [task({ id: 'a' })];
     const result = exportPlannerTasks(tasks, 'json', 'Today');
     expect(result.mime).toBe('application/json');
-    expect(result.filename).toBe('planner-today.json');
+    expect(result.filename).toBe('task-tracker-today.json');
     expect(JSON.parse(result.content)).toEqual(tasks);
   });
 
@@ -86,7 +86,7 @@ describe('exportPlannerTasks', () => {
 
   it('falls back to a default slug when the label has no usable characters', () => {
     const result = exportPlannerTasks([], 'json', '!!!');
-    expect(result.filename).toBe('planner-planner.json');
+    expect(result.filename).toBe('task-tracker-tasks.json');
   });
 
   describe('trackedWorkForExport', () => {

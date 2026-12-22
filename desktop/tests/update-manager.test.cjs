@@ -132,13 +132,16 @@ test('candidate trust rejects pending provenance, mismatched identities/checksum
 function installFixture({ manifest = candidate(), signature = { status: 'Valid', thumbprint: pins[0] },
   actualHash = 'b'.repeat(64), launchError, beforeInstall = true, downloadError, trust = policy,
   releaseAssets, candidateError, platform, releaseError, downloadGate, packaged = true, responseError,
-  releaseStatus = 200, feedBody, feedStatus = 200 } = {}) {
+  releaseStatus = 200, feedBody, feedStatus = 200, bundle = '/Applications/AI Project Studio.app',
+  bundleWritable = true, extractError } = {}) {
   let downloads = 0;
   let launches = 0;
   let verifications = 0;
   let backendStops = 0;
   let manifestReads = 0;
   let releaseReads = 0;
+  let extractions = 0;
+  const macSwaps = [];
   const openedPages = [];
   const requests = [];
   const assets = releaseAssets ?? [asset(installerName), asset('candidate-win32-x64.json')];
@@ -182,6 +185,7 @@ function installFixture({ manifest = candidate(), signature = { status: 'Valid',
     },
     fsImpl: {
       mkdirSync() {}, rmSync() {},
+      accessSync() { if (!bundleWritable) throw new Error('EACCES'); },
       lstatSync: () => ({ isFile: () => true, isSymbolicLink: () => false, size: 42 }),
     },
     hashFile: async () => actualHash,
@@ -194,8 +198,16 @@ function installFixture({ manifest = candidate(), signature = { status: 'Valid',
     },
     beforeInstall: async () => { backendStops++; return beforeInstall; },
     launchInstaller: async () => { launches++; if (launchError) throw new Error('injected asynchronous spawn denial'); },
+    macAppBundle: () => bundle,
+    extractMacUpdate: async (file) => {
+      extractions++;
+      if (extractError) throw new Error(extractError);
+      return `.unpacked/AI Project Studio.app`;
+    },
+    launchMacSwap: async (nextApp, target) => { macSwaps.push([nextApp, target]); },
   });
-  return { updater, openedPages, requests, counts: () => ({ downloads, launches, verifications, backendStops, manifestReads, releaseReads }) };
+  return { updater, openedPages, requests, macSwaps,
+    counts: () => ({ downloads, launches, verifications, backendStops, manifestReads, releaseReads, extractions }) };
 }
 
 const releaseFeed = (entries) => `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">${entries.map(
@@ -275,7 +287,7 @@ test('guided Windows actions open the release page without downloading or stoppi
   assert.equal(await updater.installNow(), true);
   assert.equal(openedPages.length, 2);
   assert.ok(openedPages.every((url) => url === 'https://github.com/sourabh1007/ai-project-studio/releases/latest'));
-  assert.deepEqual(counts(), { downloads: 0, launches: 0, verifications: 0, backendStops: 0, manifestReads: 0, releaseReads: 1 });
+  assert.deepEqual(counts(), { downloads: 0, launches: 0, verifications: 0, backendStops: 0, manifestReads: 0, releaseReads: 1, extractions: 0 });
   assert.equal(updater.getState().status, 'available');
   updater.dispose();
 });
@@ -367,7 +379,7 @@ test('automatic readiness requires a qualified exact manifest and explains guide
     [{ releaseAssets: [asset(installerName)] }, /manifest/],
     [{ releaseAssets: [] }, /installer/],
     [{ candidateError: 'Release candidate request timed out.' }, /timed out/],
-    [{ platform: 'darwin' }, /guided/],
+    [{ platform: 'darwin' }, /installer/],
   ]) {
     const { updater, counts, openedPages } = installFixture(options);
     await updater.checkForUpdates(true);
@@ -481,4 +493,63 @@ test('the production downloader rejects oversized streams and non-HTTPS redirect
   assert.equal(destination.destroyed, true);
   await assert.rejects(downloader(true).downloadFile('https://trusted.invalid/a.exe', 'unused', () => {}, 42),
     /redirects/);
+});
+
+const macZip = `AI-Project-Studio-${version}-mac-x64.zip`;
+const macFixture = (extra = {}) => installFixture({
+  platform: 'darwin',
+  trust: { requireAuthenticode: false, signerThumbprints: [], signerSubjects: [] },
+  releaseAssets: [asset(macZip), asset('candidate-darwin-x64.json')],
+  manifest: { ...candidate(), platform: 'darwin', signatureVerification: 'pending',
+    artifacts: [{ name: macZip, bytes: 42, sha256: 'b'.repeat(64) }] },
+  ...extra,
+});
+
+test('macOS updates in place: exact bundle checksum, unpack before backend stop, then a swap after quit', async () => {
+  const { updater, counts, macSwaps, openedPages } = macFixture();
+  await updater.checkForUpdates(true);
+  assert.equal(updater.getState().canAutoInstall, true);
+  assert.equal(updater.getState().autoInstallBlockReason, null);
+  await updater.downloadUpdate();
+  assert.equal(updater.getState().status, 'restarting');
+  assert.equal(counts().extractions, 1);
+  assert.equal(counts().backendStops, 1);
+  assert.equal(counts().verifications, 0, 'Authenticode applies only to Windows installers');
+  assert.equal(counts().launches, 0);
+  assert.equal(macSwaps.length, 1);
+  assert.equal(macSwaps[0][1], '/Applications/AI Project Studio.app');
+  assert.match(macSwaps[0][0], /AI Project Studio\.app$/);
+  assert.equal(openedPages.length, 0);
+  updater.dispose();
+});
+
+test('macOS falls back to guided installation when the bundle cannot be replaced or unpacked', async () => {
+  for (const [options, reason] of [
+    [{ bundleWritable: false }, /not writable/],
+    [{ bundle: null }, /application bundle/],
+  ]) {
+    const { updater, counts } = macFixture(options);
+    await updater.checkForUpdates(true);
+    assert.equal(updater.getState().canAutoInstall, false);
+    assert.match(updater.getState().autoInstallBlockReason, reason);
+    assert.equal(counts().downloads, 0);
+    updater.dispose();
+  }
+  const { updater, counts, macSwaps } = macFixture({ extractError: 'The update archive could not be unpacked.' });
+  await updater.checkForUpdates(true);
+  await updater.downloadUpdate();
+  assert.notEqual(updater.getState().status, 'restarting');
+  assert.match(updater.getState().error, /could not start or could not be verified/);
+  assert.equal(counts().backendStops, 0, 'nothing is stopped when the archive is bad');
+  assert.equal(macSwaps.length, 0);
+  updater.dispose();
+});
+
+test('platform installer selection picks the zipped macOS bundle and its manifest', () => {
+  const { pickInstaller } = loadUpdater();
+  const assets = [asset(macZip), asset('candidate-darwin-x64.json'), asset(installerName)];
+  assert.equal(pickInstaller(assets, version, 'darwin', 'x64').name, macZip);
+  assert.match(pickInstaller(assets, version, 'darwin', 'x64').candidateUrl, /candidate-darwin-x64\.json$/);
+  assert.equal(pickInstaller(assets, version, 'linux', 'x64'), null);
+  assert.equal(pickInstaller(null, version, 'darwin', 'x64'), null);
 });

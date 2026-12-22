@@ -47,7 +47,7 @@ export interface DesktopUpdatesBridge {
   onEvent?(cb: (type: string, payload?: UpdateSnapshot) => void): () => void;
 }
 
-export interface PopoutTabRequest {
+interface PopoutTabRequest {
   tab: unknown;
   label?: string;
 }
@@ -79,6 +79,9 @@ export interface DesktopBridge {
   readText?(): Promise<string>;
   readImage?(request: { sessionId: string }): Promise<ClipboardAttachmentResult>;
   relaunch?(): Promise<boolean>;
+  /** Ends every app-owned process after a native confirmation, then relaunches. */
+  forceRestart?(): Promise<boolean>;
+  forceQuit?(): Promise<boolean>;
   chooseDirectory?(options?: {
     title?: string;
     defaultPath?: string;
@@ -102,6 +105,7 @@ export interface DesktopBridge {
 export const DESKTOP_BRIDGE_CAPABILITIES = {
   root: [
     'attachments', 'backendDiagnostics', 'chooseDirectory', 'clearClipboard', 'clearHttpCache', 'copyText',
+    'forceQuit', 'forceRestart',
     'getAppearance', 'getVersion',
     'onAppearanceChanged', 'onBackendUnavailable', 'onLifecycleState',
     'openDocs', 'openExternal', 'readImage', 'readText', 'ready', 'relaunch', 'revealFile',

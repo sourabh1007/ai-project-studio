@@ -90,7 +90,7 @@ const PLAN_META_RE = /<!--\s*NEWTASK-META\s*(\{[\s\S]*?\})\s*-->/g;
 const PLAN_META_STRIP_RE = /<!--\s*NEWTASK-META[\s\S]*?-->/g;
 
 /** The plan body plus the concise title/summary lifted from its meta trailer. */
-export interface PlanResult {
+interface PlanResult {
   /** The plan markdown with the meta trailer removed. */
   plan: string;
   /** Concise task title, or null when the planner emitted none. */

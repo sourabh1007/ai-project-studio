@@ -78,10 +78,12 @@ describe('ProviderInstallGate', () => {
     await flush();
     const choice = screen.getByRole('button', { name: 'Use installed CLI — Agency' });
     expect(choice).toBeEnabled();
-    fireEvent.click(choice);
-    expect(switchCli).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Stop CLI work and switch' }));
+    // Only the app's own idle startup workers are running: switch without a confirmation.
+    // A double click lands before the button re-renders disabled; it still switches once.
+    act(() => { choice.click(); choice.click(); });
+    expect(screen.queryByRole('button', { name: 'Stop CLI work and switch' })).toBeNull();
     await flush();
+    expect(switchCli).toHaveBeenCalledOnce();
     expect(switchCli).toHaveBeenCalledWith({ providerId: 'agency', remember: false, expectedRevision: 3 });
     expect(select).not.toHaveBeenCalled();
     expect(screen.getByText('Application ready')).toBeInTheDocument();
@@ -469,8 +471,23 @@ describe('ProviderInstallGate', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('still busy');
     expect(screen.getByRole('button', { name: 'Install and use — Claude Code' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Use installed CLI — Agency' }));
+    await flush();
+    expect(switchCli).toHaveBeenCalledWith({ providerId: 'agency', remember: false, expectedRevision: 0 });
+  });
+
+  it('asks before interrupting running CLI work such as a restored terminal, and can cancel', async () => {
+    const info: ProviderBootstrapInfo = { defaultProvider: 'copilot', selectionRequired: true,
+      blockers: [{ kind: 'warm', id: 'w', label: 'warm pool' }, { kind: 'terminal', id: 't', label: 'terminal session' }],
+      providers: [{ id: 'copilot', installed: true }, { id: 'agency', installed: true }] };
+    const api = createApiClient();
+    vi.spyOn(api, 'getProviderBootstrap').mockResolvedValue(info);
+    const switchCli = vi.spyOn(api, 'switchProvider').mockResolvedValue({ ...info, defaultProvider: 'agency', selectionRequired: false, blockers: [] });
+    render(<ApiProvider value={api}><ProviderInstallGate><p>Application ready</p></ProviderInstallGate></ApiProvider>);
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'Use installed CLI — Agency' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('button', { name: 'Stop CLI work and switch' })).toBeNull();
+    expect(switchCli).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Use installed CLI — Agency' }));
     fireEvent.click(screen.getByRole('button', { name: 'Stop CLI work and switch' }));
     await flush();
@@ -486,9 +503,9 @@ describe('ProviderInstallGate', () => {
     const switchCli = vi.spyOn(api, 'switchProvider');
     render(<ApiProvider value={api}><ProviderInstallGate><p>Application ready</p></ProviderInstallGate></ApiProvider>);
     await flush();
-    fireEvent.click(screen.getByRole('button', { name: 'Use installed CLI — Agency' }));
     fireEvent.click(screen.getByRole('button', { name: 'Stop idle background CLI workers' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Stop CLI work and switch' }));
+    expect(screen.getByRole('button', { name: 'Use installed CLI — Agency' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use installed CLI — Agency' }));
     await flush();
     expect(switchCli).not.toHaveBeenCalled();
   });

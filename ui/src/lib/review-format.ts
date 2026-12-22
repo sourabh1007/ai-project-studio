@@ -117,7 +117,7 @@ export function evidencePath(source: string): string | null {
 }
 
 /** Where a review comment points: file, line and symbol, as precisely as the finding allows. */
-export interface FindingLocation {
+interface FindingLocation {
   path: string;
   line: number | null;
   symbol: string | null;

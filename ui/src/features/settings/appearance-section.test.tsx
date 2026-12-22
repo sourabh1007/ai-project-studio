@@ -83,7 +83,7 @@ it('renders appearance controls without the heading when embedded', () => {
 
 it('uses compact grouped controls, previewing dropdowns and simple selects', () => {
   render(<AppearanceSection />);
-  for (const group of ['Look & colors', 'Typography', 'Layout & motion', 'Console', 'Planner quick-add', 'Live preview']) {
+  for (const group of ['Look & colors', 'Typography', 'Layout & motion', 'Console', 'Task Tracker quick-add', 'Live preview']) {
     expect(screen.getByRole('region', { name: group })).toBeInTheDocument();
   }
   const pick = (dropdown: string, option: string) => {

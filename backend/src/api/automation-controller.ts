@@ -14,7 +14,7 @@ import {
   assertRunNowBody,
 } from '../automation/automation-input.js';
 
-export interface AutomationControllerDeps {
+interface AutomationControllerDeps {
   automations: AutomationService;
   subagents: SubagentService;
   scheduler?: Pick<AutomationScheduler, 'abort' | 'kick'> &
@@ -22,7 +22,7 @@ export interface AutomationControllerDeps {
   controlToken?: string;
 }
 
-export const STUDIO_CONTROL_TOKEN_HEADER = 'x-studio-control-token';
+const STUDIO_CONTROL_TOKEN_HEADER = 'x-studio-control-token';
 
 function assertControlToken(
   req: Parameters<Route['handler']>[0],

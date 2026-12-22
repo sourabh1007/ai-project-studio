@@ -6,7 +6,7 @@ import { copilotBootstrapDefaults, copilotBootstrapConfigSchema, type CopilotBoo
  * unit-testable; the actual spawning happens through a ProcessSpawner. Requires
  * Node.js >= 22 to already be on PATH (the desktop shell provisions it).
  */
-export interface CopilotInstallPlan {
+interface CopilotInstallPlan {
   command: string;
   args: string[];
 }

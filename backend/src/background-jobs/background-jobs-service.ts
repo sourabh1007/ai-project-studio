@@ -1,7 +1,7 @@
 import { ConflictError, NotFoundError } from '../kernel/error-types.js';
 
-export type JobCategory = 'system' | 'usage' | 'tracker' | 'metasession' | 'automation' | 'analysis';
-export type JobState = 'idle' | 'running' | 'queued' | 'error' | 'paused' | 'disabled' | 'unknown';
+type JobCategory = 'system' | 'usage' | 'tracker' | 'metasession' | 'automation' | 'analysis';
+type JobState = 'idle' | 'running' | 'queued' | 'error' | 'paused' | 'disabled' | 'unknown';
 export interface BackgroundJob {
   id: string;
   label: string;

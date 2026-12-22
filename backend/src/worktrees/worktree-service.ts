@@ -15,11 +15,11 @@ import type {
 } from './worktree-contract.js';
 
 /** The minimal review shape the service needs to locate a feature's worktree. */
-export interface WorktreeReviewLookup {
+interface WorktreeReviewLookup {
   find(featureId: string): { repoId: string; worktreePath: string } | null;
 }
 
-export interface WorktreeServiceDeps {
+interface WorktreeServiceDeps {
   /** Enumerates and resolves the repositories worktrees can belong to. */
   repos: { list(): Repository[]; get(id: string): Repository | null };
   /** Resolves the worktree a feature's PR review checked out into. */

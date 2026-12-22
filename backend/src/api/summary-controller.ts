@@ -2,7 +2,7 @@ import type { FeatureSummarizer } from '../summarizer/summarizer-contract.js';
 import type { SummaryStore } from '../summarizer/summary-store-port.js';
 import type { Route } from './http-contract.js';
 
-export interface SummaryControllerDeps {
+interface SummaryControllerDeps {
   summarizer: FeatureSummarizer;
   summaries: SummaryStore;
 }

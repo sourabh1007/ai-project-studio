@@ -15,11 +15,11 @@ export interface GitCommandResult {
 }
 
 /** Thin git port: runs a subcommand in a working directory. */
-export interface PrDiffGit {
+interface PrDiffGit {
   run(args: string[], cwd: string): Promise<GitCommandResult>;
 }
 
-export interface PrDiffCollectorDeps {
+interface PrDiffCollectorDeps {
   git: PrDiffGit;
   config: Pick<PrReviewConfig, 'maxPatchChars' | 'maxFileDiffChars'>;
 }

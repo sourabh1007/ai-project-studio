@@ -8,7 +8,7 @@ export interface ScannedProject {
 }
 
 /** Why a project is in the Code graph: it was changed, or it depends on a changed project. */
-export type ImpactRole = 'changed' | 'impacted';
+type ImpactRole = 'changed' | 'impacted';
 
 export interface ImpactProject {
   /** The project file's repo-relative path; stable id for the graph. */
@@ -90,7 +90,7 @@ export function parseProjectReferences(xml: string, projectPath: string): string
 }
 
 /** Marks a reference that is only known by its path suffix (see {@link parseProjectReferences}). */
-export const ANY_ROOT = '*/';
+const ANY_ROOT = '*/';
 
 /** A project's display name: its file name without the extension. */
 export function projectName(path: string): string {

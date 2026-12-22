@@ -17,7 +17,7 @@ export interface NewTaskAzurePrDeps {
   httpPost: AzureHttpPoster;
 }
 
-export interface NewTaskPrDeps {
+interface NewTaskPrDeps {
   /** Resolves the repository a run belongs to (for provider + slug). */
   resolveRepo(repoId: string): Repository;
   /** The `gh` CLI runner (GitHub provider). */

@@ -46,7 +46,7 @@ export interface RawChildProcess {
   kill(): void;
 }
 
-export type RawSpawn = (
+type RawSpawn = (
   command: string,
   args: string[],
   options: { env: Record<string, string>; cwd?: string; stdin?: 'ignore' },

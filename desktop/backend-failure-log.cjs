@@ -60,4 +60,4 @@ function createBackendFailureLog({ logPath, onError, now }) {
   return { record, recent, logDirectory: path.dirname(logPath) };
 }
 
-module.exports = { createBackendFailureLog, MAX_BYTES, MAX_ENTRIES };
+module.exports = { createBackendFailureLog, MAX_BYTES };

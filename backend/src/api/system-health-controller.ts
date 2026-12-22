@@ -1,7 +1,7 @@
 import type { HealthReportService } from '../health/health-contract.js';
 import type { Route } from './http-contract.js';
 
-export interface SystemHealthControllerDeps {
+interface SystemHealthControllerDeps {
   health: HealthReportService;
 }
 

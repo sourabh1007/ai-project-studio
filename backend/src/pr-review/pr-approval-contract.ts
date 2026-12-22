@@ -34,6 +34,8 @@ export interface PrReviewRevisions {
   headSha: string;
   baseSha: string;
   targetBranch: string;
+  /** False for a completed/merged PR: it can still be reviewed at its final head, never approved. */
+  active?: boolean;
 }
 
 export interface PrApprovalStatus {

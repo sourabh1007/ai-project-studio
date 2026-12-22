@@ -13,7 +13,7 @@ export const settingsSearchSchema = z.object({
   })).max(40),
 });
 
-export interface SettingSearchEntry { id: string; label: string; description: string }
+interface SettingSearchEntry { id: string; label: string; description: string }
 
 export async function searchSettings(
   input: z.infer<typeof settingsSearchSchema>,

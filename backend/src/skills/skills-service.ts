@@ -22,7 +22,7 @@ import {
   composeSessionPrompt,
 } from './skill-prompt-composer.js';
 
-export interface SkillsServiceDeps {
+interface SkillsServiceDeps {
   repo: SkillsRepo;
   ids: IdGenerator;
   clock: Clock;

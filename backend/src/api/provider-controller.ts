@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { Route } from './http-contract.js';
 import type { AutomationReadiness, ProviderFeature } from '../provider-features/provider-features.js';
 
-export interface ProviderControllerDeps {
+interface ProviderControllerDeps {
   executionPolicy?: ProviderExecutionPolicy;
   drainProviderWork?: () => Promise<void>;
   updateInternalAgencyOptIn?: (enabled: boolean) => void;

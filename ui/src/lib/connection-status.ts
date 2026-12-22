@@ -12,7 +12,7 @@ export type ConnectionState = 'online' | 'backend-down' | 'offline' | 'backend-u
 export type ProbeOutcome = 'ok' | 'error' | 'unknown';
 
 /** Outcome of one raw `/health` fetch, before hysteresis is applied. */
-export type ProbeResult = 'ok' | 'error';
+type ProbeResult = 'ok' | 'error';
 
 /**
  * Debounced view of the probe: the reported {@link ProbeOutcome} plus the run
@@ -63,7 +63,7 @@ export function trackProbe(
   return { outcome, consecutiveFailures };
 }
 
-export interface ConnectionInputs {
+interface ConnectionInputs {
   /** The browser's `navigator.onLine` reading. */
   browserOnline: boolean;
   /** Outcome of the most recent backend health probe. */

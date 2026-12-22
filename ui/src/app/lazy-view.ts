@@ -1,6 +1,6 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 
-export interface PreloadableView<P> {
+interface PreloadableView<P> {
   Component: LazyExoticComponent<ComponentType<P>>;
   /** Fetch the view's code ahead of navigation; safe to call repeatedly. */
   preload(): Promise<void>;

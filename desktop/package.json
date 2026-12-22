@@ -1,6 +1,6 @@
 {
   "name": "@ai-project-studio/desktop",
-  "version": "0.21.1",
+  "version": "0.22.0",
   "private": true,
   "description": "Electron desktop shell for AI Project Studio.",
   "author": "sourabh1007",
@@ -21,7 +21,7 @@
     "electron-updater": "^6.8.9"
   },
   "updateTrust": {
-    "requireAuthenticode": true,
+    "requireAuthenticode": false,
     "signerThumbprints": [],
     "signerSubjects": []
   }

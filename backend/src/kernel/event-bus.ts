@@ -11,7 +11,7 @@ export interface EventBus<EventMap extends Record<string, unknown>> {
   handlerCount<K extends keyof EventMap>(event: K): number;
 }
 
-export interface EventBusOptions<EventMap extends Record<string, unknown>> {
+interface EventBusOptions<EventMap extends Record<string, unknown>> {
   /**
    * Receives a subscriber failure so the emitter and sibling subscribers keep
    * running. Without it, every subscriber still runs and the failure is then

@@ -1,75 +1,72 @@
-# Usage & cost — credits, tokens, and time
+# Usage & cost — credits, tokens and time
 
-AI Project Studio surfaces the **credit (AIC)**, **token**, **cost**, and **time**
-each run consumes — sourced from the telemetry the CLIs already emit, not a
-home-grown counter — and rolls those figures up across the whole hierarchy.
+AI Project Studio shows the **AI credits (AIC)**, tokens and time each run
+consumes, sourced from the telemetry the CLIs emit, and rolls them up across the
+work hierarchy.
+
+AIC comes from the provider's reported billing. When it isn't reported, amounts
+show as **unavailable** or **partial** — never zero and never estimated from
+tokens. Separately labelled USD estimates are not AIC.
 
 ## Where to find it
 
-- **Status bar (always visible):** the bottom bar shows live workspace totals —
-  **IDE AI** overhead, total **AIC**, and input/output **tokens**.
-- **Live credit meter:** each running session shows its own credits/tokens/time
-  as they accrue.
-- **Feature dashboard:** open a feature to see its charts and KPI cards.
-- **Usage activity-bar view:** switch between **Workspace** and **IDE
-  metasessions**, select **Day / Week / Month / Year** rollups, and inspect
-  model usage, MCP server charts, skill telemetry and the IDE activity feed.
-- **Plan quota indicator:** provider-reported quota appears in the status bar
-  when supported. Unavailable quota is not zero usage or an unlimited plan.
+| Surface | Shows |
+| --- | --- |
+| Status bar | **IDE AI** credits (metasession overhead) and provider plan quota when reported. Unavailable quota is not zero usage. |
+| Explorer rows | Usage badges on features and a **Usage breakdown** button on sessions and repositories. |
+| Feature dashboard | KPIs, charts, usage tree and MCP server usage for one feature (below). |
+| Repository dashboard | **Usage & cost** for one repository. |
+| **Usage** view (activity bar) | Workspace-wide or IDE-metasession usage over time (below). |
+| **Agents** view | Average credits per run for each agent. |
 
-Amounts can be **unavailable** or **partial** when the provider has not reported
-native billing. Claude's native AIC and plan quota can be unavailable; separately
-labelled **USD estimates** are not AIC and are never substituted for it.
+## Usage view
 
-## What rolls up where
-
-Usage aggregates across the full **Feature → Group → Session** hierarchy, so a
-feature's numbers include every session (and group) beneath it, and the workspace
-totals include every feature.
-
-Global usage can include **retained usage from deleted features/sessions**.
-Deleting work is not a billing reset, so workspace totals need not equal a sum
-of only the currently visible Explorer rows. MCP and skill attribution have
-their own retention/availability boundaries; session charges are not distributed
-between tools or skills.
-
-Every AI call is tagged as either:
-
-- a **user session** — the interactive development work you run, or
-- an **IDE metasession** — internal steps the app runs on your behalf (session
-  and feature **summaries**, **task plans**, **repository analysis**, and **PR
-  reviews**).
-
-This keeps internal overhead itemized and clearly labeled — the **IDE AI** figure
-in the status bar is exactly this metasession overhead, kept separate from your
-feature development cost. Metasession usage is broken down per query so you can
-see which internal step spent what.
+- Tabs: **Workspace** (your development work) and **IDE metasessions** (the
+  app's own AI work).
+- Time frame: **Day / Week / Month / Year** (UTC periods).
+- Sections include **By period**, **By model**, **By provider**, **MCP
+  servers**, prompt usage, skill telemetry, an activity calendar, and (IDE scope)
+  recent metasession captures and operation timing.
+- KPI cards count up to compact values (for example `671.1M`; hover for the
+  exact figure) with a per-period sparkline. Prompt usage shows summary tiles,
+  a per-day activity column chart and smooth request charts with hover
+  tooltips; every chart keeps a **Data table**. Missing values are gaps, never
+  zero.
 
 ## Feature dashboard
 
-Opening a feature shows:
+Open a feature to see:
 
-- **KPI cards** — headline totals for the feature.
-- **AIC-over-time** — credit spend across the feature's lifetime.
-- **AIC-by-model** — how credit splits across models.
-- **Time-by-session** — where time went.
-- **Task plan** and **work summary** panels (see [Sessions](sessions.md) and
-  below).
+- **Overview** — PR summary (for PR-review features) and the AI **work summary**.
+- **Usage & cost** — KPI cards (**AIC used**, **Total tokens**, **Sessions**,
+  **Time spent**) and **AIC over time**, **AIC by model** and **Tokens over
+  time** charts.
+- **Usage tree** — nested usage per subcategory and session.
+- **MCP servers** — observed MCP usage for the feature.
+- **Feature skills** and **Shared context** — see [Skills](skills.md).
 
-## AI task plans
+## What rolls up where
 
-From a feature you can generate a structured **task plan** — an AI-produced
-breakdown of the work — and track progress against it in the dashboard.
+Usage aggregates across **feature → subcategory (group) → session**; workspace
+totals include every feature. Moving sessions or features moves their usage.
+Workspace totals can include retained usage from deleted features/sessions —
+deleting work is not a billing reset. Session charges are not split between the
+MCP tools or skills they used.
 
-## Summaries
+Every AI call is either:
 
-Per-session and feature-level **summaries** are generated automatically (session
-summaries on session end) and shown in the dashboard, giving a written record of
-what was accomplished. See [Sessions](sessions.md#summaries).
+- a **user session** — your interactive development work, or
+- an **IDE metasession** — work the app runs for you: summaries, Task Tracker AI and
+  tracking, repository analysis, PR reviews, agents and AI monitors.
+
+Metasession usage is itemized per operation and reported as **IDE AI**,
+separate from feature development cost. Agent and automation usage is also
+attributed to the originating feature when there is one. See
+[Metasessions](../metasessions.md#internal-scope--ide-ai).
 
 ## Related
 
 - [Sessions](sessions.md) — where live metrics originate.
 - [Feature categories](feature-categories.md) — the hierarchy usage rolls up.
-- [Architecture](../architecture.md#live-usage--cost--ui) — the tail → normalize →
+- [Architecture](../architecture.md#live-usage--cost--ui) — tail → normalize →
   credit → aggregate → SSE data flow.

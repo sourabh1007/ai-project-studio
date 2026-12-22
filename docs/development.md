@@ -61,16 +61,56 @@ Managed runtime resolution never becomes a new user override on relaunch.
 
 ## Testing
 
-The UI test setup binds storage to jsdom's window so Node's native Web Storage
-does not shadow the browser's origin-scoped `localStorage`/`sessionStorage`.
-Storage is cleared between tests; no Node storage file or real user profile is
-used.
-
-AI features are covered by the eval harness ([AI evals](evals.md)). The backend
-gate replays labelled recorded outputs through each feature's production
-prompt builder and parser. `npm run eval --workspace backend` prints the replay
-report. `npm run eval:live --workspace backend -- --provider <id>` runs the same
-cases against a real CLI on demand and is never part of PR CI.
+- Framework: **Vitest** in `backend/` and `ui/`.
+- **Backend coverage is 100%** (lines/branches/functions/statements; see
+  `backend/vitest.config.ts`). The script uses a single fork
+  (`--poolOptions.forks.singleFork=true`); use the workspace script for the
+  authoritative gate. Excluded IO adapters and native behavior still need their
+  own contract/native qualification.
+- **Run ad-hoc backend Vitest inside `backend/`.** Its config provides the
+  `node:sqlite` shim; running Vitest with the backend config from the repo root
+  fails to load sqlite. (`npm run … --workspace backend` already runs there.)
+  ```bash
+  cd backend
+  npx vitest run src/terminal/terminal-manager.test.ts   # one file
+  npx vitest run --coverage                               # full gate
+  ```
+- **UI coverage is 100%** for every non-test `src/**/*.{ts,tsx}` file (see
+  `ui/vite.config.ts`): the app shell, `src/lib`, `src/hooks`, `src/app`,
+  `src/agent-host`, `src/agents`, `src/components` and every `src/features`
+  directory. Exclusions, each commented in the config: test files/setup and
+  `src/perf`; the `src/main.tsx` bootstrap; type-only modules (`*.d.ts`,
+  `agent-ui-contract.ts`, `src/features/**/*-types.ts`). The xterm console
+  (`src/components/terminal-view.tsx`) is gated too, tested against faked
+  xterm/WebGL/WebSocket objects. Prefer simplifying an unreachable branch over
+  `/* v8 ignore */`; reserve ignore comments for environment-only branches.
+  On CI only, UI tests get longer async timeouts and one retry for timing
+  flakes; fix any test that needs the retry locally.
+- The UI test setup binds storage to jsdom's window so Node's native Web
+  Storage does not shadow `localStorage`/`sessionStorage`; storage is cleared
+  between tests.
+- **UI performance budgets** (`npm run build --workspace ui`, then
+  `npm run perf --workspace ui`; also run by the performance workflow on all
+  four OSes):
+  - `ui/scripts/check-bundle-budget.mjs` measures only assets reachable from
+    `dist/index.html` and fails when the initial JS (entry + preloaded chunks),
+    total non-mermaid JS, CSS or the largest lazy chunk exceeds its budget; the
+    lazily imported mermaid graph has its own budget. Budgets are raw bytes
+    ~10% above the measured sizes recorded next to each; raise them
+    deliberately.
+  - `ui/src/perf/*.perf.test.tsx` (`ui/vitest.perf.config.ts`, not part of the
+    coverage gate) times mounting and updating heavy views — a 1,000-entry
+    active-session list, a 5,000-line live transcript, settings search over
+    ~4,800 settings and a review board with 400 findings — against budgets that
+    are tripled when `CI` is set.
+- **AI evals** ([evals.md](evals.md)): the backend gate replays labelled
+  recorded outputs through each feature's production prompt builder and parser.
+  `npm run eval --workspace backend` prints the replay report;
+  `npm run eval:live --workspace backend -- --provider <id>` runs the cases
+  against a real CLI on demand (never in PR CI).
+- **Desktop shell**: `npm run test:desktop:harness` (in CI) and
+  `npm run test:desktop:smoke` (needs a freshly staged/packed build) — see
+  [desktop regression](desktop-regression.md).
 
 ### Backend performance regression gate
 
@@ -78,8 +118,8 @@ Run `npm run test:perf` from the repository root. This builds the backend,
 self-tests the measurement/gating code, then mounts the production summary
 controller in an isolated loopback HTTP fixture with real SQLite databases and
 native history/summary workers. It does **not** import `main.ts`, launch the
-desktop, authenticate, or start a provider. The older `scripts/soak.mjs` is
-different: it exercises real provider processes and is not run by this gate.
+desktop, authenticate, or start a provider. (`backend/scripts/soak.mjs` is
+separate: it exercises real provider processes and is not part of this gate.)
 
 The fixed workload has 300 hierarchical features, 2,400 sessions and 19,200
 usage turns, plus an 8 MiB history log. Three mixed rounds run eight summaries
@@ -96,23 +136,13 @@ rejection, worker-failure recovery and exact accounting. Queue and worker peaks,
 latency percentiles, event-loop delay, RSS, retained heap growth and throughput
 are written to `backend/coverage/performance/results.json`, including failures.
 
-Initial Windows x64 / Node 26 measurements were 104 ms for the first summary,
-1.16 seconds for the mixed rounds, 2.5 ms loaded HTTP p95, 24.9 ms event-loop p99
-and 1.55 MiB retained heap growth. `backend/scripts/performance-budgets.json`
-sets deliberately broader CI ceilings: 2 seconds, 10 seconds, 100 ms, 100 ms
-and 32 MiB respectively; repeated summaries and history scans also have a
-2-second p95 ceiling (initial measurements: 317 ms and 391 ms). The latency
-ceilings preserve an interactive budget;
-the larger startup/throughput/memory margins accommodate shared CI machines and
-different operating systems. These are regression guardrails, not universal
-capacity claims or a total-process memory limit. Revisit them using collected
-artifacts, not by weakening a failed data-integrity check.
-
-The logging extension measured about 48 ms to enqueue the burst and 1.88 seconds
-to persist it in the background on the same Windows machine. The old synchronous
-path occupied the API thread for about 1.75 seconds. Enqueue and flush ceilings
-are 100 ms and 5 seconds; flush time is not API-thread blocking time. These
-extended-workload measurements are separate from the worker-only baseline above.
+`backend/scripts/performance-budgets.json` sets the CI ceilings: first summary
+2 s, mixed rounds 10 s, loaded HTTP p95 100 ms, event-loop p99 100 ms, retained
+heap growth 32 MiB, and a 2 s p95 for repeated summaries and history scans. Log
+burst enqueue and flush ceilings are 100 ms and 5 s (flush time is background,
+not API-thread blocking). These are regression guardrails, not capacity claims.
+Revisit them using collected artifacts; never weaken a failed data-integrity
+check.
 
 The large-paste scenario sends a real 4 MiB UTF-8 body through the production
 Express body admission, attachment controller/service and asynchronous filesystem
@@ -158,8 +188,7 @@ closure and close failures; an unsuccessful native close is explicitly
 unconfirmed, not reported as safe. Direct unit-of-work clients reject further
 operations with `operation_connection_unhealthy`. Restart is required; the
 backend does not automatically restart itself or any AI provider.
-Legacy callers without a key retain
-their previous create behavior and do not gain retry protection automatically.
+Requests without a key get no retry protection.
 
 The `clientOperations` config fixes the header to `idempotency-key` for protocol
 compatibility, and owns key length (128 by default, minimum 64), succeeded
@@ -229,8 +258,7 @@ resumable traversal; `maxScanEntries` caps cleanup entries and the hardlink
 identity index, not the number of files an inventory may contain.
 Directory traversal keeps resumable per-root
 cursors and rotates after at most 64 entries or 25ms of cooperative work, yielding
-the event loop between slices. Large worktrees no longer exhaust a global
-30-second timer or starve later app/provider roots. Refreshes coalesce with the
+the event loop between slices. Refreshes coalesce with the
 ongoing scan rather than resetting its progress. `maxScanDurationMs` bounds the
 whole inventory (default **300,000 ms**); expiry preserves measured bytes and
 marks unfinished paths partial instead of claiming complete totals. Traversal
@@ -266,8 +294,8 @@ only, coalesces concurrent requests, and returns `{status, scope:
 "electron-http-cache", completedAt, error}`. It accepts no paths/options and
 requires a trusted top-level sender. This is **Electron HTTP cache only**, not
 provider caches, code caches, cookies, authentication, storage or session history.
-No reclaimed-byte estimate is fabricated. Older desktop shells lack this optional
-capability and must show it as unavailable.
+No reclaimed-byte estimate is fabricated. When the desktop bridge does not
+expose this capability, show it as unavailable.
 
 Managed-worktree removal separately checks live terminals/running sessions,
 queued application producer scopes, and unfinished or physically unconfirmed
@@ -276,67 +304,46 @@ published an exact checkout, removal conservatively protects its repository's
 managed worktree directory; retry after that producer finishes. Deletion
 callbacks do not count as producers, avoiding self-blocking teardown.
 
-### CLI discovery is cached
+### Runtime rules for backend changes
 
-Resolving a CLI checks every PATH directory × PATHEXT extension synchronously,
-which is about 500 `existsSync` calls for a CLI that is not installed. Status
-routes (`/providers/bootstrap`, `/meta/pools`) did this on every request, which
-froze the whole backend for up to 10 seconds per call on machines with slow PATH
-entries. `main.ts` routes all CLI discovery through `kernel/cached-exists.ts`,
-which reuses results for 15 s and is cleared around CLI installs. Expired results are served while an asynchronous re-check (`fs/promises`) runs in the background, so a TTL expiry never re-runs the synchronous PATH scan inside a request (it used to block every API call for about 0.7 s every 15 s). Use
-`resolveCliExecutable` / `cliExists` for any new discovery; never add a
-synchronous filesystem scan to a request path.
+These keep the API thread and the machine responsive. The full list with file
+paths is in [backend-modules.md › Runtime invariants](backend-modules.md#runtime-invariants).
+
+- **CLI discovery is cached.** A PATH × PATHEXT scan is hundreds of synchronous
+  `existsSync` calls. `main.ts` routes all discovery through
+  `kernel/cached-exists.ts` (15 s TTL, cleared around CLI installs); expired
+  entries are served while an async `fs/promises` re-check runs, so no request
+  ever performs the synchronous scan. Use `resolveCliExecutable`/`cliExists`;
+  never add a synchronous filesystem scan to a request path.
+- **No synchronous child processes or recursive deletes** on request paths:
+  use async spawns and `fs/promises.rm`, never `execSync`/`spawnSync`/`rmSync`.
+- **Kill trees before parents.** Cold CLI runs call
+  `killProcessTree(..., true)`; killing the `agency` wrapper first orphans its
+  `copilot` and MCP descendants because `taskkill /T` can no longer find them.
+- **Headless CLIs run at below-normal priority** (`lowerProcessPriority`);
+  children they start inherit it on Windows. Interactive terminals keep normal
+  priority.
+- **Tool-free warm workers** disable every MCP server the inventory reports
+  (including Agency's `[mcps.builtins]`), and the warm pool waits for that
+  inventory (bounded by `mcp.discoveryTimeoutMs`) before starting workers
+  ([metasessions](metasessions.md#tool-free-workers)).
+- **Re-warm only the lane with demand.** `resourceOptimizer.demand(lane)`
+  restores released idle workers for that lane only.
+- **Process sampling is demand-driven.** App process sampling (PowerShell/CIM on
+  Windows) follows `resources.sampleIntervalMs` only while a client read
+  `/resources` within the last three intervals, otherwise once a minute
+  (`shouldSampleProcesses`); a returning reader triggers an immediate sample.
 
 ### Browser connection budget (UI)
 
-Chromium allows only 6 HTTP/1.1 connections per origin. A request waiting for a
-socket counts against the client GET timeout before it is ever sent, so the
-connections are budgeted:
-
-- **One shared usage-stream SSE** for the whole window
-  (`ui/src/lib/usage-stream-source.ts`). Hooks attach listeners to it; never
-  open another `EventSource` for `/stream`.
-- **Three lanes for long-lived requests** (AI turns and NDJSON streams), shared
-  through `inLongRequestLane` / `LONG_REQUEST_METHODS` in `ui/src/lib/api.ts`.
-  Add any new long-running client method to that list.
-- **Two connections always free** for quick reads such as Settings, `/config`
-  and `/meta/pools`. An ordinary read that still times out is retried once.
-- **A client read lane** (`MAX_PARALLEL_READS`, 3) sends plain GETs; the rest
-  wait in the client, where their timeout has not started yet. Previously an
-  Explorer with many expanded features issued dozens of reads at once, and the
-  ones still queued in the browser timed out before they were even sent.
-- **Explorer refetches a feature's sessions only for that feature's events**
-  (`featureSessionRevision` in `ui/src/lib/stream.ts`): the feature a session
-  belongs to, the one it moved from, and every feature after a stream gap.
-- Frequent pollers use `/meta/pools?view=summary`, which omits each session's
-  turn history.
-- **Identical plain reads share one request.** While a GET without a signal or
-  headers is in flight, the same call returns the same promise
-  (`request` in `ui/src/lib/api.ts`), so views and window-focus refreshes that
-  ask for the same status at once use one connection.
-- **Background polls pause while the window is hidden.** Use
-  `startVisibleInterval` (`ui/src/lib/visible-interval.ts`) instead of
-  `setInterval` for any new poll: it skips ticks while the document is hidden
-  and runs once when it becomes visible again.
-
-### Child processes and sampling
-
-- Cold CLI runs kill the Windows process tree **before** the parent
-  (`killProcessTree(..., true)`). Killing the `agency` wrapper first left its
-  `copilot` and MCP descendants orphaned, because `taskkill /T` can no longer
-  find them once the parent has exited.
-- Tool-free warm workers disable every MCP server the inventory reports,
-  including Agency's `[mcps.builtins]`. The warm pool waits (bounded by
-  `mcp.discoveryTimeoutMs`) for the inventory before starting workers;
-  otherwise each ACP session started stdio servers such as `finish-pr` again.
-- App process sampling (PowerShell/CIM on Windows) follows
-  `resources.sampleIntervalMs` only while a client read `/resources` within the
-  last three intervals, and slows to once a minute otherwise
-  (`shouldSampleProcesses`). A reader returning after an idle stretch triggers
-  an immediate sample.
-- Recursive deletes on request paths use `fs/promises.rm`, never `rmSync`.
-- Headless CLI processes (warm workers and cold runs) start at below-normal CPU priority (`lowerProcessPriority`); MCP servers and other children they start inherit it on Windows. Interactive terminals keep normal priority, so AI work cannot starve the UI, the API thread or the user's own consoles.
-- Released idle workers are restored only for the lane that has work (`resourceOptimizer.demand(lane)`): an IDE background job no longer re-warms every idle agent worker.
+Chromium allows 6 HTTP/1.1 connections per origin, and a request waiting for a
+socket would burn its timeout before being sent. The UI therefore keeps one
+shared SSE, a long-request lane, a bounded read lane whose timeout starts at
+dispatch, shared in-flight GETs (cleared by any write), visibility-paused polls
+and per-feature session refetch. Rules and files:
+[ui-guide.md › Connection budget](ui-guide.md#connection-budget-and-live-data-do-not-break).
+Frequent pollers use `/meta/pools?view=summary`, which omits per-session turn
+history.
 
 ### Non-blocking background work
 
@@ -364,57 +371,28 @@ aborts the whole backend, uncatchably, when it cannot allocate a new isolate. A
 refused job instead fails with a retryable message and logs
 `Worker start refused: low free memory`. `kernel/stall-detector.ts` logs
 `Event loop stalled` with the blocked duration, heap, free memory and worker
-stats whenever the API thread was blocked for 2 seconds or more.
+stats whenever the API thread was blocked for 2 seconds or more. It can only
+log after the block ends, so `kernel/loop-watchdog-worker-adapter.ts` also
+watches a shared-memory heartbeat from a worker thread (`loopWatchdog` config):
+
+- Blocked for `reportAfterMs` (default **10 s**): it appends
+  `Event loop blocked` straight to the day's log file with the main thread's
+  JavaScript stack (captured through the inspector) and a trail of the last 48
+  log messages and request starts/ends. A `null` stack means native code
+  (synchronous I/O or an addon); the stack is then logged as
+  `Event loop resumed from native code` when it returns. `Event loop recovered`
+  follows a block that ends.
+- Blocked for `terminateAfterMs` (default **120 s**, 0 = never): it logs
+  `Terminating unresponsive backend` and kills the process, so the desktop's
+  crash supervision restarts a working backend instead of the window failing
+  every request with "Failed to fetch".
+- It is off while a debugger is attached. Investigate a reported stack; never
+  raise the limits to hide it.
 
 Regression tests exercise two deliberately stuck CPU workers while health and
 session endpoints remain responsive. New expensive features should add the same
 isolation/deadline/cancellation checks; never mask stalls by increasing HTTP
 timeouts.
-
-- Framework: **Vitest** in both `backend/` and `ui/`.
-- **Backend coverage is 100%** (lines/branches/functions/statements) — see `backend/vitest.config.ts`. New code must be fully covered or CI fails.
-- The backend coverage script uses a single fork
-  (`--poolOptions.forks.singleFork=true`); use the workspace script for the
-  authoritative gate rather than assuming an arbitrary Vitest invocation has
-  the same execution policy. Excluded IO adapters and native behavior still need
-  their own contract/native qualification; 100% does not mean every file is gated.
-- Iterate fast with a targeted run, then run the full gate before committing:
-  ```bash
-  cd backend
-  npx vitest run src/terminal/terminal-manager.test.ts   # one file
-  npx vitest run --coverage                               # full gate (run inside backend/)
-  ```
-- **Run backend coverage from inside `backend/`.** `node:sqlite` needs a vitest shim configured there; running `--coverage` from the repo root fails to load sqlite.
-- **UI coverage is 100%** (lines/branches/functions/statements) for every
-  non-test `src/**/*.{ts,tsx}` file — see `ui/vite.config.ts`: the app shell,
-  `src/lib`, `src/hooks`, `src/app`, `src/agent-host`, `src/agents`,
-  `src/components` and every `src/features` directory. Explicit exclusions, each commented in the config: test
-  files/setup and `src/perf`; the `src/main.tsx` bootstrap; type-only modules
-  (`*.d.ts`, `agent-ui-contract.ts`, `src/features/**/*-types.ts`); the legacy,
-  unmounted `feature-board`/`feature-detail`/`session-panel` code. The xterm
-  console (`src/components/terminal-view.tsx`) is gated too, tested against
-  faked xterm/WebGL/WebSocket objects. Prefer simplifying an unreachable branch over
-  `/* v8 ignore */`; reserve ignore comments for environment-only branches.
-  On CI only, UI tests get longer async timeouts and one retry for timing flakes
-  on loaded shared runners; fix any test that needs the retry locally.
-- **UI performance budgets** (`npm run build --workspace ui`, then
-  `npm run perf --workspace ui`; also run by the performance workflow on all
-  four OSes):
-  - `ui/scripts/check-bundle-budget.mjs` measures only assets reachable from
-    `dist/index.html` (stale hashed chunks are kept in `dist/assets`) and fails
-    when the initial JS (entry + preloaded chunks), total non-mermaid JS, CSS or
-    the largest lazy chunk exceeds its budget. The lazily imported mermaid graph
-    has its own budget. Budgets are raw bytes ~10% above the sizes measured when
-    they were set (recorded next to each budget); raise them deliberately.
-  - `ui/src/perf/*.perf.test.tsx` (own config, `ui/vitest.perf.config.ts`, not
-    part of the coverage gate) times mounting and updating heavy views — a
-    1,000-entry active-session list, a 5,000-line live transcript, typing in
-    settings search over ~4,800 settings and a review board with 400 findings —
-    against generous budgets that are tripled when `CI` is set.
-- Packaged-shell regression foundation: `npm run test:desktop:harness` and
-  `npm run test:desktop:smoke` — see [isolation, manifests and scope limits](desktop-regression.md).
-  The smoke refuses old packages lacking its synthetic-backend isolation seam;
-  it is not permission to launch a development app against a live profile.
 
 ## Frozen packaged runtime
 
@@ -441,15 +419,12 @@ scripts; native/installer and supported-platform qualification remain separate.
 
 ## Native dependency installation
 
-CI and installer builds use Node.js 24.20.0. Its SQLite module no longer emits
-the experimental warning produced by older supported Node runtimes. The
-workflow uses Node-24-compatible GitHub Actions rather than forcing retired
-action runtimes or suppressing their warnings.
+CI and installer builds use Node.js 24.20.0 and Node-24-compatible GitHub
+Actions.
 
 Root/backend engines require **Node.js ≥ 24.20.0**; use the pinned CI version for
 reproducible builds. The desktop provisions the backend runtime independently of
-system Node. Explicit desktop runtime overrides must also meet **24.20.0**;
-older API compatibility floors are not supported-runtime promises.
+system Node. Explicit desktop runtime overrides must also meet **24.20.0**.
 
 On macOS, the backend's installation hook restores executable permission on
 `node-pty`'s native spawn helper (the 1.1.0 npm tarball ships it as `0644`).
@@ -465,14 +440,11 @@ and Intel (`macos-15-intel`) runners in addition to Windows and Linux. Release
 builds produce separate `arm64` and `x64` Mac installers on matching native hosts,
 so staged native dependencies are not accidentally copied from another architecture.
 
-Each artifact bundle includes `candidate-<platform>-<arch>.json` with the exact source SHA, platform/architecture, CI run/attempt, unchanged staged-lock hash, and installer/feed hashes and sizes. The recorded Node version/ABI describes the **build host**, not proof of the packaged runtime. Native runtime, signature, and release qualification are explicitly pending.
+Each artifact bundle includes `candidate-<platform>-<arch>.json` (`desktop/scripts/release-candidate.cjs`) with the exact source SHA, platform/architecture, CI run/attempt, staged-lock hash, and artifact hashes and sizes. The release build job records `qualification: "passed"` (the exact commit passed the full verify matrix), which is what the in-app updater requires; `signatureVerification` and `packagedRuntimeVerification` stay `pending`, and the channel stays `internal`. The recorded Node version/ABI describes the **build host**, not the packaged runtime.
 
-The publication job keeps Windows and both Mac architecture downloads in separate directories.
-Shared filenames such as `builder-debug.yml` must not overwrite each other before
-each platform/architecture manifest is verified. Only installers and provenance manifests
-are published; diagnostic files and update feeds remain internal artifacts.
+The publication job keeps Windows and both Mac architecture downloads in separate directories so shared filenames (e.g. `builder-debug.yml`) cannot overwrite each other before each manifest is verified. It publishes the `.exe`, `.dmg`, macOS update `.zip` and `candidate-*.json` files; blockmaps, `.yml` feeds and diagnostics remain internal artifacts.
 
-**Channel policy:** unsigned or unqualified builds may be distributed as explicitly labeled prereleases, not stable production releases. The candidate manifests retain their build-stage channel and qualification/signature status; publication does not qualify them. Production promotion still requires signature verification (Windows signing; macOS Developer ID signing and notarization), packaged/native and upgrade/restore evidence for every shipped platform, and results tied to these exact artifact hashes. Promote the qualified bytes without rebuilding; a changed artifact invalidates its qualification. There is no automatic stable promotion path while these gates remain open.
+**Channel policy:** unsigned or not fully qualified builds are distributed only as explicitly labeled prereleases, never stable releases. Production promotion requires signature verification (Windows signing; macOS Developer ID signing and notarization), packaged/native and upgrade/restore evidence for every shipped platform, tied to these exact artifact hashes. Promote the qualified bytes without rebuilding; a changed artifact invalidates its qualification. There is no automatic stable promotion path.
 
 ### Windows — Azure Trusted Signing
 Signed automatically **when all signing settings are configured**. If every setting is absent, the workflow may emit an explicitly unsigned internal candidate; partial configuration fails rather than silently falling back to unsigned output. A configured signing build is not itself signature-verification evidence. electron-builder's native `win.azureSignOptions` support installs the `TrustedSigning` PowerShell module on the runner and signs packaged executables — no certificate files or hardware tokens required.
@@ -493,7 +465,7 @@ One-time setup:
 
 The first three authenticate via `azure.identity` `EnvironmentCredential`; the last three are injected as `-c.win.azureSignOptions.*` overrides at build time, so nothing is hardcoded in `electron-builder.yml`.
 
-> SmartScreen reputation for Trusted Signing certs builds over time/downloads; a brand-new certificate profile may still warn on the first few installs even though the publisher is now shown as verified.
+> SmartScreen reputation for Trusted Signing certs builds over time/downloads; a brand-new certificate profile may still warn on the first few installs even though the publisher is shown as verified.
 
 ### Windows — SignPath Foundation (free, open source)
 A **free**, Windows-trusted alternative to Azure Trusted Signing for public open-source projects, via the [SignPath Foundation](https://signpath.org/). The private key never touches CI: the workflow uploads the unsigned `.exe`, SignPath signs it in a managed cloud workflow, and the signed `.exe` is written back into `desktop/release/` **before** the provenance hash is recorded. Both required SignPath secrets must be present; partial configuration fails closed. With no SignPath settings, Windows uses fully configured Azure signing or the explicitly unsigned candidate path. Configuring both signing services fails; pick one.
@@ -519,7 +491,7 @@ One-time setup:
 > The **first** signing request for a new policy may require a one-time manual approval in the SignPath UI; with `wait-for-completion: true` the job blocks until it's approved (or times out). Approve it once and subsequent releases are automatic.
 
 ### macOS — ad-hoc (free, default) or Developer ID + notarization (paid)
-The free default remains an **ad-hoc signature** (`mac.identity: '-'`): valid enough that Apple Silicon no longer reports the download as "damaged", but un-notarized, so Gatekeeper still shows the "unidentified developer" prompt that clearing the quarantine flag (`xattr -dr com.apple.quarantine …`) resolves. This path is **not eligible for production promotion**.
+The free default is an **ad-hoc signature** (`mac.identity: '-'`): Apple Silicon does not report the download as "damaged", but it is un-notarized, so Gatekeeper shows the "unidentified developer" prompt (cleared with `xattr -dr com.apple.quarantine …`). This path is **not eligible for production promotion**.
 
 The workflow also supports **Developer ID signing + Apple notarization**. This
 requires paid Apple Developer Program membership. All five Apple secrets must
@@ -538,59 +510,109 @@ When set, the macOS build overrides the ad-hoc identity with the imported Develo
 
 ## Auto-update
 The desktop uses a **custom GitHub Releases updater** in
-`desktop/update-manager.cjs`, not `electron-updater`. The renderer uses
-`window.desktop.updates`, `ui/src/hooks/use-app-updates.ts`, and
-`ui/src/lib/update-state.ts`. Tests of those contracts do not certify a live
-download, signature, installer, account or native upgrade.
+`desktop/update-manager.cjs`, not `electron-updater` feeds. The renderer uses
+`window.desktop.updates`, `ui/src/hooks/use-app-updates.ts` and
+`ui/src/lib/update-state.ts`; surfaces are the top banner
+(`features/updates/update-banner.tsx`) and **Settings ▸ About ▸ Software
+updates** (`features/updates/software-update-section.tsx`).
 
-**How it flows**
-- Packaged startup and periodic checks discover eligible releases. The app
-  notifies first; downloading and installing require explicit user actions.
-- Source builds also support explicit **Check for updates**, without automatic
-  background checks or installer handoff. An available update opens the release
-  page for guided installation or updating the source checkout. Connection/IPC
-  failures are reported with a retry action rather than silently ignored.
-- GitHub API rate limits fall back to the public release feed for discovery.
-  Feed-only results are guided updates, never automatic installer authorization.
-  Invalid or interrupted responses produce retryable errors.
-- **Windows:** release metadata must identify the exact expected version,
-  platform, architecture, installer and SHA-256. Download bytes must pass this
-  integrity gate before handoff, and OS-valid Authenticode must match a locally
-  pinned signer fingerprint or exact full subject. Missing pins, pending/unqualified manifests or
-  mismatched metadata fail closed; an arbitrary co-published checksum does not
-  establish trust. Before relaunch,
-  the renderer is signalled to preserve work and backend shutdown is coordinated.
-  The shipped trust-pin set is currently empty, so this policy intentionally
-  blocks automatic Windows installer handoff until release trust is configured;
-  a published unqualified prerelease is not sufficient.
-  Packaged `updateTrust` owns `requireAuthenticode`, `signerThumbprints` and
-  `signerSubjects`; a downloaded manifest cannot supply trust pins. The schema-1
-  candidate must match the release version, platform, architecture, artifact
-  name, SHA-256 and byte size, with `qualification: "passed"` and, for signed
-  candidates, `signatureVerification: "passed"`. The current generator's pending
-  qualification state is deliberately insufficient for automatic installation.
-  Release checks validate that manifest before offering automatic installation.
-  Missing trust or qualification is shown in the update banner and Settings;
-  the sole guided action opens the release page without downloading an
-  installer, stopping the backend, or quitting. Installer bytes and signatures
-  are still checked again at download and execution boundaries.
-- **macOS:** release detection/notes and guided download/install remain the
-  supported path, including when signed. There is no promised automatic ZIP,
-  Squirrel, blockmap or differential installation.
-- **Surfaces:** a dismissible top banner (`features/updates/update-banner.tsx`) and a **Settings ▸ About ▸ Software updates** section (`features/updates/software-update-section.tsx`) showing current/available version, a "Check for updates" action, release notes, live progress, and Install.
+**Flow**
+- Packaged apps check shortly after launch and every 4 hours (the Releases list,
+  so prereleases are found). The app notifies first; downloading and installing
+  always need the user's click. Source builds support only an explicit check and
+  open the release page.
+- **In place on Windows and macOS.** A release installs in place when it has the
+  exact artifact for this platform/architecture and its `candidate-<platform>-<arch>.json`
+  manifest with `qualification: "passed"`, and the download matches the
+  manifest's SHA-256 and size (checked after download and again right before
+  install). Then the backend is stopped and:
+  - **Windows:** the NSIS installer (`AI-Project-Studio-<v>-win-<arch>.exe`)
+    runs silently (`/S --force-run`) and relaunches the app.
+  - **macOS:** the zipped bundle (`AI-Project-Studio-<v>-mac-<arch>.zip`) is
+    unpacked with `ditto` *before* anything stops; after the app quits a
+    detached script swaps the `.app`, clears quarantine and relaunches. If the
+    swap fails the previous bundle is restored. The bundle's folder must be
+    writable (Applications usually is); otherwise the update is guided.
+- Anything unverifiable (missing asset or manifest, `pending` qualification,
+  checksum mismatch, rate-limited discovery via the public feed, unwritable
+  macOS bundle) leaves the app running and offers the release page, with the
+  reason in the banner and Settings.
+- Leftover downloads in `<userData>/updates` are deleted on the next start.
 
-**Requirements for updates to resolve**
-- The custom manager's eligible GitHub release assets and trusted per-platform/
-  architecture manifest must agree. Builder-generated `.yml`/`.blockmap`
-  artifacts are not this manager's authentication or qualification boundary.
-- Tag publication creates an explicitly unqualified prerelease, not automatic
-  stable/update approval. Preserve exact artifact hashes on qualified promotion.
-- Offline checks, absent metadata, invalid downloads and installer errors leave
-  the current app running with a non-fatal reported outcome.
+**Trust**
+- `desktop/package.json` `updateTrust` is packaged with the app; a downloaded
+  manifest can never supply trust pins. `requireAuthenticode: false` (current)
+  trusts the release's manifest over HTTPS from this repository plus the exact
+  SHA-256/size. When a signing certificate exists, set
+  `requireAuthenticode: true` and pin `signerThumbprints`/`signerSubjects`;
+  Windows installers then also need a valid Authenticode signature from a
+  pinned signer (`signatureVerification: "passed"` in the manifest).
+- Only `.github/workflows/release.yml`'s build job records
+  `qualification: "passed"` (`RELEASE_QUALIFICATION=passed` →
+  `desktop/scripts/release-candidate.cjs`), and that job runs only after the
+  exact commit passed the verify matrix on all four runners. Local or ad-hoc
+  candidates stay `pending` and never install in place.
+- An app only gains a new trust policy by installing a release that contains
+  it; older installs keep their packaged policy.
 
-**Local testing:** use the deterministic desktop harness for updater contracts.
-Any opt-in real-feed simulation is an external-network check, not native
-installer qualification; do not run it against a live profile as a unit test.
+**Testing:** `node --test desktop/tests/update-manager.test.cjs
+desktop/tests/release-candidate.test.cjs` covers selection, trust, checksum,
+install handoff and fallbacks with injected IO. They do not exercise a live
+download, a real installer or a real bundle swap.
+## Desktop shutdown, restart and force restart
+- **Normal Quit / Restart / Update** stay cooperative: the desktop asks the
+  backend to stop (IPC + HTTP) and proceeds only after it acknowledges cleanup
+  and exits with code 0. Nothing is killed on this path.
+- When that is not confirmed (a hung backend), the **Shutdown not confirmed**
+  dialog keeps its explanation but offers **Force restart** (or **Force quit**
+  for quit) and **Cancel**. An unconfirmed update only ever force-restarts; it
+  never runs the installer afterwards. A hung backend at quit still gets
+  **Force close**, which now ends the owned tree first.
+- **Force restart / Force quit** (`forceTerminate` in `desktop/main.cjs`)
+  bypasses the cooperative gate (`stoppingBackend`/`shutdownAction` cannot
+  block it) and disables crash supervision first. After a native confirmation
+  it ends the backend and every process it started (CLI terminals, warm
+  metasession workers, MCP servers, the studio MCP bridge) plus leftovers from
+  earlier runs; running terminal and unfinished AI work are lost. It re-lists
+  for up to ~5 s, ends survivors individually, records a `force-restart` /
+  `force-quit` entry (killed count, roots, survivors) in
+  `<userData>/logs/desktop-supervisor.log`, then `app.relaunch(); app.exit(0)`
+  (or just exits). Survivors are still named to the user. Entry points: Help ▸
+  **Force Restart…** (main process, works with a frozen renderer), IPC
+  `app:forceRestart` / `app:forceQuit` (trusted sender only;
+  `window.desktop.forceRestart()`), Settings ▸ System & health, the connection
+  banner and the command palette.
+- **Owned-process ledger** (`desktop/process-ledger.cjs`,
+  `desktop/force-restart.cjs`): right after backend start, when it is ready and
+  every 90 s, one bounded async listing (Windows: a hidden `powershell
+  -NoProfile` running `Get-CimInstance Win32_Process … | ConvertTo-Json`;
+  POSIX: `ps -A -o pid=,ppid=,lstart=,args=`) records the backend's descendant
+  tree in `<userData>/owned-processes.json` (`{ pid, ppid, name, createdAt,
+  commandSnippet, launchId }`, written temp + rename, ≤ 400 entries). Entries
+  from earlier launches stay until seen dead; a cooperatively confirmed
+  shutdown forgets its own launch. Listing/ledger failures are logged, never
+  fatal.
+- **Targets and safety:** the current backend and its descendants; ledger
+  entries whose PID **and** creation time still match (PID reuse never
+  matches) plus their descendants; and *orphaned* processes (parent gone or
+  younger than the child) whose command line references
+  `<userData>/runtime/`, this build's `backend/dist/main.js` or its
+  `studio-mcp-server.js`. A child counts as a descendant only if it started
+  after its parent. Never selected: the desktop, its ancestors, its other
+  children (renderer/GPU/utility helpers, the lister) or anything else — your
+  own Copilot/Agency/Claude terminals survive even when they run the studio MCP
+  bridge. Windows ends each root with `%SystemRoot%\System32\taskkill.exe /PID
+  <root> /T /F` (process by process when a tree would reach a protected
+  process); POSIX sends SIGKILL deepest first.
+- **Clean start:** packaged/source launches (not `CW_DESKTOP_DEV`) reap ledger
+  and signature leftovers before resolving the port and spawning the backend,
+  so a hung earlier process cannot hold the port, SQLite databases or CLI
+  locks. Bounded to 6 s (work continues in the background past that); a
+  `startup-reap` entry is logged when something was found.
+- **Testing:** `desktop/tests/process-ledger.test.cjs` (parsing, targeting,
+  ledger, kill commands), `force-restart.test.cjs` (kill → verify → log
+  ordering, reaping budget) and `shutdown.test.cjs` (dialogs, IPC, menu,
+  supervision) use injected IO; no real process is listed or killed.
 
 ## Debugging the desktop app
 - `npm run desktop` prints backend logs prefixed with `[backend]`, including the dynamic API port (`… API listening on http://127.0.0.1:<port>/api`).

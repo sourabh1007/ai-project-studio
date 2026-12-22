@@ -5,7 +5,7 @@ import type {
   SelfHealService,
 } from './self-heal-contract.js';
 
-export interface SelfHealDeps {
+interface SelfHealDeps {
   /** The registered healers, keyed by their `info.id`. */
   healers: Healer[];
 }

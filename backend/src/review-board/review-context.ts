@@ -112,7 +112,7 @@ export interface ReviewContextDeps {
     readonly ReviewLinkedRequirementSource[] | Promise<readonly ReviewLinkedRequirementSource[]>;
 }
 
-export const REVIEW_REQUIREMENT_EXTRACTOR_VERSION = 'v1';
+const REVIEW_REQUIREMENT_EXTRACTOR_VERSION = 'v1';
 
 type LinkedRequirementTarget =
   | { kind: 'github'; host: string; owner: string; repository: string }

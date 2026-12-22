@@ -3,7 +3,7 @@ import type { AgentService } from '../agents/agent-service.js';
 import type { Route } from './http-contract.js';
 import type { ClientOperations } from '../client-operations/client-operations-contract.js';
 
-export interface AgentControllerDeps {
+interface AgentControllerDeps {
   agents: AgentService;
   operations: ClientOperations;
 }

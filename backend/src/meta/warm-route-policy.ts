@@ -48,7 +48,7 @@ export function warmPoolAvailability(input: {
   return result('unavailable', 'No warm pool is running. Restart after checking CLI readiness.');
 }
 
-export interface WarmRoutePolicyDeps {
+interface WarmRoutePolicyDeps {
   settings: Pick<MetaSettings, 'get'>;
   warmProviderId: string | null;
   /** Tool-free workers can honor strict review turns, unlike tool-enabled workers. */
@@ -56,7 +56,7 @@ export interface WarmRoutePolicyDeps {
   canSetModel?: boolean;
 }
 
-export interface ConfiguredWarmRoutePolicyDeps {
+interface ConfiguredWarmRoutePolicyDeps {
   settings: Pick<MetaSettings, 'get'>;
   metaConfig: Pick<MetaConfig, 'warmPool'>;
   copilotConfig: Pick<CopilotConfig, 'executable'>;
@@ -65,7 +65,7 @@ export interface ConfiguredWarmRoutePolicyDeps {
   canSetModel?: boolean;
 }
 
-export interface WarmProviderIdentityDeps {
+interface WarmProviderIdentityDeps {
   warmExecutable: string;
   copilotExecutable: string;
   agencyExecutable: string;

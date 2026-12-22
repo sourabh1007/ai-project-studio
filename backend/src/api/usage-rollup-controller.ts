@@ -6,7 +6,7 @@ import { isProviderExposed } from '../provider/default-provider-selection.js';
 import type { Route } from './http-contract.js';
 import { z } from 'zod';
 
-export interface UsageRollupControllerDeps {
+interface UsageRollupControllerDeps {
   sessions?: UsageSessionReader;
   rollups: UsageRollupService;
   metaUsage: Pick<MetaUsageRepo, 'listRecent'>;

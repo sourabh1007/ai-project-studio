@@ -9,7 +9,7 @@ export interface Transcript {
 }
 
 /** Stateful recorder that folds streaming SessionEvents into a Transcript. */
-export interface TranscriptCapture {
+interface TranscriptCapture {
   record(event: SessionEvent): void;
   result(): Transcript;
 }

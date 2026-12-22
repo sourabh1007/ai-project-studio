@@ -4,7 +4,7 @@
  * main thread was busy (CPU work, synchronous IO) for that long. The caller
  * logs the stall with whatever was in flight, so a freeze names its cause.
  */
-export interface StallDetectorDeps {
+interface StallDetectorDeps {
   now: () => number;
   /** Expected milliseconds between ticks. */
   intervalMs: number;
@@ -13,7 +13,7 @@ export interface StallDetectorDeps {
   onStall: (stall: { blockedMs: number; endedAt: number }) => void;
 }
 
-export interface StallDetector {
+interface StallDetector {
   /** Call every `intervalMs`; reports a stall when this tick ran late. */
   tick(): void;
 }

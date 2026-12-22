@@ -5,7 +5,7 @@ import './console-control-section.css';
 
 const CATEGORY_LABELS: Record<string, string> = {
   context: 'Context', navigation: 'Navigation', files: 'Files and links', sessions: 'Sessions',
-  reviews: 'Reviews', planner: 'Planner', appearance: 'Appearance', metasessions: 'Metasessions',
+  reviews: 'Reviews', planner: 'Task Tracker', appearance: 'Appearance', metasessions: 'Metasessions',
 };
 
 function Switch({ checked, label, disabled, onChange }: {

@@ -7,7 +7,7 @@ import { createFeatureAdapters } from './feature-adapters.js';
 export const EVAL_PROVIDERS = ['copilot', 'agency', 'claude'] as const;
 export type EvalProvider = (typeof EVAL_PROVIDERS)[number];
 
-export interface EvalCliOptions {
+interface EvalCliOptions {
   features: string[];
   provider: EvalProvider | null;
   model: string | null;
@@ -19,7 +19,7 @@ export interface EvalCliOptions {
   timeoutMs: number;
 }
 
-export const EVAL_USAGE = [
+const EVAL_USAGE = [
   'Usage: eval [--feature <id>[,<id>]] [--json] [--out <dir>]',
   '       eval:live --provider copilot|agency|claude [--feature <id>] [--model <id>] [--timeout-ms <n>]',
   '                 [--judge] [--include-agentic] [--require-provider] [--out <dir>]',
@@ -64,7 +64,7 @@ export function parseEvalArgs(argv: readonly string[]): EvalCliOptions {
   return options;
 }
 
-export interface EvalCommandDeps {
+interface EvalCommandDeps {
   datasetsDir: string;
   reportsDir: string;
   print(text: string): void;

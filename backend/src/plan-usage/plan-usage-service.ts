@@ -26,7 +26,7 @@ export interface PlanUsageService {
   refresh(): Promise<PlanUsage | null>;
 }
 
-export interface PlanUsageServiceDeps {
+interface PlanUsageServiceDeps {
   probe: PlanUsageProbe;
   /** Clock, injectable for tests. */
   now: () => Date;

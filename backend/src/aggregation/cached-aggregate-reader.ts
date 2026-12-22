@@ -1,11 +1,11 @@
 import type { AggregateReader } from './aggregation-contract.js';
 
 /** Source of the current usage revision; `null` disables caching for a read. */
-export interface UsageRevisionSource {
+interface UsageRevisionSource {
   current(): number | null;
 }
 
-export interface CachedAggregateReaderDeps {
+interface CachedAggregateReaderDeps {
   reader: AggregateReader;
   revision: UsageRevisionSource;
   /** LRU bound on cached (method, feature) results. */

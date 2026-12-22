@@ -19,7 +19,7 @@ import type { AzurePrTarget } from './azure-pr-comments.js';
 const API_VERSION = '7.1';
 
 /** Azure DevOps reviewer vote value that represents a full approval. */
-export const APPROVED_VOTE = 10;
+const APPROVED_VOTE = 10;
 
 /** The deps an Azure approval gateway needs: auth, identity lookup, and PUT. */
 export interface AzureApprovalDeps {
@@ -58,7 +58,7 @@ export function approvalVoteBody(): unknown {
 }
 
 /** One reviewer entry as returned on an Azure DevOps pull request. */
-export interface AzureReviewerVote {
+interface AzureReviewerVote {
   id: string;
   uniqueName: string | null;
   vote: number;
@@ -171,8 +171,19 @@ export function createAzureApprovalGateway(
     async getRevisions() {
       const token = await authorize();
       const detail = await deps.httpGet(pullDetailUrl(target), token);
+      const body = detail.body as { status?: unknown; targetRefName?: unknown; lastMergeTargetCommit?: { commitId?: unknown } } | null;
+      const targetRef = body?.targetRefName;
+      if (detail.status === 200 && body?.status === 'completed') {
+        // A completed PR is reviewed as merged: its final source head against the target commit it merged into.
+        const headSha = (detail.body as { lastMergeSourceCommit?: { commitId?: unknown } }).lastMergeSourceCommit?.commitId;
+        const baseSha = body.lastMergeTargetCommit?.commitId;
+        if (typeof headSha !== 'string' || !headSha || typeof baseSha !== 'string' || !baseSha ||
+            typeof targetRef !== 'string' || !targetRef.startsWith('refs/heads/') || targetRef.length <= 11) {
+          throw new ProviderError('Could not verify the completed Azure DevOps pull request revisions.');
+        }
+        return { headSha, baseSha, targetBranch: targetRef.slice(11), active: false };
+      }
       const headSha = headFromDetail(detail);
-      const targetRef = (detail.body as { targetRefName?: unknown }).targetRefName;
       if (typeof targetRef !== 'string' || !targetRef.startsWith('refs/heads/') || targetRef.length <= 11) {
         throw new ProviderError('Could not verify the Azure DevOps target branch.');
       }
@@ -184,7 +195,7 @@ export function createAzureApprovalGateway(
       if (refs.status !== 200 || typeof ref?.objectId !== 'string' || !ref.objectId) {
         throw new ProviderError('Could not verify the live Azure DevOps target commit.');
       }
-      return { headSha, baseSha: ref.objectId, targetBranch: targetRef.slice(11) };
+      return { headSha, baseSha: ref.objectId, targetBranch: targetRef.slice(11), active: true };
     },
     async approve(expectedHeadSha): Promise<PrApprovalResult> {
       const token = await authorize();

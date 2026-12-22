@@ -24,7 +24,7 @@ export interface ModelCatalogService {
   observe(models: MetaModelOption[]): void;
 }
 
-export interface ModelCatalogServiceDeps {
+interface ModelCatalogServiceDeps {
   probe: ModelCatalogProbe;
   /** Clock, injectable for tests. */
   now: () => number;

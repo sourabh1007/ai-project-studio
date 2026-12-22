@@ -34,7 +34,7 @@ export type StreamEvent =
   | { type: 'review.board.activity'; activity: ReviewBoardActivity };
 
 /** Stable key for a context-status entry: one live phase per scope target. */
-export function contextStatusKey(scope: string, scopeId: string): string {
+function contextStatusKey(scope: string, scopeId: string): string {
   return `${scope}:${scopeId}`;
 }
 
@@ -382,7 +382,7 @@ export function reviewBoardActivityLines(
   );
 }
 
-export interface SessionLiveTotals {
+interface SessionLiveTotals {
   complete?: false;
   credits: number | null;
   cost: number | null;
@@ -419,7 +419,7 @@ export function sessionLiveTotals(
 }
 
 /** The usage metrics rendered for a single session row. */
-export interface SessionMetrics {
+interface SessionMetrics {
   nanoAiu: number | null;
   inputTokens: number;
   outputTokens: number;

@@ -189,7 +189,7 @@ export interface UsageRollupService {
   feature(featureId: string, granularity: UsageGranularity, window?: UsageWindow): UsageRollup;
 }
 
-export interface UsageRollupServiceDeps {
+interface UsageRollupServiceDeps {
   reader: UsageRollupReader;
 }
 

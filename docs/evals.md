@@ -98,9 +98,7 @@ fails.
 Cases named `known-gap-*` deliberately document current production gaps and
 are expected to fail. Their datasets lower thresholds just enough, and the
 replay suite asserts that exactly these cases fail. If you fix a gap, relabel
-its case and restore the default thresholds. There are no open gaps now:
-`newtask-refine/fenced-plan-revision`, a regression case for a revised plan
-containing a code fence, used to be one.
+its case and restore the default thresholds.
 
 ## Replay vs live
 
@@ -136,6 +134,15 @@ Reports are written to `backend/evals/reports/<timestamp>.{json,md}`.
 `live` input is set, or on the nightly schedule when the `EVALS_LIVE_NIGHTLY`
 secret is set. It fails closed without `EVALS_COPILOT_TOKEN` or
 `EVALS_ANTHROPIC_API_KEY`. Agency is Microsoft-internal, so run it locally.
+
+## Prompt contract snapshots
+
+Separately from evals, each AI feature has a `*.prompt-contract.test.ts` that
+renders its production prompts (default and adversarial inputs) and compares
+them with file snapshots in `<module>/__prompt-goldens__/*.md`
+(`toMatchFileSnapshot`). A prompt change fails these tests until you review the
+rendered diff and update the snapshot (`npx vitest run -u <test file>` from
+`backend/`). Never hand-edit a golden to make a test pass.
 
 ## Adding a case
 

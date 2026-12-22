@@ -1,57 +1,54 @@
 # Feature guide
 
-Task-focused guides for everything you can do in AI Project Studio. Each page
-explains **what the feature is**, **where to find it in the app**, and **how to
-use it step by step**.
-
-**Provider readiness:** interactive support does not imply support for every
-agent, AI planner or headless surface. Agency is currently **interactive-only
-for IDE-launched AI automation** because native MCP overlays cannot be safely
-isolated. For metasessions choose Copilot, or Claude with a safe/nonmanaged
-profile and supported API/cloud credentials; readiness/policy checks still
-apply. Plain task organization and non-AI checks do not themselves need an AI
-turn. See [provider safety](../adding-a-provider.md#headless-tool-isolation).
+Task-focused guides: what each feature is, where to find it in the app, and how
+to use it.
 
 | Guide | What it covers |
 | --- | --- |
-| [Feature categories](feature-categories.md) | How work is organized: Repository → Feature → Group → Session. |
-| [Planner](planner.md) | Dated tasks/backlog, remote imports, exports, AI summaries, and recoverable workspace launches. |
-| [Sessions](sessions.md) | Starting and running AI CLI sessions in the embedded terminal, summaries, and importing history. |
-| [Skills](skills.md) | Reusable instruction blocks tagged onto features/sessions and auto-seeded into prompts. |
-| [PR reviews](pr-reviews.md) | Open Pull Request: Review Board summary, change graph, perspectives, comments and approval. |
-| [New Task](new-task.md) | Attach the New Task agent: plan a change, implement it with a parallel agent team, and open a PR. |
-| [Bug Bash](bug-bash.md) | Attach the Bug Bash agent: generate edge-case test scenarios, run them across a parallel tester team, and report what breaks. |
-| [Monitors & Automations](automations.md) | Background monitors that run checks on an interval, evaluate conditions, and fire actions or tracked subagents. |
-| [MCP servers](mcp-servers.md) | Source-scoped configuration, read-only provenance, and supported tool inspection. |
-| [Console control](console-control.md) | Let AI consoles drive the IDE (open files and previews, switch pages, start reviews) with per-capability switches, approvals, Ctrl+Click links and saved answers to CLI setup questions. |
-| [Usage & cost](usage-and-cost.md) | Live credit/token/cost meters, feature dashboards, and IDE AI attribution. |
+| [Feature categories](feature-categories.md) | How work is organized: repository → feature → subcategory → session, plus agent tabs. |
+| [Sessions](sessions.md) | Running an AI CLI in the embedded terminal, bootstrap context, summaries, history import. |
+| [Task Tracker](task-tracker.md) | Dated tasks/backlog, remote imports, exports, AI summaries, launches, automatic work tracking and opt-in Teams meeting involvement (Agency). |
+| [Skills](skills.md) | Reusable instruction skills tagged onto features/sessions, and Shared Context. |
+| [PR reviews](pr-reviews.md) | Open Pull Request, the Review Board, change graph, comments and approval. |
+| [New Task](new-task.md) | The New Task agent: plan a change, implement it with an agent team, open a PR. |
+| [Bug Bash](bug-bash.md) | The Bug Bash agent: generate edge-case scenarios, run them across testers, report findings. |
+| [Monitors & Automations](automations.md) | Background checks, conditions and actions, plus tracked subagents. |
+| [MCP servers](mcp-servers.md) | Per-provider MCP configuration, capability-gated edits and tool inspection. |
+| [Console control](console-control.md) | Letting AI consoles drive the IDE, approvals, Ctrl+Click links and CLI setup answers. |
+| [Usage & cost](usage-and-cost.md) | AIC/token/time meters, feature dashboards, the Usage view and IDE AI attribution. |
+
+## AI provider readiness
+
+AI features (summaries, Task Tracker AI, agents, AI monitors, Review Board) run as
+headless **metasessions** on the active CLI: Copilot, Agency (Microsoft internal
+only) or Claude Code. Automated runs follow `mcp.headlessPolicies` (defaults:
+Copilot `isolated`, Agency and Claude `native`); an `isolated` policy can refuse
+a launch it cannot verify. Installing or signing in to a CLI does not bypass
+these checks. Plain organization, imports and non-AI checks need no AI turn. See
+[headless execution policy](../adding-a-provider.md#headless-tool-isolation).
 
 ## The app at a glance
 
-The window has an **activity bar** on the far left with these destinations:
+The **activity bar** on the left has eight destinations:
 
-| Icon | View | Guide |
+| Activity bar item | View | Guide |
 | --- | --- | --- |
-| Files | **Explorer** (Workspace) | [Feature categories](feature-categories.md), [Sessions](sessions.md) |
-| Planner | **Planner** | [Planner](planner.md) |
-| Skills | **Skills** | [Skills](skills.md) |
-| MCP | **MCP Servers** | [MCP servers](mcp-servers.md) |
-| Monitors | **Monitors** (Automations) | [Monitors & Automations](automations.md) |
-| Usage | **Usage** | [Usage & cost](usage-and-cost.md) |
-| Agents | **Agents** | [../agents.md](../agents.md), [New Task](new-task.md) |
-| Settings | **Settings** | see [development.md](../development.md) |
+| Explorer | Workspace (Explorer tree + editor tabs) | [Feature categories](feature-categories.md), [Sessions](sessions.md) |
+| Task Tracker | Task Tracker | [Task Tracker](task-tracker.md) |
+| Skills | Skills | [Skills](skills.md) |
+| MCP Servers | MCP Servers | [MCP servers](mcp-servers.md) |
+| Monitors | Monitors (automations) | [Monitors & Automations](automations.md) |
+| Usage | Usage | [Usage & cost](usage-and-cost.md) |
+| Agents | Agents catalog: prompts, settings and average credits per run | [Agents](../agents.md) |
+| Settings | Settings | [Console control](console-control.md), [development](../development.md) |
 
-The **Agents** view is a catalog of every installed agent (Review Board, New
-Task, Bug Bash) with its prompts, settings, and average credits per run.
-There are **eight** top-level views. **Repository Insights** is discoverable in
-repository workspace/dashboard surfaces; **Shared Context** panels live in
-repository/feature surfaces alongside reusable [skills](skills.md#shared-context).
-Neither is a ninth activity-bar destination.
+The bottom of the activity bar holds the account button, **Choose active CLI**
+and the theme toggle. Repository dashboards and Shared Context panels open
+inside the workspace or Settings; they are not separate activity-bar views.
 
-The bottom **status bar** always shows the active view, active session count, and
-live **IDE AI**, **AIC**, and token totals. A theme toggle (sun/moon) sits at the
-bottom of the activity bar.
+The **status bar** shows the active view, active sessions, background activity,
+resource status, the metasession model, plan quota (when the provider reports
+it), **IDE AI** credits and the theme mode.
 
-For the technical UI reference (what components are mounted where) see
-[../ui-guide.md](../ui-guide.md). For how the pieces fit together see
-[../architecture.md](../architecture.md).
+Technical references: [UI guide](../ui-guide.md) (what is mounted where) and
+[architecture](../architecture.md).

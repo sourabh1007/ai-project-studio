@@ -9,9 +9,9 @@ export interface GitRunResult {
 }
 
 /** Runs a `git` command (args already include any `-C <repo>`). */
-export type GitWorktreeRunner = (args: string[]) => Promise<GitRunResult>;
+type GitWorktreeRunner = (args: string[]) => Promise<GitRunResult>;
 
-export interface PrWorktreeProvisionerDeps {
+interface PrWorktreeProvisionerDeps {
   git: GitWorktreeRunner;
   /** Whether a directory already exists on disk. */
   pathExists: (path: string) => boolean;
@@ -29,7 +29,7 @@ export interface PrWorktreeProvisionerDeps {
 }
 
 /** The result of the best-effort favourite step, surfaced in status + errors. */
-export interface FavouriteBranchOutcome {
+interface FavouriteBranchOutcome {
   ok: boolean;
   message: string;
 }
@@ -45,7 +45,7 @@ export interface ProvisionStatus {
 /** Notified as the checkout advances so the UI can show real-time progress. */
 export type ProvisionStatusListener = (status: ProvisionStatus) => void;
 
-export interface ProvisionPrWorktreeInput {
+interface ProvisionPrWorktreeInput {
   /** The repository's primary local checkout (has `origin` configured). */
   repoLocalPath: string;
   provider: RepoProvider;

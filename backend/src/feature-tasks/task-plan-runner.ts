@@ -8,7 +8,7 @@ import type { FeatureTasksRepo } from './feature-tasks-repo-port.js';
 import { buildTaskPlanPrompt } from './task-plan-prompt-builder.js';
 import { parseTaskPlan } from './task-plan-parser.js';
 
-export interface TaskPlanRunnerDeps {
+interface TaskPlanRunnerDeps {
   meta: MetaRunner;
   features: FeatureService;
   repo: FeatureTasksRepo;

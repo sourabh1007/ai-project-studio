@@ -1,7 +1,7 @@
 import type { AgentDefinition } from './agent-contract.js';
 
 /** Dependencies for the Bug Bash agent definition. */
-export interface BugBashAgentDeps {
+interface BugBashAgentDeps {
   /**
    * True when the feature has a repository the agent can read to design and run
    * scenarios. Wired in `main.ts` to the feature's repo lookup, so the

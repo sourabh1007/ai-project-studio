@@ -77,7 +77,7 @@ export function guardSink(
   };
 }
 
-export interface LoggerOptions {
+interface LoggerOptions {
   onSinkFailure?: LogSinkFailureReporter;
 }
 

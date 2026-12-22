@@ -2,7 +2,7 @@ import { ValidationError } from '../kernel/error-types.js';
 import type { FileAction, HunkAction, WorkingChangesService } from '../working-changes/working-changes-contract.js';
 import type { Route } from './http-contract.js';
 
-export interface WorkingChangesControllerDeps {
+interface WorkingChangesControllerDeps {
   workingChanges: WorkingChangesService;
 }
 

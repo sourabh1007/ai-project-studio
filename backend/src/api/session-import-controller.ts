@@ -8,7 +8,7 @@ const importSessionSchema = z.object({
   externalId: z.string().min(1),
 });
 
-export interface SessionImportControllerDeps {
+interface SessionImportControllerDeps {
   imports: SessionImportService;
 }
 

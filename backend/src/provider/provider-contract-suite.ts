@@ -14,21 +14,21 @@ import type { HeadlessMcpPolicy, IAIProvider, InteractiveCommand, ModelInfo, Ses
 import type { ProcessHandle, ProcessSpawner, SpawnRequest } from './process-kernel/process-spawner.js';
 import { createProviderRegistry } from './provider-registry.js';
 
-export const CONTRACT_PLATFORMS = ['win32', 'darwin', 'linux'] as const;
+const CONTRACT_PLATFORMS = ['win32', 'darwin', 'linux'] as const;
 export type ContractPlatform = (typeof CONTRACT_PLATFORMS)[number];
 
 /** Planted in every credential env var the adapter declares; must never reach argv or logs. */
-export const CONTRACT_SECRET = 'cw-contract-secret-7d41e2b9';
+const CONTRACT_SECRET = 'cw-contract-secret-7d41e2b9';
 export const CONTRACT_SESSION_ID = '3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b';
 export const CONTRACT_FEATURE_ID = 'feature-contract';
-export const CONTRACT_MCP_SERVERS: readonly string[] = ['corp-search', 'plugin:tracker'];
-export const CONTRACT_EFFORT_ARGS: readonly string[] = ['--reasoning-effort', 'none'];
-export const CONTRACT_PATH: Readonly<Record<ContractPlatform, string>> = {
+const CONTRACT_MCP_SERVERS: readonly string[] = ['corp-search', 'plugin:tracker'];
+const CONTRACT_EFFORT_ARGS: readonly string[] = ['--reasoning-effort', 'none'];
+const CONTRACT_PATH: Readonly<Record<ContractPlatform, string>> = {
   win32: 'C:\\Windows\\System32;C:\\tools',
   darwin: '/usr/bin:/opt/homebrew/bin',
   linux: '/usr/bin:/usr/local/bin',
 };
-export const CONTRACT_HOME: Readonly<Record<ContractPlatform, string>> = {
+const CONTRACT_HOME: Readonly<Record<ContractPlatform, string>> = {
   win32: 'C:\\Users\\dev',
   darwin: '/Users/dev',
   linux: '/home/dev',

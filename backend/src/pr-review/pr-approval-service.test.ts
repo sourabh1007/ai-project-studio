@@ -131,6 +131,14 @@ describe('createPrApprovalService', () => {
     gateway.getRevisions = async () => ({ headSha: 'reviewed-head', baseSha: 'base', targetBranch: 'main' });
     await expect(service.approve('f1', 'reviewed-head', 'graph-revision', 'run', 3)).resolves.toMatchObject({ approved: true });
   });
+  it('reports a completed pull request as reviewable but not approvable', async () => {
+    const { service, current, gateway } = withRun();
+    current.reviewBoardRun!.context.baseSha = 'base';
+    gateway.getRevisions = async () => ({ headSha: 'reviewed-head', baseSha: 'base', targetBranch: 'main', active: false });
+    expect(await service.status!('f1')).toMatchObject({
+      canApprove: false, reason: 'This pull request is no longer active, so it cannot be approved.',
+    });
+  });
   it('pins approval to the selected run and assessment revision', async () => {
     const { service, gateway } = withRun();
     await expect(service.approve('f1', 'reviewed-head', 'graph-revision')).rejects.toThrow('run or assessment');

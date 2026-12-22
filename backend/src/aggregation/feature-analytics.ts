@@ -34,7 +34,7 @@ export interface FeatureAnalyticsService {
   workspaceStats(): WorkspaceStats;
 }
 
-export interface FeatureAnalyticsDeps {
+interface FeatureAnalyticsDeps {
   reader: AggregateReader;
   sessions: SessionLister;
   groups: GroupLister;

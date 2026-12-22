@@ -23,7 +23,7 @@ const moveNodeSchema = z.object({
   targetIndex: z.number().int().min(0),
 });
 
-export interface FeatureTreeControllerDeps {
+interface FeatureTreeControllerDeps {
   tree: FeatureTreeService;
 }
 
