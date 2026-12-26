@@ -15,6 +15,12 @@ interface ProviderControllerDeps {
   /** Reports the default provider and each provider's install state. */
   bootstrapInfo: () => ProviderBootstrapInfo;
   /**
+   * Resolves once CLI discovery has asynchronously probed every candidate path,
+   * so the synchronous install checks behind ootstrapInfo never scan the
+   * filesystem on the request thread.
+   */
+  discoveryReady?: () => Promise<void>;
+  /**
    * Legacy identity display only. It does not authorize provider access.
    */
   microsoftSignedIn: () => boolean;
@@ -70,7 +76,8 @@ export function createProviderRoutes(deps: ProviderControllerDeps): Route[] {
     {
       method: 'get',
       path: '/providers',
-      handler: () => {
+      handler: async () => {
+        await deps.discoveryReady?.();
         const installState = new Map(
           deps.bootstrapInfo().providers.map((p) => [p.id, p]),
         );
@@ -93,7 +100,10 @@ export function createProviderRoutes(deps: ProviderControllerDeps): Route[] {
     {
       method: 'get',
       path: '/providers/bootstrap',
-      handler: () => ({ status: 200, body: bootstrap() }),
+      handler: async () => {
+        await deps.discoveryReady?.();
+        return { status: 200, body: bootstrap() };
+      },
     },
     {
       method: 'post',

@@ -8,7 +8,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
   type DragEvent,
   type ReactNode,
@@ -18,6 +17,7 @@ import { SessionPermissionIcon, TerminalPermissions } from '../../components/ter
 import { reviewBoardRunStore } from '../review-board-page/review-board-run-store.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { usePersistentState } from '../../hooks/use-persistent-state.js';
+import { useJustExpanded } from '../../hooks/use-just-expanded.js';
 import { withOperationKey } from '../../lib/operation-keys.js';
 import type { LiveState } from '../../lib/stream.js';
 import { LiveStoreProvider, pickEntries, shallowEqual, useLiveSelector } from '../../lib/live-store.js';
@@ -92,6 +92,7 @@ import {
   ExplorerRevealContext,
   FeatureTree,
   NodeDragStoreProvider,
+  useFeatureTreeIndex,
   useNodeDragStore,
 } from './feature-tree.js';
 import { GroupPrPicker, type PickedPull } from './group-pr-picker.js';
@@ -99,7 +100,7 @@ import { RepoPicker } from './repo-picker.js';
 import { PrReviewPicker } from './pr-review-picker.js';
 import { bulkReviewName } from './bulk-pr-checkout.js';
 import { prImportStore } from '../../lib/pr-import-store.js';
-import { featureDeletionStore } from '../../lib/feature-deletion-store.js';
+import { featureDeletionStore, useFeatureDeletionJob } from '../../lib/feature-deletion-store.js';
 import { usePrImportEvents } from '../../hooks/use-pr-imports.js';
 import { PrImportStatus } from './pr-import-status.js';
 import { GithubStatusBadge } from '../github/github-status.js';
@@ -666,13 +667,14 @@ function FeatureNode({
   const nodeAutomation = useAutomationReadiness();
   const usageContext = useContext(UsageSummaryContext);
   const summary = usageContext?.snapshot?.features[feature.id];
-  const deletion = useSyncExternalStore(featureDeletionStore.subscribe, featureDeletionStore.getSnapshot)
-    .find((job) => job.id === feature.id);
+  // Only this feature's job: other features' deletion progress must not re-render this row.
+  const deletion = useFeatureDeletionJob(feature.id);
   const deleting = deletion?.status === 'queued' || deletion?.status === 'running';
   const [expanded, setExpanded] = usePersistentState(
     `explorer.feature.${feature.id}.expanded`,
     false,
   );
+  const revealing = useJustExpanded(expanded);
   const reveal = useContext(ExplorerRevealContext);
   useEffect(() => {
     if (reveal?.featureIds.includes(feature.id)) setExpanded(true);
@@ -1217,7 +1219,7 @@ function FeatureNode({
       )}
 
       {expanded && (
-        <div className="tree-children">
+        <div className={`tree-children${revealing ? ' is-revealing' : ''}`}>
           <AttachedAgents
             feature={feature}
             expanded={expanded}
@@ -1575,6 +1577,7 @@ function RepoNode({
     `explorer.repo.${repoId ?? 'none'}.expanded`,
     defaultExpanded,
   );
+  const revealing = useJustExpanded(expanded);
   const reveal = useContext(ExplorerRevealContext);
   useEffect(() => {
     if (reveal && reveal.repoId === repoId) setExpanded(true);
@@ -1590,43 +1593,8 @@ function RepoNode({
   const canAcceptDrop =
     draggingFeature !== null && (draggingFeature.repoId ?? null) !== repoId;
 
-  // Nest PR-review features (opened from within a feature) under their parent.
-  // Features whose parent is missing from this group fall back to top level so
-  // a dangling parent (e.g. the parent was deleted) never hides them.
-  const featureIds = new Set(features.map((f) => f.id));
-  const childrenByParent = new Map<string, Feature[]>();
-  for (const f of features) {
-    const parentId = f.parentFeatureId ?? null;
-    if (parentId && featureIds.has(parentId)) {
-      const siblings = childrenByParent.get(parentId) ?? [];
-      siblings.push(f);
-      childrenByParent.set(parentId, siblings);
-    }
-  }
-  // Features placed inside a subcategory folder render within that folder (via
-  // renderGroupFeatures), not at the repository top level.
-  const membersByGroup = new Map<string, Feature[]>();
-  for (const f of features) {
-    const groupId = f.parentGroupId ?? null;
-    if (groupId) {
-      const members = membersByGroup.get(groupId) ?? [];
-      members.push(f);
-      membersByGroup.set(groupId, members);
-    }
-  }
-  const orderMembers = (members: Feature[]): Feature[] =>
-    [...members].sort(
-      (l, r) =>
-        (l.orderIndex ?? 0) - (r.orderIndex ?? 0) ||
-        l.createdAt.localeCompare(r.createdAt),
-    );
-  const topFeatures = features.filter((f) => {
-    if (f.parentGroupId) {
-      return false;
-    }
-    const parentId = f.parentFeatureId ?? null;
-    return !parentId || !featureIds.has(parentId);
-  });
+  // Nesting by parent feature and folder; rebuilt only when this repo's feature list changes.
+  const { childrenByParent, membersByGroup, topFeatures } = useFeatureTreeIndex(features);
 
   const renderFeatureNode = (feature: Feature): ReactNode => (
     <FeatureNode
@@ -1655,10 +1623,7 @@ function RepoNode({
       onMoveNode={onMoveNode}
       childFeatures={childrenByParent.get(feature.id) ?? []}
       renderChildFeature={renderFeatureNode}
-      renderGroupFeatures={(groupId) => {
-        const members = membersByGroup.get(groupId);
-        return members ? orderMembers(members).map(renderFeatureNode) : null;
-      }}
+      renderGroupFeatures={(groupId) => membersByGroup.get(groupId)?.map(renderFeatureNode) ?? null}
       onCreateFeatureInGroup={onCreateFeatureInGroup}
     />
   );
@@ -1869,7 +1834,7 @@ function RepoNode({
       )}
 
       {expanded && (
-        <div className="tree-children repo-children">
+        <div className={`tree-children repo-children${revealing ? ' is-revealing' : ''}`}>
           {topFeatures.length === 0 && (
             <EmptyState message="No features yet." />
           )}
@@ -1909,6 +1874,8 @@ function RepoNode({
  * its own slice of the stream changes. An explicit live snapshot (tests)
  * replaces the shared store for the whole tree.
  */
+const NO_FEATURES: Feature[] = [];
+
 export function Explorer({ live, ...props }: { live?: LiveState } & Parameters<typeof ExplorerTree>[0]) {
   return <LiveStoreProvider live={live}><ExplorerTree {...props} /></LiveStoreProvider>;
 }
@@ -2347,8 +2314,19 @@ function ExplorerTree({
     features.reload();
   }
 
-  const allFeatures = features.data ?? [];
-  const repoList = repos.data ?? [];
+  const allFeatures = useMemo(() => features.data ?? [], [features.data]);
+  const repoList = useMemo(() => repos.data ?? [], [repos.data]);
+  // Stable per-repository feature lists so RepoNode's tree index is not rebuilt every render.
+  const featuresByRepo = useMemo(() => {
+    const byRepo = new Map<string, Feature[]>();
+    for (const feature of allFeatures) {
+      if (!feature.repoId) continue;
+      const members = byRepo.get(feature.repoId) ?? [];
+      members.push(feature);
+      byRepo.set(feature.repoId, members);
+    }
+    return byRepo;
+  }, [allFeatures]);
   const repoIds = repoList.map((repo) => repo.id).join(',');
 
   // A "Bulk PR Review" parent owns a set of PR features but has no worktree or
@@ -2466,9 +2444,9 @@ function ExplorerTree({
   const startReview = (repo: Repository, parentFeatureId: string | null = null, parentGroupId: string | null = null) =>
     setReviewRepo({ repo, parentFeatureId, parentGroupId });
   const endFeatureDrag = () => setDraggingFeature(null);
-  const orphanFeatures = allFeatures.filter(
+  const orphanFeatures = useMemo(() => allFeatures.filter(
     (f) => !f.repoId || !repoList.some((r) => r.id === f.repoId),
-  );
+  ), [allFeatures, repoList]);
 
   return (
     <UsageSummaryContext.Provider value={{
@@ -2479,7 +2457,7 @@ function ExplorerTree({
       },
     }}>
     <ExplorerRevealContext.Provider value={reveal}>
-    <div className="explorer" ref={explorerRef}>
+    <div className="explorer" ref={explorerRef} role="complementary" aria-label="Explorer">
       <div className="explorer-header">
         <span className="explorer-title">Explorer</span>
         <div className="explorer-header-actions">
@@ -2508,7 +2486,7 @@ function ExplorerTree({
         </div>
       </div>
       {locateNotice && <p className={locateNotice.type === 'success' ? 'sr-only' : 'explorer-locate-notice'}
-        role="status">{locateNotice.message}</p>}
+        role={locateNotice.type === 'error' ? 'alert' : 'status'}>{locateNotice.message}</p>}
 
       {addingRepo && (
         <RepoPicker
@@ -2715,7 +2693,7 @@ function ExplorerTree({
             key={repo.id}
             repo={repo}
             repositoryContext={contextFor(repo)}
-            features={allFeatures.filter((f) => f.repoId === repo.id)}
+            features={featuresByRepo.get(repo.id) ?? NO_FEATURES}
             defaultExpanded
             activeSessionId={activeSessionId}
             names={names}

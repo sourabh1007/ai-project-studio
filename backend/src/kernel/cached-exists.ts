@@ -19,6 +19,12 @@ interface TtlMemo<T> {
   (key: string): T;
   /** Forget every result, e.g. right after a CLI was installed. */
   clear(): void;
+  /**
+   * Computes never-seen keys asynchronously (via evalidate) so later
+   * synchronous reads hit the cache. Fresh keys are skipped and stale ones are
+   * only revalidated in the background, so a warm cache resolves immediately.
+   */
+  prewarm(keys: Iterable<string>): Promise<void>;
 }
 
 /**
@@ -35,6 +41,7 @@ export function createTtlMemo<T>(compute: (key: string) => T, deps: TtlMemoDeps,
   const limit = deps.maxEntries ?? 5_000;
   const entries = new Map<string, { value: T; at: number }>();
   const refreshing = new Set<string>();
+  const warming = new Map<string, Promise<void>>();
   const store = (key: string, value: T, at: number) => {
     entries.delete(key);
     entries.set(key, { value, at });
@@ -59,6 +66,21 @@ export function createTtlMemo<T>(compute: (key: string) => T, deps: TtlMemoDeps,
     return value;
   }) as TtlMemo<T>;
   read.clear = () => entries.clear();
+  read.prewarm = async (keys) => {
+    const pending: Promise<void>[] = [];
+    for (const key of new Set(keys)) {
+      if (entries.has(key)) { if (revalidate) read(key); continue; }
+      let warm = warming.get(key);
+      if (!warm) {
+        const probe = revalidate ? revalidate(key) : Promise.resolve().then(() => compute(key));
+        warm = probe.then((value) => { if (!entries.has(key)) store(key, value, deps.now()); }, () => undefined)
+          .finally(() => warming.delete(key));
+        warming.set(key, warm);
+      }
+      pending.push(warm);
+    }
+    await Promise.all(pending);
+  };
   return read;
 }
 

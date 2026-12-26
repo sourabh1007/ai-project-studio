@@ -10,6 +10,8 @@ interface ErrorBoundaryProps {
   /** Human label used in the default fallback (e.g. "PR Review"). */
   label?: string;
   reloadPage?: () => void;
+  /** Called once per caught error, after it has been logged. */
+  onError?: (error: Error) => void;
 }
 
 interface ErrorBoundaryState {
@@ -43,6 +45,7 @@ export class ErrorBoundary extends Component<
       detail: `${this.props.label ?? 'App'}${info.componentStack ? `\n${info.componentStack.trim().slice(0, 1_500)}` : ''}`,
       ...(thrown.stack ? { stack: thrown.stack } : {}),
     });
+    this.props.onError?.(error);
   }
 
   reset = (): void => {

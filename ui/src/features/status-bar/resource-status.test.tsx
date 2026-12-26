@@ -67,9 +67,9 @@ describe('compact resource indicator', () => {
     processes.current = { status: 'ready', sampledAt: 1000, cpuPercent: null, memoryBytes: 4e9 };
     const view = render(<ResourceStatus connection={connection} />);
     const bar = () => view.container.querySelector('.resource-usage-track span') as HTMLElement;
-    expect(bar().style.width).toBe('25%');
+    expect(bar().style.transform).toBe('scaleX(0.25)');
     view.rerender(<ResourceStatus connection={{ ...connection, resources: { ...connection.resources!, totalMemoryBytes: null } }} />);
-    expect(bar().style.width).toBe('0%');
+    expect(bar().style.transform).toBe('scaleX(0)');
     fireEvent.click(screen.getByRole('button', { name: 'App resource usage' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();

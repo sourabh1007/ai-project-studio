@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import type { ApiClient } from '../../lib/api.js';
@@ -174,17 +174,71 @@ it('reports an unreachable health client and an unknown platform when embedded',
 });
 
 it('polls while visible and skips polls while the window is hidden', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const api = makeApi();
-  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
   try {
-    renderSection(api, { pollMs: 20 });
+    renderSection(api, { pollMs: 15_000 });
     await screen.findByText('All systems operational');
     const loads = (api.getSystemHealth as ReturnType<typeof vi.fn>).mock.calls.length;
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(api.getSystemHealth).toHaveBeenCalledTimes(loads);
-    hidden.mockReturnValue(false);
+    visibility.mockReturnValue('visible');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
     await waitFor(() => expect((api.getSystemHealth as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(loads));
   } finally {
-    hidden.mockRestore();
+    visibility.mockRestore();
+    vi.useRealTimers();
   }
+});
+
+it('shares one health check between consumers and pings the remaining endpoints one at a time', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let active = 0;
+  let peak = 0;
+  const track = <T,>(value: T) => vi.fn(async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await Promise.resolve();
+    active -= 1;
+    return value;
+  });
+  const api = makeApi({
+    getSystemHealth: track(report()),
+    checkHealth: track({ status: 'ok', uptimeMs: 1 }),
+    getConfig: track({ current: {}, schema: {}, namespaces: [] }),
+    getProviderBootstrap: track({ defaultProvider: 'copilot', providers: [] }),
+    getAgencyStatus: track({ installed: true }),
+  } as unknown as Partial<ApiClient>);
+  const requests = () => Object.values(api).reduce((sum, fn) => sum + (fn as ReturnType<typeof vi.fn>).mock.calls.length, 0);
+  try {
+    render(
+      <ApiProvider value={api as ApiClient}>
+        <HealthSection pollMs={15_000} />
+        <HealthSection pollMs={15_000} embedded />
+      </ApiProvider>,
+    );
+    await waitFor(() => expect(screen.getAllByText('All systems operational')).toHaveLength(2));
+    // Two consumers, one check: system + liveness in parallel, then config/bootstrap/agency sequentially.
+    expect(api.getSystemHealth).toHaveBeenCalledTimes(1);
+    expect(requests()).toBe(5);
+    expect(peak).toBe(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    await waitFor(() => expect(requests()).toBe(10));
+    expect(api.getSystemHealth).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('reuses a fresh shared check for a newly mounted consumer and forces a new one on Refresh', async () => {
+  const api = makeApi();
+  const first = renderSection(api);
+  await screen.findByText('All systems operational');
+  first.unmount();
+  renderSection(api);
+  await screen.findByText('All systems operational');
+  expect(api.getSystemHealth).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
+  await waitFor(() => expect(api.getSystemHealth).toHaveBeenCalledTimes(2));
 });

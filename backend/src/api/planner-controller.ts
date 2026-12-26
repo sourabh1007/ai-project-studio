@@ -34,6 +34,13 @@ const updateTaskSchema = z.object({
   backloggedAt: z.string().nullable().optional(),
 });
 
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const listQuerySchema = z.object({
+  from: isoDay.optional(),
+  to: isoDay.optional(),
+  limit: z.coerce.number().int().min(1).optional(),
+});
+
 interface PlannerControllerDeps {
   planner: PlannerService;
 }
@@ -44,7 +51,11 @@ export function createPlannerRoutes(deps: PlannerControllerDeps): Route[] {
     {
       method: 'get',
       path: '/planner/tasks',
-      handler: () => ({ status: 200, body: deps.planner.list() }),
+      handler: (req) => {
+        // Optional, backward-compatible bounds; without them the newest tasks up to the configured cap are returned.
+        const range = parseInput(listQuerySchema, req.query);
+        return { status: 200, body: deps.planner.list(range) };
+      },
     },
     {
       method: 'post',

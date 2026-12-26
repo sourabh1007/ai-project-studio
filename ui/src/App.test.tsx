@@ -81,7 +81,7 @@ vi.mock('./features/settings/settings-view.js', () => ({
   SettingsView: ({ capacityRequest }: { capacityRequest?: number }) => <><div>Settings panel</div>{capacityRequest !== undefined && <span>Capacity settings requested</span>}</>,
 }));
 vi.mock('./features/skills/skills-manager.js', () => ({
-  SkillsManager: () => <div>Skills panel</div>,
+  SkillsManager: () => <><h1>Skills heading</h1><div>Skills panel</div></>,
 }));
 vi.mock('./features/mcp/mcp-manager.js', () => ({
   McpManager: () => <div>MCP panel</div>,
@@ -339,12 +339,26 @@ describe('App workspace tab persistence', () => {
     expect(screen.getByText('Live interrupted')).toBeInTheDocument();
   });
 
+  it('moves focus to the new view heading and stops entrance animations after the first load', async () => {
+    const { container } = renderApp();
+    await findControl('Open session tab');
+    const workspace = container.querySelector('[data-view="workspace"]')!;
+    expect(workspace).toHaveClass('is-fresh');
+    await waitFor(() => expect(workspace).not.toHaveClass('is-fresh'), { timeout: 3_000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Skills' }));
+    const heading = await screen.findByRole('heading', { name: 'Skills heading' }, LAZY_VIEW_TIMEOUT);
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(heading).toHaveClass('view-heading');
+    expect(heading).toHaveAttribute('tabindex', '-1');
+  });
+
   it('keeps activity in the status bar without a top loading strip', async () => {
     vi.mocked(useActivity).mockReturnValue({ pending: 3, error: null, label: 'Refreshing workspace' });
     const { container } = renderApp();
     await findControl('Open session tab');
     expect(container.querySelector('.top-loading-bar')).toBeNull();
-    expect(screen.getByText('Refreshing workspace')).toBeVisible();
+    // Busy is debounced (shown after 300ms) so fast work never flickers.
+    expect(await screen.findByText('Refreshing workspace')).toBeVisible();
   });
 
   it('keeps open tabs and the active tab across top-level navigation', async () => {

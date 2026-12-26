@@ -8,7 +8,7 @@ import type {
 } from './planner-summary-contract.js';
 import { buildPlannerSummaryPrompt, defaultSummaryGuidance } from './planner-summary-prompt.js';
 import { finalizeSummary } from './planner-summary-response.js';
-import { scopeRange, tasksInScope } from './planner-summary-range.js';
+import { scopeBounds, scopeRange, tasksInScope } from './planner-summary-range.js';
 
 interface PlannerSummaryRunnerDeps {
   planner: Pick<PlannerService, 'list'>;
@@ -41,7 +41,7 @@ export function createPlannerSummaryRunner(
     async summarize(request): Promise<PlannerSummaryResult> {
       request.signal?.throwIfAborted();
       const tasks = tasksInScope(
-        deps.planner.list(),
+        deps.planner.list(scopeBounds(request.scope, request.date)),
         request.scope,
         request.date,
       );

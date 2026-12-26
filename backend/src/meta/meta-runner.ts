@@ -113,14 +113,23 @@ export class MetaAbortError extends Error {
     timeoutMs?: number;
     termination: MetaTerminationState;
     cause?: unknown;
+    /** Time spent queued for a warm session before this stop (ms). */
+    waitedMs?: number;
+    /** Time the turn ran after dispatch before this stop (ms). */
+    ranMs?: number;
   }) {
-    super(metaAbortMessage(options.kind, options.timeoutMs, options.termination), {
+    super(metaAbortMessage(options.kind, options.timeoutMs, options.termination)
+      + (options.waitedMs === undefined ? '' : ` (waited ${formatSeconds(options.waitedMs)} for a session, ran ${formatSeconds(options.ranMs ?? 0)})`), {
       cause: options.cause,
     });
     this.name = 'MetaAbortError';
     this.kind = options.kind;
     this.termination = options.termination;
   }
+}
+
+function formatSeconds(ms: number): string {
+  return `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
 }
 
 function metaAbortMessage(
@@ -212,6 +221,12 @@ export interface MetaRequest {
    * do not restart the timeout budget part-way through a run.
    */
   deadlineAt?: number;
+  /**
+   * Internal: latest epoch ms a warm session may still be leased. Stamped by
+   * the pooled runner so queue time never eats the execution budget, which
+   * starts at dispatch and stays bounded by {@link deadlineAt}.
+   */
+  queueDeadlineAt?: number;
   /**
    * Internal scope keeps infrastructure runs out of feature session views
    * while their `meta` usage remains part of IDE AI accounting.

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewBoard, ReviewBoardPerspectiveEvent } from '../../lib/types.js';
 import { createReviewBoardRunStore } from './review-board-run-store.js';
+import { getNotificationCenter } from '../../lib/notification-center.js';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -778,6 +779,9 @@ describe('review-board-run-store approval identity', () => {
     expect(state.running).toBe(false);
     expect(state.progress.security.status).toBe('error');
     expect(state.progress.security.error).toContain('without a result');
+    expect(getNotificationCenter().entries[0]).toMatchObject({
+      kind: 'warning', category: 'ai', key: 'review-board:finished', target: { kind: 'agent', featureId, agentId: 'review-board' },
+    });
   });
 
   it('does not analyze a stale board when reloading fails', async () => {
@@ -788,6 +792,7 @@ describe('review-board-run-store approval identity', () => {
     await store.analyze(featureId, client);
     expect(client.analyzeReviewBoardPerspectives).not.toHaveBeenCalled();
     expect(store.getState(featureId).loadError).toBe('offline');
+    expect(getNotificationCenter().entries[0]).toMatchObject({ kind: 'error', message: 'offline', key: 'review-board:failed' });
   });
 
   it('checks graph readiness without fetching a new branch before bulk analysis', async () => {

@@ -188,7 +188,7 @@ describe('workspace tab selection stylesheet', () => {
 
   it('distinguishes keyboard focus from the persistent selection rail', () => {
     const focus = cssBlock(APP_CSS, '.tab .tab-label:focus-visible');
-    expect(focus).toContain('outline: 2px dashed var(--text);');
+    expect(focus).toContain('outline: var(--focus-outline);');
     expect(focus).toContain('outline-offset: -2px;');
     expect(focus).not.toMatch(/background|box-shadow/);
   });
@@ -218,14 +218,15 @@ describe('shared desktop stylesheet', () => {
     expect(history).toContain('inset: 0 0 0 auto;');
   });
 
-  it('uses compact font and control tokens without overriding user font choices', () => {
-    expect(DESIGN_TOKENS_CSS).toContain('--fs-body: 12px;');
-    expect(DESIGN_TOKENS_CSS).toContain('--fs-meta: 11px;');
-    expect(DESIGN_TOKENS_CSS).toContain('--control-height: 28px;');
-    expect(DESIGN_TOKENS_CSS).toContain('--control-height-sm: 24px;');
+  it('uses the 13px body scale and comfortable control tokens without overriding user font choices', () => {
+    expect(DESIGN_TOKENS_CSS).toContain('--fs-body: 13px;');
+    expect(DESIGN_TOKENS_CSS).toContain('--fs-meta: 12px;');
+    expect(DESIGN_TOKENS_CSS).toContain('--fs-micro: 11px;');
+    expect(DESIGN_TOKENS_CSS).toContain('--control-height: 32px;');
+    expect(DESIGN_TOKENS_CSS).toContain('--control-height-sm: 28px;');
     expect(DESIGN_TOKENS_CSS).toContain('--tree-font: var(--fs-secondary);');
     expect(APP_CSS).toContain('var(--tree-font)/var(--lh-secondary) var(--font-sans)');
-    expect(cssBlock(APP_CSS, '.input,\n.select')).toContain('padding: 3px var(--space-2);');
+    expect(cssBlock(APP_CSS, '.input,\n.select,')).toContain('padding: 0 var(--space-3);');
   });
 
   it.each(["[data-theme='light']", "[data-theme='dark']"])('keeps %s text readable on neutral surfaces', (theme) => {
@@ -258,7 +259,8 @@ describe('shared desktop stylesheet', () => {
   it('keeps keyboard focus and high-contrast selections visible', () => {
     expect(DESIGN_TOKENS_CSS).toContain('summary:focus-visible');
     expect(DESIGN_TOKENS_CSS).toContain('[tabindex]:focus-visible');
-    expect(DESIGN_TOKENS_CSS).toContain('outline: 2px solid var(--accent);');
+    expect(DESIGN_TOKENS_CSS).toContain('--focus-outline: 2px solid var(--focus-color);');
+    expect(cssBlock(DESIGN_TOKENS_CSS, "[role='treeitem']:focus-visible")).toContain('outline: var(--focus-outline);');
     expect(cssBlock(DESIGN_TOKENS_CSS, '@media (forced-colors: active)')).toContain('outline: 1px solid Highlight;');
   });
 });

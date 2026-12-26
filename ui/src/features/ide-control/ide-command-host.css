@@ -20,7 +20,7 @@
   background: var(--surface-strong);
   color: var(--text);
   box-shadow: var(--shadow-dialog);
-  font-size: 12.5px;
+  font-size: var(--fs-secondary);
   animation: ide-command-in 160ms ease-out;
 }
 .ide-command-card.is-approval { flex-direction: column; border-left-color: var(--warning); }

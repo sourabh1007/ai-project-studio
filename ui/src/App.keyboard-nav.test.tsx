@@ -6,6 +6,7 @@ import type { ApiClient } from './lib/api.js';
 
 const h = vi.hoisted(() => ({
   terminalKeyDown: vi.fn(),
+  applyZoom: vi.fn(),
 }));
 
 vi.mock('./hooks/use-usage-stream.js', () => ({
@@ -39,6 +40,7 @@ vi.mock('./hooks/use-activity.js', () => ({
 }));
 vi.mock('./hooks/use-ui-preferences.js', () => ({
   useApplyUiPreferences: () => undefined,
+  applyUiZoomCommand: h.applyZoom,
 }));
 vi.mock('./components/command-palette.js', () => ({
   CommandPalette: ({
@@ -128,7 +130,51 @@ function renderApp(client = apiClient()) {
 describe('App keyboard ownership and navigation semantics', () => {
   beforeEach(() => {
     h.terminalKeyDown.mockReset();
+    h.applyZoom.mockReset();
     window.localStorage.clear();
+    delete (globalThis as { desktop?: unknown }).desktop;
+  });
+
+  it('starts with a skip link to the labelled main landmark and labels the status bar', async () => {
+    renderApp();
+    await screen.findByRole('textbox', { name: 'Terminal shell' });
+    const skip = screen.getByRole('link', { name: 'Skip to main content' });
+    expect(document.querySelector('a, button, input, [tabindex]')).toBe(skip);
+    const main = screen.getByRole('main', { name: 'Workspace' });
+    expect(skip).toHaveAttribute('href', '#main-content');
+    fireEvent.click(skip);
+    expect(main).toHaveFocus();
+    expect(screen.getByRole('contentinfo', { name: 'Status bar' })).toBeInTheDocument();
+  });
+
+  it('owns Ctrl/Cmd zoom chords and View-menu zoom commands only in the desktop shell', async () => {
+    let menuZoom: ((command: 'in' | 'out' | 'reset') => void) | undefined;
+    const stop = vi.fn();
+    (globalThis as { desktop?: unknown }).desktop = {
+      setZoomFactor: vi.fn(),
+      onZoomCommand: (callback: typeof menuZoom) => { menuZoom = callback; return stop; },
+    };
+    const view = renderApp();
+    const shell = await screen.findByRole('textbox', { name: 'Terminal shell' });
+    shell.focus();
+    fireEvent.keyDown(shell, { key: '=', ctrlKey: true });
+    fireEvent.keyDown(shell, { key: '-', metaKey: true });
+    fireEvent.keyDown(shell, { key: '0', ctrlKey: true });
+    expect(h.applyZoom.mock.calls).toEqual([['in'], ['out'], ['reset']]);
+    expect(h.terminalKeyDown).not.toHaveBeenCalled();
+    menuZoom?.('in');
+    expect(h.applyZoom).toHaveBeenLastCalledWith('in');
+    view.unmount();
+    expect(stop).toHaveBeenCalled();
+
+    delete (globalThis as { desktop?: unknown }).desktop;
+    h.applyZoom.mockReset();
+    renderApp();
+    const browserShell = await screen.findByRole('textbox', { name: 'Terminal shell' });
+    browserShell.focus();
+    fireEvent.keyDown(browserShell, { key: '=', ctrlKey: true });
+    expect(h.applyZoom).not.toHaveBeenCalled();
+    expect(h.terminalKeyDown).toHaveBeenCalledWith('=');
   });
 
   it('places the CLI picker immediately above theme and captures the platform shortcut from the focused terminal', async () => {

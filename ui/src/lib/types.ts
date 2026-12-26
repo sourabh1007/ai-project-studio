@@ -824,6 +824,10 @@ export interface ReviewRun {
   startedAt: string;
   finishedAt?: string;
   failures: Record<string, string>;
+  /** Failure class per entry in `failures`, when the backend classified it. */
+  failureClasses?: Record<string, ReviewFailureClass>;
+  /** Why an interrupted run cannot resume (its evidence is stale). */
+  resumeBlocked?: string;
 }
 
 export interface ReviewFindingGroup {
@@ -998,6 +1002,8 @@ export interface PerspectiveAnalysis {
   assessment?: 'concerns' | 'no-concerns' | 'insufficient-evidence' | 'not-applicable';
   runId?: string;
   attemptId?: string;
+  /** Warm metasession or a one-off cold CLI process, when known. */
+  transport?: ReviewTransport;
   perspectiveId: string;
   perspective: ReviewPerspective;
   skipped: boolean;
@@ -1019,9 +1025,30 @@ export interface PerspectiveAnalysis {
  * cap.
  */
 export type ReviewBoardPerspectiveEvent =
-  | { type: 'analyzing'; perspectiveId: string }
+  | { type: 'analyzing'; perspectiveId: string; transport?: ReviewTransport }
   | { type: 'analyzed'; analysis: PerspectiveAnalysis }
-  | { type: 'failed'; perspectiveId: string; error: string };
+  | { type: 'failed'; perspectiveId: string; error: string; failureClass?: ReviewFailureClass }
+  | { type: 'retrying'; perspectiveId: string; attempt: number; error: string; failureClass: ReviewFailureClass; transport?: ReviewTransport }
+  | { type: 'phase'; phase: 'preparing' | 'reviewing' }
+  | ({ type: 'capacity' } & ReviewCapacityState)
+  | { type: 'heartbeat'; at: string }
+  | { type: 'done'; status?: ReviewRun['status'] };
+
+/** Why a perspective could not be analysed; `connection` is client-side only. */
+export type ReviewFailureClass = 'connection' | 'capacity' | 'timeout' | 'provider' | 'ai';
+
+/** Warm metasession or a one-off cold CLI process. */
+export type ReviewTransport = 'warm' | 'cold';
+
+/** Warm-metasession availability a review run reports while it waits to dispatch. */
+export interface ReviewCapacityState {
+  state: 'waiting' | 'ready' | 'cold-fallback' | 'unavailable';
+  ready: number;
+  starting: number;
+  target: number;
+  reason?: string;
+  waitedMs: number;
+}
 
 /** The lifecycle of one New Task agent run. */
 export type NewTaskStatus =
@@ -2420,10 +2447,14 @@ export interface MetaSessionLiveTurn {
   /** Agent the in-flight turn works for; absent for IDE work. */
   agentId?: string;
   label?: string;
-  /** The full inline prompt the IDE sent for this turn (IDE → AI). */
+  /** Preview of the inline prompt the IDE sent (the first 2,000 characters; IDE → AI). */
   prompt: string;
-  /** Assistant text streamed back so far; grows as the turn runs (AI → IDE). */
+  /** Full prompt length; absent from older servers, where `prompt` is complete. */
+  promptChars?: number;
+  /** The most recent assistant text streamed back (the last 16,000 characters; AI → IDE). */
   response: string;
+  /** Total characters streamed so far; absent from older servers. */
+  responseChars?: number;
   /** Tool-call and thinking lines streamed so far (most recent last, bounded). */
   activity?: string[];
   /** Epoch ms the turn began running. */

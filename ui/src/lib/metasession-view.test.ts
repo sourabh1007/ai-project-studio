@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   attemptLine, capacityPaths, cliLoginCommand, compactNumber, healthNeedsAttention, healthTransition,
-  agentName, isRecent, LANE_INFO, serviceHue, serviceName, sessionWork, usageBars, usageValue,
+  agentName, isRecent, LANE_INFO, serviceColor, serviceHue, serviceName, sessionWork, usageBars, usageValue,
 } from './metasession-view.js';
 import type { MetaHealth, MetaServiceUsage, MetaSessionInfo } from './types.js';
 
@@ -23,7 +23,11 @@ describe('metasession view helpers', () => {
     expect(healthTransition('needs-action', 'needs-action')).toBeNull();
     expect(healthTransition('needs-action', 'healthy')).toBe('recovered');
     expect(healthTransition('recovering', 'healthy')).toBe('recovered');
-    expect(healthTransition('degraded', 'healthy')).toBeNull();
+    expect(healthTransition('degraded', 'healthy')).toBe('degraded-recovered');
+    expect(healthTransition('healthy', 'degraded')).toBe('degraded');
+    expect(healthTransition('recovering', 'degraded')).toBe('degraded');
+    expect(healthTransition(undefined, 'degraded')).toBeNull();
+    expect(healthTransition('degraded', 'degraded')).toBeNull();
     expect(healthTransition('healthy', undefined)).toBeNull();
   });
 
@@ -34,6 +38,8 @@ describe('metasession view helpers', () => {
     expect(serviceName(undefined, undefined)).toBe('General');
     expect(serviceHue('Review board')).toBe(serviceHue('Review board'));
     expect(serviceHue('Review board')).not.toBe(serviceHue('PR review'));
+    expect(serviceColor('Review board')).toMatch(/^var\(--chart-[1-6]\)$/);
+    expect(serviceColor('Review board')).toBe(serviceColor('Review board'));
     expect(serviceHue('x')).toBeGreaterThanOrEqual(0);
     expect(serviceHue('x')).toBeLessThan(360);
   });

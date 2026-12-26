@@ -19,7 +19,8 @@ export interface SessionLister {
    * headless IDE AI work (PR review, summaries) is counted in analytics.
    */
   listByFeatureAll(featureId: string): Session[];
-  listAll(): Session[];
+  /** Visible-session counts, computed in SQL rather than by listing every session. */
+  countVisible(): { total: number; running: number };
 }
 
 /** Group-membership source so sessions can be nested under their group. */
@@ -192,15 +193,8 @@ export function createFeatureAnalytics(
       return reader.workspaceTotals();
     },
     workspaceStats() {
-      const all = sessions.listAll();
-      const visible = all.filter((session) => session.scope !== 'internal');
-      return {
-        totals: reader.workspaceTotals(),
-        activeSessions: visible.filter(
-          (session) => session.status === 'running',
-        ).length,
-        totalSessions: visible.length,
-      };
+      const { total, running } = sessions.countVisible();
+      return { totals: reader.workspaceTotals(), activeSessions: running, totalSessions: total };
     },
   };
 }

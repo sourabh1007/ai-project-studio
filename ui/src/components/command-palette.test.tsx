@@ -92,3 +92,27 @@ it('wraps arrow navigation, shows sections and shortcuts, and closes on Escape o
   fireEvent.keyDown(search, { key: 'Enter' });
   expect(run).not.toHaveBeenCalled();
 });
+
+it('groups results under section headers with icons, and walks groups in display order', () => {
+  const run = vi.fn();
+  const commands = [
+    { id: 'a', title: 'Open Usage', section: 'Navigation', run },
+    { id: 'b', title: 'Toggle Theme', section: 'Appearance', run },
+    { id: 'c', title: 'Open Skills', section: 'Navigation', icon: <span data-testid="custom-icon" />, run },
+    { id: 'd', title: 'Mystery', section: 'Other', run },
+    { id: 'e', title: 'Loose', run },
+  ];
+  render(<CommandPalette open commands={commands} onClose={vi.fn()} />);
+  const groups = screen.getAllByRole('group');
+  expect(groups.map((group) => group.getAttribute('aria-labelledby') && document.getElementById(group.getAttribute('aria-labelledby')!)!.textContent))
+    .toEqual(['Navigation', 'Appearance', 'Other', 'Commands']);
+  // Same-section commands sit together; the flattened order drives keyboard nav.
+  expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(
+    ['Open Usage', 'Open Skills', 'Toggle Theme', 'Mystery', 'Loose']);
+  expect(screen.getByTestId('custom-icon')).toBeInTheDocument();
+  expect(document.querySelectorAll('.cmdk-item-icon svg').length).toBe(4);
+  const search = screen.getByRole('combobox');
+  fireEvent.keyDown(search, { key: 'ArrowDown' });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(run).toHaveBeenCalledOnce();
+});

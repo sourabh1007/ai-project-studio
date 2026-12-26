@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { clampPollMs } from '../../lib/poll-interval.js';
 import type { ActiveSessionDebug, ActiveSessionsApi, ActiveSessionsSnapshot } from './active-session-types.js';
 
 /** One cadence for all instances; only the selected debugger reads output. */
@@ -37,7 +38,7 @@ export function useActiveSessions(api: ActiveSessionsApi, selected: string | nul
       try {
         const next = await api.getActiveSessions(options);
         if (cancelled) return;
-        interval = Math.max(1000, Math.min(next.pollMs, 60000));
+        interval = clampPollMs(next.pollMs, 3000, 60_000);
         setSnapshot(next); setError(null);
         if (selected) {
           try {

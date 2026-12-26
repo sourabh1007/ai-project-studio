@@ -141,8 +141,8 @@ export function SkillsManager() {
   const unknownCount = uploadOutcomes.filter((outcome) => outcome === 'unknown').length;
 
   return (
-    <Card>
-      <div className="page-header">
+    <>
+      <div className="page-header page-header-bar">
         <div className="page-header-main">
           <IconBadge
             icon={<SkillsIcon size={24} />}
@@ -151,7 +151,7 @@ export function SkillsManager() {
             glow
           />
           <div>
-            <h2 className="page-title">Skills</h2>
+            <h1 className="page-title">Skills</h1>
             <p className="page-subtitle">
               Reusable instruction blocks you can tag to a feature or a single
               session. Tagged skills are injected into every session run.
@@ -183,6 +183,7 @@ export function SkillsManager() {
           </Button>
         </div>
       </div>
+    <Card>
 
       <input
         ref={fileInput}
@@ -285,5 +286,6 @@ export function SkillsManager() {
         </Modal>
       )}
     </Card>
+    </>
   );
 }

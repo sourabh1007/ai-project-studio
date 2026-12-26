@@ -36,13 +36,19 @@ export function cliLoginCommand(providerId: string | undefined): string {
   return providerId === 'agency' ? 'agency copilot' : 'copilot';
 }
 
-/** Health worth interrupting the user for (and the moment it recovered). */
+/**
+ * Health worth interrupting the user for (and the moment it recovered).
+ * degraded and degraded-recovered are quieter: only a real change from a
+ * known healthy state counts, never the first reading.
+ */
 export function healthTransition(
   previous: MetaHealthState | undefined,
   next: MetaHealthState | undefined,
-): 'needs-action' | 'recovered' | null {
+): 'needs-action' | 'recovered' | 'degraded' | 'degraded-recovered' | null {
   if (next === 'needs-action' && previous !== 'needs-action') return 'needs-action';
   if (next === 'healthy' && (previous === 'needs-action' || previous === 'recovering')) return 'recovered';
+  if (next === 'degraded' && (previous === 'healthy' || previous === 'recovering')) return 'degraded';
+  if (next === 'healthy' && previous === 'degraded') return 'degraded-recovered';
   return null;
 }
 
@@ -61,6 +67,11 @@ export function serviceHue(name: string): number {
   let hash = 0;
   for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) % 3600;
   return Math.round((hash / 10 + 200) % 360);
+}
+
+/** A stable colour-blind-safe chart token (`--chart-1`…`--chart-6`) for a service name. */
+export function serviceColor(name: string): string {
+  return `var(--chart-${(serviceHue(name) % 6) + 1})`;
 }
 
 type MetaLaneId = 'ide' | 'agent' | 'other';

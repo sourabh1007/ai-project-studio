@@ -26,6 +26,19 @@ function task(overrides: Partial<PlannerTask> = {}): PlannerTask {
 }
 
 describe('planner-repo', () => {
+  it('bounds listing by an inclusive date range and limit through the date index', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    const repo = createPlannerRepo(db);
+    for (const [id, date] of [['a', '2026-01-01'], ['b', '2026-01-15'], ['c', '2026-02-01']]) repo.create(task({ id, date }));
+    expect(repo.list({ from: '2026-01-01', to: '2026-01-31' }).map((t) => t.id)).toEqual(['b', 'a']);
+    expect(repo.list({ limit: 1 }).map((t) => t.id)).toEqual(['c']);
+    expect(repo.list({ from: null, to: null, limit: null }).map((t) => t.id)).toEqual(['c', 'b', 'a']);
+    const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM planner_tasks t
+      WHERE t.date >= '2026-01-01' AND t.date <= '2026-01-31' ORDER BY t.date DESC, t.created_at DESC, t.id LIMIT 10`)
+      .all().map((row) => String((row as { detail: string }).detail)).join('\n');
+    expect(plan).toContain('idx_planner_tasks_date');
+    db.close();
+  });
   it('creates, reads and lists tasks newest date first', () => {
     const db = createDatabase({ databasePath: ':memory:' });
     const repo = createPlannerRepo(db);

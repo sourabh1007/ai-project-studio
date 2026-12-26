@@ -89,16 +89,23 @@ describe('design tokens', () => {
   });
 
   it('keeps planner kind colours readable as fills and as tinted text', () => {
-    const light = block(app, ':root');
-    const dark = block(app, "[data-theme='dark']");
+    const light = block(tokens, ":root,\n[data-theme='light']");
+    const dark = block(tokens, "[data-theme='dark']");
     for (const kind of ['review', 'agent', 'session']) {
-      expect(ratio(channel('#ffffff'), channel(light[`--kind-${kind}`]!))).toBeGreaterThanOrEqual(4.5);
-      const lightText = light[`--kind-${kind}-text`]!;
-      const lightTint = mix(lightText, '#ffffff', 0.14);
-      expect(ratio(channel(lightText), lightTint)).toBeGreaterThanOrEqual(4.5);
-      const darkText = dark[`--kind-${kind}-text`]!;
-      expect(ratio(channel(darkText), mix(darkText, '#252526', 0.14))).toBeGreaterThanOrEqual(4.5);
+      for (const [t, surface] of [[light, '#ffffff'], [dark, '#252526']] as const) {
+        expect(ratio(channel(t['--on-fill']!), channel(t[`--kind-${kind}`]!))).toBeGreaterThanOrEqual(4.5);
+        const text = t[`--kind-${kind}-text`]!;
+        expect(ratio(channel(text), mix(t[`--kind-${kind}`]!, surface, 0.14))).toBeGreaterThanOrEqual(4.5);
+      }
     }
+  });
+
+  it.each([
+    [":root,\n[data-theme='light']", ['#ffffff', '#f3f3f3']],
+    ["[data-theme='dark']", ['#252526', '#1e1e1e']],
+  ] as const)('keeps control borders at 3:1 in %s', (selector, surfaces) => {
+    const t = block(tokens, selector);
+    for (const surface of surfaces) expect(ratio(channel(t['--border-control']!), channel(surface))).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -156,8 +163,22 @@ describe('app.css guards', () => {
     expect(app).toContain('.new-task-modal-overlay {');
   });
 
-  it('defines planner kind tokens on :root so portaled dialogs and ErrorText resolve them', () => {
-    expect(block(app, ':root')['--kind-review']).toBeDefined();
+  it('defines planner kind tokens per theme on the root so portaled dialogs and ErrorText resolve them', () => {
+    expect(block(tokens, ":root,\n[data-theme='light']")['--kind-review']).toBeDefined();
+    expect(block(tokens, "[data-theme='dark']")['--kind-review']).toBeDefined();
     expect(block(app, '.planner')['--kind-review']).toBeUndefined();
+  });
+
+  it('animates progress fills with transform and never tweens layout properties', () => {
+    for (const css of [app, motion]) {
+      // Sidebar, history pane, drawers, progress bars and tab indicators.
+      expect(css).not.toMatch(/transition:[^;]*[\s,](width|grid-template-columns)\s+var/);
+    }
+    expect(app).toMatch(/\.rb-analysis-fill \{[^}]*transform-origin: left center;[^}]*transition: transform/);
+  });
+
+  it('keeps full-window scrims solid (no backdrop blur)', () => {
+    expect(motion).toMatch(/\.modal-overlay::before \{[^}]*background: var\(--backdrop-dim\);/);
+    expect(motion).not.toMatch(/\.modal-overlay::before \{[^}]*backdrop-filter/);
   });
 });

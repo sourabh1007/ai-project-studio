@@ -179,7 +179,7 @@ describe('Settings renderer journeys', () => {
 
     const first = renderSettings(api);
     expect(within(screen.getByRole('tablist', { name: 'Settings categories' })).getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-      'Search', 'AI & tools', 'Workspace', 'Appearance', 'Privacy & network', 'System', 'Advanced',
+      'Search', 'AI & tools', 'Workspace', 'Appearance', 'Notifications', 'Privacy & network', 'System', 'Advanced',
     ]);
     expect(screen.getByRole('tab', { name: 'Search' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('searchbox', { name: 'Find a setting' })).toHaveFocus();

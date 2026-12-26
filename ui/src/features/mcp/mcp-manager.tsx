@@ -510,12 +510,12 @@ export function McpManager() {
   }
 
   return (
-    <Card className="mcp-manager">
-      <div className="page-header">
+    <>
+      <div className="page-header page-header-bar">
         <div className="page-header-main">
           <IconBadge icon={<McpIcon size={24} />} tone="accent" size="lg" />
           <div>
-            <h2 className="page-title">MCP Servers</h2>
+            <h1 className="page-title">MCP Servers</h1>
             <p className="page-subtitle">
               Manage MCP configuration by CLI or app. Each source keeps its own
               settings, supported actions and session lifecycle.
@@ -549,6 +549,7 @@ export function McpManager() {
           </Button>
         </div>
       </div>
+    <Card className="mcp-manager">
 
       {selectedProvider && (
         <section className="mcp-category-context" aria-label={`${categoryLabel} category`}>
@@ -797,6 +798,7 @@ export function McpManager() {
         />
       )}
     </Card>
+    </>
   );
 }
 

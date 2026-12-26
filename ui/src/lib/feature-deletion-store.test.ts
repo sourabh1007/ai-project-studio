@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api.js';
-import { FeatureDeletionStore } from './feature-deletion-store.js';
+import { act, renderHook } from '@testing-library/react';
+import { FeatureDeletionStore, useFeatureDeletionJob } from './feature-deletion-store.js';
 
 const feature = { id: 'feature', name: 'Development' };
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
@@ -103,5 +104,23 @@ describe('FeatureDeletionStore', () => {
     await flush();
     expect(store.getSnapshot()).toHaveLength(30);
     expect(store.getSnapshot().some((job) => job.id === '0')).toBe(false);
+  });
+});
+
+describe('useFeatureDeletionJob', () => {
+  it('re-renders a row only when its own deletion job changes', async () => {
+    const store = new FeatureDeletionStore(Date.now, async () => undefined);
+    let renders = 0;
+    const { result } = renderHook(() => { renders += 1; return useFeatureDeletionJob('feature', store); });
+    expect(result.current).toBeUndefined();
+    let finishOther!: () => void;
+    // Another feature's job runs through queued -> running -> succeeded: 3 store changes, no re-render.
+    act(() => { store.enqueue({ id: 'other', name: 'Other' }, () => new Promise<void>((resolve) => { finishOther = resolve; })); });
+    await act(async () => { finishOther(); await flush(); });
+    expect(renders).toBe(1);
+    act(() => { store.enqueue(feature, async () => undefined); });
+    await act(flush);
+    expect(result.current).toMatchObject({ id: 'feature', status: 'succeeded' });
+    expect(renders).toBeLessThanOrEqual(4);
   });
 });

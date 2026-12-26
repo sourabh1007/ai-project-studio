@@ -98,7 +98,10 @@ function harness(opts: {
   };
   const sessions: SessionLister = {
     listByFeatureAll: () => opts.members,
-    listAll: () => opts.all ?? opts.members,
+    countVisible: () => {
+      const visible = (opts.all ?? opts.members).filter((session) => session.scope !== 'internal');
+      return { total: visible.length, running: visible.filter((session) => session.status === 'running').length };
+    },
   };
   const groups: GroupLister = {
     listByFeature: () => opts.groups ?? [],

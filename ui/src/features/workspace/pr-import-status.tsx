@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { progressFill } from '../../lib/progress.js';
 import { usePrImports } from '../../hooks/use-pr-imports.js';
 import {
   isFinishedImport,
@@ -149,7 +150,7 @@ export function PrImportStatus({
         aria-valuenow={pct}
         aria-valuetext={`${settled} of ${jobs.length} finished`}
       >
-        <span className="pr-import-bar-fill" style={{ width: `${pct}%` }} />
+        <span className="pr-import-bar-fill" style={progressFill(pct)} />
         {working && <span className="pr-import-bar-activity" aria-hidden="true" style={{ left: `${pct}%` }} />}
       </div>
       <span className="sr-only" role="status" aria-live="polite">

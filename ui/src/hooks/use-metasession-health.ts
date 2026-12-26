@@ -91,11 +91,19 @@ export function useMetasessionHealthAlerts(): void {
     if (change === 'needs-action') {
       notify({
         kind: 'error', critical: true, key: 'metasession-health', title: 'Metasessions need your help',
-        message: health!.message,
+        message: health!.message, category: 'system', source: 'Metasessions',
         action: { label: 'Fix', onSelect: () => window.dispatchEvent(new Event(OPEN_METASESSIONS_EVENT)) },
       });
     } else if (change === 'recovered') {
-      notify({ kind: 'success', key: 'metasession-health', title: 'Metasessions recovered', message: health!.message });
+      notify({ kind: 'success', key: 'metasession-health', title: 'Metasessions recovered', message: health!.message,
+        category: 'system', source: 'Metasessions', toast: true });
+    } else if (change === 'degraded') {
+      notify({ kind: 'warning', severity: 'info', key: 'metasession-degraded', title: 'Metasession pool degraded',
+        message: health!.message, category: 'system', source: 'Metasessions',
+        target: { kind: 'view', view: 'settings', section: 'metasession' }, actionLabel: 'Open' });
+    } else if (change === 'degraded-recovered') {
+      notify({ kind: 'success', key: 'metasession-degraded:recovered', title: 'Metasession pool recovered', message: health!.message,
+        category: 'system', source: 'Metasessions' });
     }
   }, [health?.state, health?.message]);
 }

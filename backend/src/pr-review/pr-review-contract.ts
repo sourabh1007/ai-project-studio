@@ -352,6 +352,8 @@ export interface PrReviewRepo {
    * forever.
    */
   listAll(): PrReview[];
+  /** Feature ids of reviews with a persisted Review Board import intent (indexed). */
+  listReviewBoardPending(): string[];
   /**
    * The feature id of an existing review for a given repository + PR number, or
    * null when none exists. Lets the app open the same PR's review idempotently

@@ -26,6 +26,8 @@ afterEach(async () => {
   const resets = [
     async () => (await import('./hooks/use-provider-bootstrap.js')).resetProviderBootstrapStore(),
     async () => (await import('./lib/live-store.js')).liveStore.reset(),
+    async () => (await import('./lib/notification-center.js')).resetNotificationCenterForTests(),
+    async () => (await import('./lib/notification-preferences.js')).resetNotificationPreferencesForTests(),
   ];
   // A test file may replace these modules with mocks that lack the reset.
   await Promise.all(resets.map((reset) => reset().catch(() => {})));

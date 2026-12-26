@@ -1,4 +1,4 @@
-import { startVisibleInterval } from '../lib/visible-interval.js';
+import { useVisibleInterval } from './use-visible-interval.js';
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../app/api-context.js';
 import { resolveApiBase } from '../lib/api-base.js';
@@ -77,15 +77,14 @@ export function useAgentUsage(
     };
     source?.addEventListener('meta.usage.updated', updated);
     source?.addEventListener('open', refresh);
-    const stopPolling = startVisibleInterval(refresh, 5000);
     return () => {
       disposed = true;
-      stopPolling();
       source?.removeEventListener('meta.usage.updated', updated);
       source?.removeEventListener('open', refresh);
       lease?.release();
     };
   }, [api, key, sharedStream]);
+  useVisibleInterval(() => reload.current(), 5000);
   const previousRevision = useRef(revision);
   useEffect(() => {
     if (previousRevision.current !== revision) reload.current();

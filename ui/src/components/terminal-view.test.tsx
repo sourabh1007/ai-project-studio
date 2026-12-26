@@ -185,6 +185,7 @@ import { attachmentFailureMessage } from '../lib/clipboard.js';
 import { requestTerminalInsert } from '../lib/terminal-insert.js';
 import { takeWorkspaceActions } from '../lib/ide-commands.js';
 import * as activity from '../lib/activity.js';
+import { getNotificationCenter } from '../lib/notification-center.js';
 
 describe('TerminalView scrollback repaint', () => {
   beforeEach(() => {
@@ -1762,6 +1763,26 @@ describe('TerminalView scrollback repaint', () => {
     expect(overlay()).toBeNull();
     state('ready');
     expect(overlay()).toBeNull();
+  });
+
+  it('notifies when a console starts waiting for input while the user is not looking at it', () => {
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    Object.defineProperty(HTMLElement.prototype, 'checkVisibility', { configurable: true, value: () => true });
+    render(<TerminalView sessionId="s1" />);
+    const state = (value: string, detail?: string) => act(() => h.ws!.onmessage?.({ data: JSON.stringify({
+      type: 'state', version: 2, generation: 1, state: value, inputLimit: 65536, detail,
+    }) }));
+    act(() => { h.ws!.readyState = MockWebSocket.OPEN; h.ws!.onopen?.(); });
+    state('awaiting-input');
+    expect(getNotificationCenter().entries).toEqual([]);
+    state('ready');
+    focus.mockReturnValue(false);
+    state('awaiting-input', 'Trust this folder?');
+    expect(getNotificationCenter().entries[0]).toMatchObject({
+      title: 'A console needs your input', message: 'Trust this folder?', target: { kind: 'session', sessionId: 's1' },
+    });
+    delete (HTMLElement.prototype as { checkVisibility?: unknown }).checkVisibility;
+    focus.mockRestore();
   });
 
   it('applies the console scheme, line spacing and matching viewport background live', () => {

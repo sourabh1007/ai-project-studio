@@ -1,14 +1,23 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAnimatedPresence } from '../hooks/use-motion.js';
 import { createPortal } from 'react-dom';
-import { type Command, filterCommands } from '../lib/command-palette.js';
+import { type Command, filterCommands, groupCommands } from '../lib/command-palette.js';
 import { attachDialogFocusOwnership } from '../lib/focus-ownership.js';
-import { SearchIcon } from './icons.js';
+import { ChevronRightIcon, InfoIcon, PaletteIcon, SearchIcon, SplitViewIcon } from './icons.js';
 
 /** A palette command paired with the action to run when it is chosen. */
 export interface PaletteCommand extends Command {
   run: () => void;
+  /** Leading icon; falls back to the section's icon. */
+  icon?: ReactNode;
 }
+
+const SECTION_ICONS: Record<string, ReactNode> = {
+  Navigation: <ChevronRightIcon size={14} />,
+  Appearance: <PaletteIcon size={14} />,
+  View: <SplitViewIcon size={14} />,
+  Help: <InfoIcon size={14} />,
+};
 
 interface CommandPaletteProps {
   open: boolean;
@@ -31,10 +40,13 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
   const listId = useId();
   const { present, exiting } = useAnimatedPresence(open, '--motion-overlay-duration');
 
-  const results = useMemo(
-    () => filterCommands(commands, query),
+  // Grouped by section for display; `results` is the flattened display order
+  // that Up/Down and Enter walk.
+  const groups = useMemo(
+    () => groupCommands(filterCommands(commands, query)),
     [commands, query],
   );
+  const results = useMemo(() => groups.flatMap((group) => group.commands), [groups]);
 
   // Reset the query and selection each time the palette opens, and focus input.
   useEffect(() => {
@@ -64,7 +76,7 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
 
   // Scroll the active row into view when it changes.
   useEffect(() => {
-    const node = listRef.current?.children[active] as HTMLElement | undefined;
+    const node = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
     node?.scrollIntoView({ block: 'nearest' });
   }, [active, results]);
 
@@ -141,28 +153,43 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
           <div className="cmdk-empty" role="status">No matching commands</div>
         ) : (
           <ul className="cmdk-list" ref={listRef} role="listbox" id={listId} aria-label="Commands">
-            {results.map((command, index) => (
-              <li
-                key={command.id}
-                id={`${listId}-${index}`}
-                role="option"
-                aria-selected={index === active}
-                className={`cmdk-item ${index === active ? 'is-active' : ''}`.trim()}
-                onMouseEnter={() => setActive(index)}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                }}
-                onClick={() => run(command)}
-              >
-                <span className="cmdk-item-title">{command.title}</span>
-                {command.section ? (
-                  <span className="cmdk-item-section">{command.section}</span>
-                ) : null}
-                {command.shortcut ? (
-                  <kbd className="cmdk-item-shortcut">{command.shortcut}</kbd>
-                ) : null}
-              </li>
-            ))}
+            {groups.map((group, groupIndex) => {
+              const offset = groups.slice(0, groupIndex).reduce((sum, previous) => sum + previous.commands.length, 0);
+              const labelId = `${listId}-group-${groupIndex}`;
+              return (
+                <li key={group.section} role="presentation" className="cmdk-group">
+                  <div id={labelId} className="cmdk-group-label" aria-hidden="true">{group.section}</div>
+                  <ul role="group" aria-labelledby={labelId} className="cmdk-group-list">
+                    {group.commands.map((command, position) => {
+                      const index = offset + position;
+                      return (
+                        <li
+                          key={command.id}
+                          id={`${listId}-${index}`}
+                          data-index={index}
+                          role="option"
+                          aria-selected={index === active}
+                          className={`cmdk-item ${index === active ? 'is-active' : ''}`.trim()}
+                          onMouseEnter={() => setActive(index)}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                          }}
+                          onClick={() => run(command)}
+                        >
+                          <span className="cmdk-item-icon" aria-hidden="true">
+                            {command.icon ?? SECTION_ICONS[group.section] ?? <ChevronRightIcon size={14} />}
+                          </span>
+                          <span className="cmdk-item-title">{command.title}</span>
+                          {command.shortcut ? (
+                            <kbd className="cmdk-item-shortcut">{command.shortcut}</kbd>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

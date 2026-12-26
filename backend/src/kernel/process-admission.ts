@@ -1,5 +1,5 @@
 import {
-  DEFAULT_MEMORY_WAIT_MS, DEFAULT_MIN_FREE_MEMORY_MB, processAdmissionConfigSchema, type ProcessAdmissionConfig,
+  DEFAULT_IDE_QUEUE_RESERVE, DEFAULT_MEMORY_WAIT_MS, DEFAULT_MIN_FREE_MEMORY_MB, processAdmissionConfigSchema, type ProcessAdmissionConfig,
 } from './process-admission-config.js';
 import { AppError } from './error-types.js';
 
@@ -46,7 +46,11 @@ export interface ProcessAdmission {
   limits(): ProcessAdmissionConfig;
   acquireCold(signal?: AbortSignal): Promise<ProcessPermit>;
   tryAcquireWarm(): ProcessPermit | null;
-  reserveQueue(onClose: () => void): QueuePermit;
+  /**
+   * Reserves a wait-queue slot. Agent-lane waiters may not take the last
+   * `ideQueueReserve` slots, so an agent burst never starves IDE work.
+   */
+  reserveQueue(onClose: () => void, lane?: 'ide' | 'agent'): QueuePermit;
   onCapacityChange(handler: () => void): () => void;
   reconfigure(config: ProcessAdmissionConfig): void;
   close(): void;
@@ -80,6 +84,7 @@ export function createProcessAdmission(initial: ProcessAdmissionConfig, deps: Pr
   let closed = false;
   const reservations = new Set<Reservation>();
   const queue = new Set<() => void>();
+  const agentQueue = new Set<() => void>();
   const cold: Waiter[] = [];
   const listeners = new Set<() => void>();
   const now = deps.now ?? Date.now;
@@ -137,13 +142,17 @@ export function createProcessAdmission(initial: ProcessAdmissionConfig, deps: Pr
       },
     };
   };
-  const reserveQueue = (onClose: () => void): QueuePermit => {
+  const reserveQueue = (onClose: () => void, lane?: 'ide' | 'agent'): QueuePermit => {
     if (closed) throw new ProcessAdmissionError('closed');
     if (queue.size >= config.maxQueued) throw new ProcessAdmissionError('queue-full');
+    // Agent work always keeps at least one slot of its own.
+    const ideReserve = Math.min(config.ideQueueReserve ?? DEFAULT_IDE_QUEUE_RESERVE, config.maxQueued - 1);
+    if (lane === 'agent' && agentQueue.size >= config.maxQueued - ideReserve) throw new ProcessAdmissionError('queue-full');
     // Each reservation has independent identity, even if callers reuse a callback.
-    const cancel = () => { queue.delete(cancel); onClose(); };
+    const cancel = () => { queue.delete(cancel); agentQueue.delete(cancel); onClose(); };
     queue.add(cancel);
-    return { release: () => { queue.delete(cancel); } };
+    if (lane === 'agent') agentQueue.add(cancel);
+    return { release: () => { queue.delete(cancel); agentQueue.delete(cancel); } };
   };
 
   return {

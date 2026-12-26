@@ -62,6 +62,9 @@ import { HANDSHAKE_TIMEOUT_CLOSE, HEARTBEAT_TIMEOUT_CLOSE, reconnectDelay, shoul
 import { onTerminalInsert } from '../lib/terminal-insert.js';
 import { PromptImproveDialog } from './prompt-improve-dialog.js';
 import { TerminalPermissions, TERMINAL_PERMISSION_CHANGED } from './terminal-permissions.js';
+import { useTransitionNotification } from '../features/notifications/use-transition-notification.js';
+import { terminalInputNotification } from '../features/notifications/notification-events.js';
+import { isAppInBackground } from '../lib/notification-os.js';
 
 type ThemeMode = 'light' | 'dark';
 /** Minimum gap between interaction-driven re-sends of the console size. */
@@ -240,6 +243,10 @@ export function TerminalView({
     respond(choiceId: string | null): void;
   } | null>(null);
   const [startupDetail, setStartupDetail] = useState('');
+  // A CLI setup question blocks queued work: tell the user when they are not looking at this console.
+  useTransitionNotification(connectionStatus.state === 'awaiting-input', (previous, awaiting) =>
+    previous === false && awaiting && (isAppInBackground() || hostRef.current?.checkVisibility?.() !== true)
+      ? terminalInputNotification(sessionId, startupDetail) : null);
   const [hasOutput, setHasOutput] = useState(false);
   const [startupSeconds, setStartupSeconds] = useState(0);
   const [health, setHealth] = useState<TerminalHealth | null>(null);

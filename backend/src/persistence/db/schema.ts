@@ -485,6 +485,24 @@ const USAGE_TABLES: readonly TableSchema[] = [
   )`,
   },
   {
+    // Durable MCP/skill log capture progress per CLI session log. `complete`
+    // sources are only stat-checked (size/mtime/file identity) on a slow sweep.
+    name: 'mcp_log_checkpoints',
+    ddl: `CREATE TABLE IF NOT EXISTS mcp_log_checkpoints (
+    source_key TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    offset INTEGER NOT NULL,
+    skipping INTEGER NOT NULL,
+    cursor_file_id TEXT,
+    file_size INTEGER,
+    file_mtime_ms INTEGER,
+    file_id TEXT,
+    complete INTEGER NOT NULL DEFAULT 0,
+    partial_reported INTEGER NOT NULL DEFAULT 0
+  )`,
+  },
+  {
     name: 'mcp_auth_observations',
     ddl: `CREATE TABLE IF NOT EXISTS mcp_auth_observations (
     key TEXT PRIMARY KEY,
@@ -891,6 +909,9 @@ const INDEXES: readonly IndexSchema[] = [
   { schema: 'tasks', ddl: 'CREATE INDEX IF NOT EXISTS tasks.idx_tracked_work_scope ON planner_tracked_work (repo_id, feature_id, updated_at DESC)' },
   { schema: 'tasks', ddl: 'CREATE INDEX IF NOT EXISTS tasks.idx_meeting_records_start ON meeting_records (start_at)' },
   { schema: 'main', ddl: 'CREATE INDEX IF NOT EXISTS main.idx_sessions_tracking ON sessions (feature_id, created_at DESC, id)' },
+  // MCP log capture polls only live sessions every tick.
+  { schema: 'main', ddl: 'CREATE INDEX IF NOT EXISTS main.idx_sessions_status_provider ON sessions (status, provider)' },
+  { schema: 'usage', ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_mcp_log_checkpoints_complete ON mcp_log_checkpoints (complete, source_key)' },
   { schema: 'usage', ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_operations_tracking ON meta_operations (feature_id, updated_at DESC, operation_id)' },
   {
     schema: 'usage',
@@ -933,6 +954,18 @@ const INDEXES: readonly IndexSchema[] = [
     ddl: 'CREATE INDEX IF NOT EXISTS main.idx_features_repo_id ON features (repo_id)',
   },
   {
+    // GET /features returns the whole tree (the explorer needs every node); the
+    // index serves its ORDER BY without a temporary sort.
+    schema: 'main',
+    ddl: 'CREATE INDEX IF NOT EXISTS main.idx_features_order ON features (order_index, created_at, id)',
+  },
+  {
+    // Review Board import intent lives in the JSON document; the partial index
+    // keeps the queue read O(pending) without parsing every review.
+    schema: 'content',
+    ddl: "CREATE INDEX IF NOT EXISTS content.idx_pr_reviews_board_pending ON pr_reviews (feature_id) WHERE json_extract(document, '$.reviewBoardPending') = 1",
+  },
+  {
     schema: 'usage',
     ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_usage_events_feature_id ON usage_events (feature_id)',
   },
@@ -969,6 +1002,11 @@ const INDEXES: readonly IndexSchema[] = [
   {
     schema: 'usage',
     ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_retained_usage_day ON retained_usage (day)',
+  },
+  {
+    // Usage-summary anti-join finds live sessions without usage per session id.
+    schema: 'usage',
+    ddl: 'CREATE INDEX IF NOT EXISTS usage.idx_retained_usage_session_id ON retained_usage (session_id)',
   },
   {
     schema: 'usage',

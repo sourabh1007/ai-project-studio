@@ -1,7 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { progressFill } from '../../lib/progress.js';
 import { useAppUpdates } from '../../hooks/use-app-updates.js';
 import { Button } from '../../components/ui.js';
 import { TransientNotice } from '../../components/transient-notice.js';
+import { setTaskbarProgress } from '../../lib/notification-os.js';
+import { updateNotification } from '../notifications/notification-events.js';
+import { useTransitionNotification } from '../notifications/use-transition-notification.js';
 
 /**
  * A slim, dismissible top-of-app banner that surfaces an available/downloading/
@@ -10,8 +14,15 @@ import { TransientNotice } from '../../components/transient-notice.js';
  * anything the updater cannot verify falls back to opening the release page.
  */
 export function UpdateBanner() {
-  const { ui, supported, download, install } = useAppUpdates();
+  const { state, ui, supported, download, install } = useAppUpdates();
   const [dismissed, setDismissed] = useState(false);
+  useTransitionNotification(state, updateNotification);
+  // The taskbar shows a real download fraction only; anything else clears it.
+  const downloadFraction = state.status === 'downloading' && state.total > 0 ? state.percent / 100 : null;
+  useEffect(() => {
+    setTaskbarProgress(downloadFraction);
+  }, [downloadFraction]);
+  useEffect(() => () => setTaskbarProgress(null), []);
 
   if (!supported || !ui.showBanner || dismissed) {
     return null;
@@ -39,7 +50,7 @@ export function UpdateBanner() {
           >
             <div
               className="update-banner-progress-fill"
-              style={{ width: `${ui.progressPercent}%` }}
+              style={progressFill(ui.progressPercent)}
             />
           </div>
         )}

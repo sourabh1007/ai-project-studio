@@ -15,6 +15,7 @@ export const SETTINGS_DESTINATIONS = [
   { id: 'ui:teams', label: 'Saved teams', tab: 'context', description: 'Create, rename and edit teams and members for filtering pull requests by author.' },
   { id: 'ui:context', label: 'Workspace knowledge', tab: 'context', description: 'Edit global shared context and workspace conventions provided to sessions.' },
   { id: 'ui:appearance', label: 'Theme, fonts & motion', tab: 'appearance', description: 'Dark or light theme, colors, font size, readability, density, terminal appearance, animation and reduced motion.' },
+  { id: 'ui:notifications', label: 'Notifications', tab: 'notifications', description: 'Desktop notifications, in-app toasts per category, quiet hours, taskbar badge and flashing, test notification.' },
   { id: 'ui:network', label: 'Network & credentials', tab: 'network', description: 'Inspect outbound connections, integration authentication and delegated credential storage.' },
   { id: 'ui:jobs', label: 'Background jobs', tab: 'background', description: 'Live job status, failures, pause or resume supported maintenance, usage collection and tracker jobs.' },
   { id: 'ui:system', label: 'Health, updates & diagnostics', tab: 'health', description: 'App version, software updates, logs, crashes, cleanup of attachments and review worktrees.' },

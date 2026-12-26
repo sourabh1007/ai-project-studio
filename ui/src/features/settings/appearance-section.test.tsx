@@ -72,6 +72,25 @@ it('renders the appearance heading by default and applies control changes', () =
   expect(hooks.resetCalls).toHaveLength(1);
 });
 
+it('offers the app-wide UI zoom only where native zoom exists', () => {
+  render(<AppearanceSection />);
+  const browserZoom = screen.getByRole('combobox', { name: 'UI zoom' });
+  expect(browserZoom).toBeDisabled();
+  expect(screen.getByText('Use your browser zoom outside the desktop app')).toBeInTheDocument();
+  cleanup();
+  (globalThis as { desktop?: unknown }).desktop = { setZoomFactor: vi.fn() };
+  try {
+    render(<AppearanceSection />);
+    const zoom = screen.getByRole('combobox', { name: 'UI zoom' });
+    expect(zoom).toBeEnabled();
+    expect(within(zoom).getAllByRole('option').map((option) => option.textContent))
+      .toEqual(['90%', '100%', '110%', '120%', '130%', '140%', '150%']);
+    fireEvent.change(zoom, { target: { value: '130' } });
+    expect(hooks.prefsCalls).toContainEqual({ uiZoom: 130 });
+  } finally {
+    delete (globalThis as { desktop?: unknown }).desktop;
+  }
+});
 it('renders appearance controls without the heading when embedded', () => {
   hooks.prefs = { ...hooks.prefs, appearance: 'futuristic', accent: '#111111' };
   render(<AppearanceSection embedded />);
@@ -96,7 +115,7 @@ it('uses compact grouped controls, previewing dropdowns and simple selects', () 
   pick('Code font', 'Geist Mono');
   pick('Console color scheme', 'Matrix');
   pick('Terminal font', 'Silkscreen (pixel)');
-  for (const [label, value] of [['Interface weight', 'light'], ['Text size', 'large'], ['Density', 'cozy'],
+  for (const [label, value] of [['Interface weight', 'light'], ['Text size', 'large'], ['Density', 'compact'],
     ['Corner radius', 'round'], ['Motion', 'reduced'], ['Terminal weight', 'bold'], ['Terminal text size', 'small'],
     ['Terminal line spacing', 'relaxed']] as const) {
     fireEvent.change(screen.getByRole('combobox', { name: label }), { target: { value } });
@@ -106,7 +125,7 @@ it('uses compact grouped controls, previewing dropdowns and simple selects', () 
   fireEvent.click(screen.getByRole('checkbox', { name: 'Suggestions' }));
   expect(hooks.prefsCalls).toEqual([
     { palette: 'dracula' }, { font: 'orbitron' }, { codeFont: 'geist-mono' }, { terminalScheme: 'matrix' },
-    { terminalFont: 'silkscreen' }, { fontWeight: 'light' }, { textSize: 'large' }, { density: 'cozy' },
+    { terminalFont: 'silkscreen' }, { fontWeight: 'light' }, { textSize: 'large' }, { density: 'compact' },
     { radius: 'round' }, { motion: 'reduced' }, { terminalFontWeight: 'bold' }, { terminalTextSize: 'small' },
     { terminalLineHeight: 'relaxed' }, { terminalTextColor: 'theme' }, { terminalTextColor: '#ff8800' },
     { plannerAutosuggest: false },

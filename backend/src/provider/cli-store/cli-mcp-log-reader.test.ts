@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, open: vi.fn(actual.open) };
+  return { ...actual, open: vi.fn(actual.open), stat: vi.fn(actual.stat) };
 });
 import { createCliMcpLogReader } from './cli-mcp-log-reader.js';
 import type { McpLogCursor } from '../../mcp-usage/mcp-log-capture.js';
@@ -13,6 +13,7 @@ import { createMcpLogCapture } from '../../mcp-usage/mcp-log-capture.js';
 import { createDatabase } from '../../persistence/db/connection.js';
 import { createMcpUsageRepo } from '../../persistence/mcp-usage-repo.js';
 import { createMcpLogOwners } from '../../persistence/mcp-log-owners.js';
+import { createMcpLogCheckpointRepo } from '../../persistence/mcp-log-checkpoint-repo.js';
 import { createUsageRollupRepo } from '../../persistence/usage-rollup-repo.js';
 import { ideUsageDefaults } from '../../ide-usage/config.js';
 
@@ -26,13 +27,14 @@ async function fixture(contents: string) {
   return { reader: createCliMcpLogReader(root), path };
 }
 afterEach(async () => { await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
-const start = { offset: 0, skipping: false };
+const start = { offset: 0, skipping: false, fileId: null };
 
 describe('bounded read-only CLI event logs', () => {
   it('preserves UTF-8, CRLF and trailing records across appends', async () => {
     const { reader, path } = await fixture('{"name":"\u00e9"}\r\n\n{"partial"');
     const first = await reader.read('session', start, 1000);
     expect(first.lines).toEqual(['{"name":"\u00e9"}\r']);
+    expect(first.file).toEqual({ size: 26, mtimeMs: expect.any(Number), fileId: expect.any(String) });
     const partial = await reader.read('session', first.cursor, 1000);
     expect(partial.lines).toEqual([]);
     expect(partial.cursor).toEqual(first.cursor);
@@ -42,19 +44,26 @@ describe('bounded read-only CLI event logs', () => {
     const eof = await reader.read('session', last.cursor, 1000);
     expect(eof.cursor).toEqual(last.cursor);
     expect(eof.lines).toEqual([]);
+    expect(eof.cursor.offset).toBe(eof.file?.size);
   });
   it('resets a truncated source and discards oversized records until newline', async () => {
     const { reader, path } = await fixture('x'.repeat(10) + '\n{}\n');
     const first = await reader.read('session', start, 5);
-    expect(first).toEqual({ lines: [], cursor: { offset: 5, skipping: true }, oversized: true });
+    const fileId = first.cursor.fileId;
+    expect(first).toMatchObject({ lines: [], cursor: { offset: 5, skipping: true, fileId }, oversized: true });
     const second = await reader.read('session', first.cursor, 5);
-    expect(second.cursor).toEqual({ offset: 10, skipping: true });
+    expect(second.cursor).toEqual({ offset: 10, skipping: true, fileId });
     const third = await reader.read('session', second.cursor, 5);
     expect(third.lines).toEqual(['{}']);
     await writeFile(path, '{}\n');
-    const reset = await reader.read('session', { offset: 100, skipping: true }, 5);
+    const reset = await reader.read('session', { offset: 100, skipping: true, fileId }, 5);
     expect(reset.lines).toEqual(['{}']);
-    expect(reset.cursor).toEqual({ offset: 3, skipping: false });
+    expect(reset.cursor).toEqual({ offset: 3, skipping: false, fileId: reset.file?.fileId });
+  });
+  it('restarts from the beginning when the log was replaced by a different file', async () => {
+    const { reader } = await fixture('{"a":1}\n{"b":2}\n');
+    const replaced = await reader.read('session', { offset: 8, skipping: true, fileId: 'other' }, 1000);
+    expect(replaced.lines).toEqual(['{"a":1}', '{"b":2}']);
   });
   it('retains a partial oversized record skip state until its terminating newline arrives', async () => {
     const { reader, path } = await fixture('12345xx');
@@ -67,14 +76,14 @@ describe('bounded read-only CLI event logs', () => {
   it.each([
     ['../outside', 4, start], ['', 4, start], ['x'.repeat(129), 4, start],
     ['session', 0, start], ['session', 1048577, start], ['session', 1.5, start],
-    ['session', 4, { offset: -1, skipping: false }], ['session', 4, { offset: 1.5, skipping: false }],
+    ['session', 4, { offset: -1, skipping: false, fileId: null }], ['session', 4, { offset: 1.5, skipping: false, fileId: null }],
   ] as [string, number, McpLogCursor][])('rejects unsafe identities or read bounds %s %s', async (id, limit, cursor) => {
     await expect(createCliMcpLogReader('.').read(id, cursor, limit)).rejects.toThrow('Invalid MCP log');
   });
   it('treats an absent source as an empty read so capture retries silently', async () => {
     const { reader } = await fixture('');
     const result = await reader.read('missing', start, 20);
-    expect(result).toEqual({ lines: [], cursor: start, oversized: false });
+    expect(result).toEqual({ lines: [], cursor: start, oversized: false, file: null });
   });
   it('surfaces genuine IO failures rather than masking them as empty', async () => {
     const { reader } = await fixture('');
@@ -82,7 +91,14 @@ describe('bounded read-only CLI event logs', () => {
     vi.mocked(fsPromises.open).mockRejectedValueOnce(failure);
     await expect(reader.read('session', start, 20)).rejects.toThrow('denied');
   });
-  it('captures native built-in and configured calls through persistent rollups, replay and deletion', async () => {
+  it('stats a log without reading it, reporting absence and IO failures distinctly', async () => {
+    const { reader } = await fixture('{}\n');
+    expect(await reader.stat('session')).toEqual({ size: 3, mtimeMs: expect.any(Number), fileId: expect.any(String) });
+    expect(await reader.stat('missing')).toBeNull();
+    await expect(reader.stat('../outside')).rejects.toThrow('Invalid MCP log');
+    vi.mocked(fsPromises.stat).mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EPERM' }));
+    await expect(reader.stat('session')).rejects.toThrow('denied');
+  });  it('captures native built-in and configured calls through persistent rollups, replay and deletion', async () => {
     const at = '2026-09-26T12:00:00.000Z';
     const lines = [
       { type: 'tool.execution_start', timestamp: at, data: {
@@ -102,8 +118,9 @@ describe('bounded read-only CLI event logs', () => {
       const usage = createMcpUsageRepo(db);
       const rollups = createUsageRollupRepo(db, ideUsageDefaults);
       const deps = {
-        reader, usage, owners: createMcpLogOwners(db), logger: { warn: () => { throw new Error('Unexpected capture warning'); } },
-        sourcesPerTick: 8, bytesPerSource: 4096, maxCachedSources: 16,
+        reader, usage, owners: createMcpLogOwners(db), logger: { warn: () => { throw new Error('Unexpected capture warning'); }, debug: () => {} },
+        checkpoints: createMcpLogCheckpointRepo(db), now: () => 0,
+        sourcesPerTick: 8, bytesPerSource: 4096, completedSweepIntervalMs: 60000, completedSweepPerTick: 8,
       };
       await createMcpLogCapture(deps).tick();
       await createMcpLogCapture(deps).tick();

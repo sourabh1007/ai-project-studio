@@ -309,12 +309,54 @@ callbacks do not count as producers, avoiding self-blocking teardown.
 These keep the API thread and the machine responsive. The full list with file
 paths is in [backend-modules.md › Runtime invariants](backend-modules.md#runtime-invariants).
 
-- **CLI discovery is cached.** A PATH × PATHEXT scan is hundreds of synchronous
-  `existsSync` calls. `main.ts` routes all discovery through
+- **CLI discovery is cached and prewarmed.** A PATH × PATHEXT scan is hundreds
+  of synchronous `existsSync` calls. `main.ts` routes all discovery through
   `kernel/cached-exists.ts` (15 s TTL, cleared around CLI installs); expired
-  entries are served while an async `fs/promises` re-check runs, so no request
-  ever performs the synchronous scan. Use `resolveCliExecutable`/`cliExists`;
-  never add a synchronous filesystem scan to a request path.
+  entries are served while an async `fs/promises` re-check runs. Never-seen
+  candidates are probed asynchronously by `prewarmCliDiscovery` at startup,
+  after PATH changes and installs, and awaited by the CLI install-status routes
+  before their synchronous read; PTY spawns resolve through the same cache. Use
+  `resolveCliExecutable`/`cliExists`; never add a synchronous filesystem scan to
+  a request path.
+- **MCP/skill usage capture is resumable and live-first.** `mcp-usage/mcp-log-capture.ts`
+  persists a checkpoint per CLI session log in `usage.mcp_log_checkpoints`
+  (byte offset, file identity/size/mtime, `complete`, `partial_reported`). Each
+  tick (`mcpUsage.pollIntervalMs`, 1.5 s) reads only live sources (running
+  sessions, open warm operations; up to `sourcesPerTick` 8 ×
+  `bytesPerSource` 256 KiB) and yields to the event loop between sources. Ended
+  sources are drained once and marked complete at end of file; the pending
+  backlog is scanned only at startup, while it has more pages, when a live
+  source ends, and on the completed-source sweep, which `stat`s
+  `completedSweepPerTick` (64) completed logs per tick every
+  `completedSweepIntervalMs` (10 min) and reopens any that grew or were
+  replaced. A restart therefore re-parses nothing already complete; replays
+  stay idempotent through durable call identities. "MCP usage log capture is
+  partial" is warned once per source ever, then logged at debug.
+- **Repeatedly failing background jobs back off.** `background-jobs-service.ts`
+  doubles the retry delay for each consecutive identical failure (from the
+  job's `intervalMs`, or `backoffMs` for subsystem-driven jobs such as
+  `credential-refresh` and `quota-probes`) up to `backgroundJobs.maxBackoffMs`
+  (6 h). The first failure is logged in full, repeats as
+  "Background job still failing" with `failures` and `nextRetryAt`. While
+  backing off, opted-in tracked work is skipped with `BackgroundJobBackoffError`.
+  Success, any configuration override change, or (for quota probes) a
+  metasession provider change resets the streak. `GET /background-jobs`
+  exposes `failures`, `retryAt`, `nextRunAt` and an actionable `lastError`.
+- **List endpoints are bounded or justified.** `GET /planner/tasks` accepts
+  optional `from`/`to` (`YYYY-MM-DD`, inclusive) and `limit`; it returns newest
+  first. A bounded request (any of `from`/`to`/`limit`) never returns more than
+  `planner.maxListLimit` (5,000, also the default); an unbounded request returns
+  every task so the Planner's backlog and old undated work are never hidden.
+  Planner summaries list only their scope's date range.
+  `GET /features` and `GET /repos` return the whole (small) catalog because the
+  explorer and pickers build trees from it; each is one indexed query. Live
+  session lookups use `SessionRepo.listByStatus` (index
+  `sessions(status, provider)`), workspace stats use `countVisible`, and the
+  Review Board queue reads a partial index instead of parsing every review.
+  `GET /usage/summary` aggregates usage and usage-less sessions per tree node in
+  SQL (in a worker), so it never materializes sessions or usage rows. Back new
+  `WHERE`/`ORDER BY` columns with an index and assert it with
+  `EXPLAIN QUERY PLAN` in the repo test.
 - **No synchronous child processes or recursive deletes** on request paths:
   use async spawns and `fs/promises.rm`, never `execSync`/`spawnSync`/`rmSync`.
 - **Kill trees before parents.** Cold CLI runs call
@@ -338,8 +380,10 @@ paths is in [backend-modules.md › Runtime invariants](backend-modules.md#runti
 
 Chromium allows 6 HTTP/1.1 connections per origin, and a request waiting for a
 socket would burn its timeout before being sent. The UI therefore keeps one
-shared SSE, a long-request lane, a bounded read lane whose timeout starts at
-dispatch, shared in-flight GETs (cleared by any write), visibility-paused polls
+shared SSE, a long-request lane, a bounded interactive read lane plus a
+separate slow lane for status/inspection reads (both with timeouts that start
+at dispatch), shared in-flight GETs (cleared by any write), polls paused while
+the window or their kept-alive view is hidden (intervals clamped to ≥ 1 s)
 and per-feature session refetch. Rules and files:
 [ui-guide.md › Connection budget](ui-guide.md#connection-budget-and-live-data-do-not-break).
 Frequent pollers use `/meta/pools?view=summary`, which omits per-session turn
@@ -559,6 +603,39 @@ updates** (`features/updates/software-update-section.tsx`).
 desktop/tests/release-candidate.test.cjs` covers selection, trust, checksum,
 install handoff and fallbacks with injected IO. They do not exercise a live
 download, a real installer or a real bundle swap.
+## Desktop notifications and taskbar signals
+- `desktop/os-notifications.cjs` performs the OS effects for the renderer's
+  notification centre; Electron objects are injected so it is unit-tested.
+  Wired in `desktop/main.cjs` (`registerNotificationIpc`) and exposed by the
+  preload as `window.desktop.notifications` (typed in
+  `ui/src/lib/desktop-bridge.ts`, used via `ui/src/lib/notification-os.ts`).
+- **IPC** (every handler requires `isTrustedSender`):
+  - `notifications:show` (invoke) — payload validated (id `[\w:.@-]{1,200}`,
+    title ≤ 200 and body ≤ 1000 characters, control characters stripped).
+    With `onlyWhenBackground` it is skipped while the main window is visible,
+    unminimized and focused. Shown notifications stay referenced (≤ 20) so
+    clicks survive GC; a repeated id replaces the previous one. Windows:
+    critical ones use `timeoutType: 'never'`; Linux sets `urgency`.
+    Clicking restores/shows/focuses the main window and sends
+    `notifications:activate` `{ id }` to it; the renderer runs the entry's
+    action or opens the centre.
+  - `notifications:badge` (main window only) — unread count: macOS/Linux
+    `app.setBadgeCount`; Windows a generated 16×16 red dot overlay
+    (`setOverlayIcon`, no image asset) with an "N unread notifications"
+    description, cleared at 0.
+  - `notifications:attention` — macOS `app.dock.bounce` (critical or
+    informational); elsewhere `flashFrame(true)` on an unfocused window until
+    it is focused.
+  - `notifications:progress` (main window only) — `setProgressBar` with a
+    fraction in [0, 1] or `-1` to clear. Only update downloads report a
+    determinate value; everything else clears it.
+- The renderer decides routing (preferences, quiet hours, background state);
+  the main process only validates and performs the effect. In a browser or an
+  older shell without the namespace every call is a no-op.
+- **Testing:** `desktop/tests/os-notifications.test.cjs` (validation,
+  background gating, click focus/activation, badge/overlay, attention,
+  progress, IPC sender rules) and `preload-integration.test.cjs`. Real OS
+  toasts, badges and flashing are not exercised.
 ## Desktop shutdown, restart and force restart
 - **Normal Quit / Restart / Update** stay cooperative: the desktop asks the
   backend to stop (IPC + HTTP) and proceeds only after it acknowledges cleanup

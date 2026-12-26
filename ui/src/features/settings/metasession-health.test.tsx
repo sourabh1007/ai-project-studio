@@ -4,6 +4,7 @@ import { ApiProvider } from '../../app/api-context.js';
 import type { ApiClient } from '../../lib/api.js';
 import type { MetaHealth, MetaPoolStat, MetaPoolsStatus } from '../../lib/types.js';
 import { clearToasts, getToasts } from '../../lib/toasts.js';
+import { getNotificationCenter } from '../../lib/notification-center.js';
 import { OPEN_METASESSIONS_EVENT } from '../../lib/metasession-view.js';
 import { resetMetasessionHealth, useMetasessionHealthAlerts } from '../../hooks/use-metasession-health.js';
 import {
@@ -196,7 +197,7 @@ describe('shared metasession health', () => {
     window.addEventListener(OPEN_METASESSIONS_EVENT, opened);
     render(<ApiProvider value={client}><Alerts /></ApiProvider>);
     await waitFor(() => expect(getToasts()).toHaveLength(1));
-    expect(getToasts()[0]).toMatchObject({ kind: 'error', title: 'Metasessions need your help', durationMs: 10_000 });
+    expect(getToasts()[0]).toMatchObject({ kind: 'error', title: 'Metasessions need your help', durationMs: null });
     expect(screen.getByRole('alert')).toBeInTheDocument();
     getToasts()[0]!.action!.onSelect();
     expect(opened).toHaveBeenCalledOnce();
@@ -207,6 +208,16 @@ describe('shared metasession health', () => {
     await act(async () => { await refreshMetasessionHealth(); });
     expect(getToasts().at(-1)).toMatchObject({ kind: 'success', title: 'Metasessions recovered' });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    const toasts = getToasts().length;
+    current = pools(health({ state: 'degraded', actions: [], message: 'One worker is down.' }));
+    await act(async () => { await refreshMetasessionHealth(); });
+    expect(getNotificationCenter().entries[0]).toMatchObject({ title: 'Metasession pool degraded', severity: 'info',
+      target: { kind: 'view', view: 'settings', section: 'metasession' } });
+    current = pools(health({ state: 'healthy', actions: [], message: 'All workers are ready.' }));
+    await act(async () => { await refreshMetasessionHealth(); });
+    expect(getNotificationCenter().entries[0]).toMatchObject({ title: 'Metasession pool recovered', kind: 'success' });
+    expect(getToasts()).toHaveLength(toasts);
   });
 
   it('keeps the last health when a poll fails and skips polls while hidden', async () => {

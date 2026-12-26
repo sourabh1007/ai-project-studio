@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -13,7 +13,6 @@ import { IDE_PALETTES } from '../lib/terminal-schemes.js';
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (path: string): string => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
 const tokens = `\n${read(join(here, 'design-tokens.css'))}`;
-const app = `\n${read(join(here, 'app.css'))}`;
 
 type Rgb = [number, number, number];
 const hex = (value: string): Rgb => {
@@ -61,8 +60,20 @@ const PALETTE_VARIANTS = IDE_PALETTES.filter((palette) => palette !== 'default')
     return { palette, theme, t };
   }));
 const SURFACES = ['--surface', '--surface-strong', '--panel', '--panel-sidebar', '--panel-inset', '--panel-editor'];
-const planner = block(app, ':root');
-const plannerDark = block(app, "[data-theme='dark']");
+// Appearances and IDE schemes derive these from their own AA-checked colours
+// (design-tokens.css "Derived readable tokens"); defaults carry hand-tuned hex.
+// Schemes mix the hue 70% toward --text; appearances only swap the border.
+const DERIVED: Record<string, string> = {
+  '--success-text': '--success', '--warning-text': '--warning', '--danger-text': '--danger', '--border-control': '--border-strong',
+};
+const isDefault = (variant: string) => variant === 'light' || variant === 'dark';
+const isAppearance = (variant: string) => /^(clarity|futuristic)-/.test(variant);
+const toHex = (rgb: Rgb) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+const resolveToken = (t: Record<string, string>, variant: string, name: string): string => {
+  if (isDefault(variant) || !DERIVED[name]) return t[name]!;
+  if (isAppearance(variant)) return name === '--border-control' ? t['--border-strong']! : t[name]!;
+  return toHex(blend(hex(t[DERIVED[name]!]!), hex(t['--text']!), 0.7));
+};
 
 interface Row { label: string; variant: string; value: number; min: number }
 const rows: Row[] = [];
@@ -71,59 +82,85 @@ function record(label: string, variant: string, fg: Rgb, bg: Rgb, min: number): 
   rows.push({ label, variant, value: Math.round(ratio(fg, bg) * 100) / 100, min });
 }
 
-/** Text over an optional alpha tint, over each default surface. */
-function onSurfaces(label: string, fg: (t: Record<string, string>, dark: boolean) => Rgb,
-  tint?: { color: string; alpha: number }): void {
+type Fg = (t: Record<string, string>, dark: boolean, variant: string) => Rgb;
+/** Text (or, with `min`, a UI boundary) over an optional alpha tint of a token, over each surface. */
+function onSurfaces(label: string, fg: Fg, tint?: { token: string; alpha: number }, min = 4.5,
+  surfaces: readonly string[] = SURFACES): void {
   for (const [variant, { dark: isDark, t }] of Object.entries(VARIANTS)) {
-    for (const surface of SURFACES) {
+    for (const surface of surfaces) {
       const base = hex(t[surface]!);
-      const bg = tint ? blend(hex(tint.color), base, tint.alpha) : base;
-      record(`${label} on ${surface}`, variant, fg(t, isDark), bg, 4.5);
+      const bg = tint ? blend(hex(resolveToken(t, variant, tint.token)), base, tint.alpha) : base;
+      record(`${label} on ${surface}`, variant, fg(t, isDark, variant), bg, min);
     }
   }
 }
-const token = (name: string) => (t: Record<string, string>): Rgb => hex(t[name]!);
-const mixWithText = (color: string, pct: number) => (t: Record<string, string>): Rgb =>
-  blend(hex(color), hex(t['--text']!), pct);
+const token = (name: string): Fg => (t, _dark, variant) => hex(resolveToken(t, variant, name));
+const tokenMix = (name: string, pct: number): Fg => (t, _dark, variant) =>
+  blend(hex(resolveToken(t, variant, name)), hex(t['--text']!), pct);
 
-// Status-bar text. Busy no longer uses --accent (it equalled the bar in light).
+// Status bar: neutral background; every label uses the bar's foreground and
+// errors use --danger-text (non-text error dot --danger at 3:1).
 for (const [variant, { t }] of Object.entries(VARIANTS)) {
   const bar = hex(t['--statusbar-bg']!);
-  record('statusbar error label', variant, hex('#ffc9c4'), bar, 4.5);
-  record('statusbar busy label (statusbar-fg)', variant, hex(t['--statusbar-fg']!), bar, 4.5);
-  record('statusbar error dot (non-text)', variant, hex('#ffa198'), bar, 3);
+  record('statusbar label (statusbar-fg)', variant, hex(t['--statusbar-fg']!), bar, 4.5);
+  if (isDefault(variant) || variant.startsWith('clarity') || variant.startsWith('futuristic')) {
+    record('statusbar error label (danger-text)', variant, hex(resolveToken(t, variant, '--danger-text')), bar, 4.5);
+    record('statusbar error dot (non-text)', variant, hex(t['--danger']!), bar, 3);
+  }
 }
 
+// Task Tracker kinds: fills carry --on-fill; -text variants sit on 14% tints.
 for (const kind of ['review', 'agent', 'session']) {
+  for (const [variant, { t }] of Object.entries(VARIANTS)) {
+    record(`planner ${kind} on-fill text on fill`, variant, hex(t['--on-fill']!), hex(t[`--kind-${kind}`]!), 4.5);
+  }
+  onSurfaces(`planner ${kind} chip text`, token(`--kind-${kind}-text`), { token: `--kind-${kind}`, alpha: 0.14 });
+}
+onSurfaces('planner summary date (agent)', token('--kind-agent-text'), { token: '--kind-agent', alpha: 0.12 });
+
+// Accent-hued text on accent tints (buttons, chips, selected rows).
+// Runtime accents (every preset) resolve --accent/--accent-text in lib/accent.ts.
+for (const accent of ACCENT_KEYS) {
   for (const [variant, { dark: isDark, t }] of Object.entries(VARIANTS)) {
-    const map = isDark ? plannerDark : planner;
-    const fill = hex(planner[`--kind-${kind}`]!);
-    record(`planner ${kind} white on fill`, variant, hex('#ffffff'), fill, 4.5);
+    const resolved = resolveAccent(accent, isDark ? 'dark' : 'light');
     for (const surface of SURFACES) {
-      const base = hex(t[surface]!);
-      record(`planner ${kind} chip text on ${surface}`, variant, hex(map[`--kind-${kind}-text`]!),
-        blend(fill, base, 0.14), 4.5);
+      record(`accent ${accent} accent-text on 14% tint on ${surface}`, variant, hex(resolved.text),
+        blend(hex(resolved.color), hex(t[surface]!), 0.14), 4.5);
     }
   }
 }
-onSurfaces('planner summary date (agent)', (_t, d) => hex((d ? plannerDark : planner)['--kind-agent-text']!),
-  { color: planner['--kind-agent']!, alpha: 0.12 });
-onSurfaces('automation mode long', mixWithText('#38bdf8', 0.45), { color: '#38bdf8', alpha: 0.14 });
-onSurfaces('automation mode short', mixWithText('#a78bfa', 0.5), { color: '#a78bfa', alpha: 0.14 });
-onSurfaces('rb-fs problem', mixWithText('#f0883e', 0.45), { color: '#f0883e', alpha: 0.1 });
-onSurfaces('rb-fs recommendation', mixWithText('#3fb950', 0.45), { color: '#3fb950', alpha: 0.1 });
-onSurfaces('rb-fs risk', mixWithText('#58a6ff', 0.45), { color: '#58a6ff', alpha: 0.1 });
-const tokenMix = (name: string, pct: number) => (t: Record<string, string>): Rgb =>
-  blend(hex(t[name]!), hex(t['--text']!), pct);
-onSurfaces('metamodel low', tokenMix('--success', 0.75), { color: '#2ea043', alpha: 0.16 });
-onSurfaces('metamodel medium', tokenMix('--warning', 0.75), { color: '#dbab0a', alpha: 0.18 });
-onSurfaces('metamodel high/warn', tokenMix('--danger', 0.75), { color: '#f85149', alpha: 0.16 });
-onSurfaces('provider badge copilot / diff hunk', mixWithText('#a371f7', 0.65));
-onSurfaces('provider badge agency', mixWithText('#3bb4e8', 0.55));
+// Semantic status text on surfaces and on 14% tints of its own hue.
+for (const [name, hue] of [['--success-text', '--success'], ['--warning-text', '--warning'], ['--danger-text', '--danger']]) {
+  onSurfaces(`${name}`, token(name!));
+  onSurfaces(`${name} on 14% tint`, token(name!), { token: hue!, alpha: 0.14 });
+}
+for (const [variant, { t }] of Object.entries(VARIANTS)) {
+  record('on-danger text on danger fill', variant, hex(t['--on-danger']!), hex(t['--danger']!), 4.5);
+}
+// Control boundaries (inputs, selects, secondary buttons) need 3:1.
+onSurfaces('border-control boundary', token('--border-control'), undefined, 3,
+  ['--surface', '--panel', '--panel-sidebar', '--bg', '--panel-editor']);
+// Charts and graphs: each categorical colour is a 3:1 graphic on the canvas.
+for (let index = 1; index <= 6; index++) {
+  onSurfaces(`chart-${index} graphic`, token(`--chart-${index}`), undefined, 3, ['--surface', '--panel-editor', '--bg']);
+}
+// Disabled text is exempt from WCAG; keep it at least 3:1 so it stays legible.
+onSurfaces('text-disabled (exempt, >=3)', token('--text-disabled'), undefined, 3,
+  ['--surface', '--surface-strong', '--panel']);
+// Chart-hued text in Monitors, Review Board and graphs (mixed toward --text).
+onSurfaces('automation mode long', tokenMix('--chart-5', 0.45), { token: '--chart-5', alpha: 0.14 });
+onSurfaces('automation mode short', tokenMix('--chart-4', 0.5), { token: '--chart-4', alpha: 0.14 });
+onSurfaces('rb-fs problem', tokenMix('--chart-2', 0.45), { token: '--chart-2', alpha: 0.1 });
+onSurfaces('rb-fs recommendation', tokenMix('--success', 0.45), { token: '--success', alpha: 0.1 });
+onSurfaces('rb-fs risk', tokenMix('--chart-1', 0.45), { token: '--chart-1', alpha: 0.1 });
+onSurfaces('metamodel low', token('--success-text'), { token: '--success', alpha: 0.16 });
+onSurfaces('metamodel medium', token('--warning-text'), { token: '--warning', alpha: 0.18 });
+onSurfaces('metamodel high/warn', token('--danger-text'), { token: '--danger', alpha: 0.16 });
+onSurfaces('provider badge copilot / diff hunk', tokenMix('--chart-4', 0.65));
+onSurfaces('provider badge agency', tokenMix('--chart-5', 0.55));
 onSurfaces('status text warning', token('--warning'));
 onSurfaces('status text danger', token('--danger'));
 onSurfaces('status text success', token('--success'));
-
 for (const { palette, theme, t } of PALETTE_VARIANTS) {
   const variant = `${palette}-${theme}`;
   for (const surface of [...SURFACES, '--panel-titlebar', '--item-hover', '--item-active']) {
@@ -142,6 +179,10 @@ describe('composed contrast of default palettes', () => {
     expect(new Set(rows.map((r) => r.variant)).size).toBe(6 + PALETTE_VARIANTS.length);
     expect(PALETTE_VARIANTS).toHaveLength((IDE_PALETTES.length - 1) * 2);
     if (process.env.CSS_RATIOS) console.table(rows.filter((r) => r.value < r.min + 0.6));
+    if (process.env.CSS_RATIOS_OUT) {
+      writeFileSync(process.env.CSS_RATIOS_OUT, ['variant\tpair\tratio\tmin',
+        ...rows.map((r) => `${r.variant}\t${r.label}\t${r.value}\t${r.min}`)].join('\n'));
+    }
   });
 
   it('keeps every measured pair at its required ratio', () => {

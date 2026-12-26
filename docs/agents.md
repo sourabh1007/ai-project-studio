@@ -39,8 +39,8 @@ Studio never collects native credentials.
    credits per run from it.
 5. **Injected dependencies.** Engines receive ports via `*Deps`; no globals or
    cross-agent imports. Wire everything in `backend/src/main.ts`.
-6. **UI isolation.** The workspace renders each agent tab inside an
-   `ErrorBoundary` + `Suspense`; a broken agent shows a fallback, never takes
+6. **UI isolation.** The workspace renders each agent tab inside a
+   `ViewErrorBoundary` + `Suspense`; a broken agent shows a fallback, never takes
    down the shell. UI modules talk to the host only through `AgentUiContext`.
 
 ## Where it lives
@@ -75,7 +75,9 @@ Backend registration is one array in `main.ts`: `createAgentRegistry([...])`
 
 Engine routes are feature-scoped: `/features/:featureId/review-board/...`,
 `/features/:featureId/new-task/:attachmentId/...`,
-`/features/:featureId/bug-bash/:attachmentId/...`.
+`/features/:featureId/bug-bash/:attachmentId/...`. Long runs are owned by the
+backend, not the request: a closed stream only detaches, and a GET `.../stream`
+route reattaches (Review Board: `.../review-board/run/stream`).
 
 ## Live AI credits
 

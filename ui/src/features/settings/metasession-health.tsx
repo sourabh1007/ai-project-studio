@@ -1,4 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { progressFill } from '../../lib/progress.js';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useApi } from '../../app/api-context.js';
 import { Button, ErrorText, Modal } from '../../components/ui.js';
 import { CheckIcon, CopyIcon, RefreshIcon, WarningIcon } from '../../components/icons.js';
@@ -9,7 +11,7 @@ import { useAsync } from '../../hooks/use-async.js';
 import { refreshMetasessionHealth, useMetasessionHealth } from '../../hooks/use-metasession-health.js';
 import {
   ACTION_LABEL, HEALTH_TITLE, HEALTH_TONE, LANE_INFO, SOURCE_LABEL, attemptLine, capacityPaths, cliLoginCommand, compactNumber,
-  serviceHue, usageBars, type UsageMetric,
+  serviceColor, usageBars, type UsageMetric,
 } from '../../lib/metasession-view.js';
 import { formatDuration } from '../../lib/metasession-format.js';
 import type { MetaCredentialSource, MetaHealth, MetaPoolStat, MetaPoolsStatus, MetaRecoveryAction } from '../../lib/types.js';
@@ -265,10 +267,7 @@ export function MetasessionUsagePanel() {
   const [hours, setHours] = useState(24);
   const [metric, setMetric] = useState<UsageMetric>('turns');
   const usage = useAsync(() => api.getMetaUsage(hours), [hours]);
-  useEffect(() => {
-    const timer = setInterval(usage.reload, 30_000);
-    return () => clearInterval(timer);
-  }, [usage.reload]);
+  useVisibleInterval(usage.reload, 30_000);
   const bars = usage.data ? usageBars(usage.data.services, metric) : [];
   return (
     <section className="mh-usage" aria-label="Metasession usage by service">
@@ -296,9 +295,9 @@ export function MetasessionUsagePanel() {
           <ul className="mh-usage-bars">
             {bars.map(({ service, value, percent }, index) => (
               <li key={service.service} style={{ ['--bar-delay' as string]: `${index * 40}ms` }}>
-                <span className="mh-usage-name"><i style={{ background: `hsl(${serviceHue(service.service)} 70% 55%)` }} />{service.service}</span>
+                <span className="mh-usage-name"><i style={{ background: serviceColor(service.service) }} />{service.service}</span>
                 <span className="mh-usage-track">
-                  <span className="mh-usage-fill" style={{ width: `${percent}%`, background: `hsl(${serviceHue(service.service)} 70% 55%)` }} />
+                  <span className="mh-usage-fill" style={{ ...progressFill(percent), background: serviceColor(service.service) }} />
                 </span>
                 <span className="mh-usage-value">{compactNumber(value)}</span>
                 <span className="mh-usage-meta muted">

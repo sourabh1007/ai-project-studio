@@ -1,4 +1,4 @@
-import type { Session } from './session-contract.js';
+import type { Session, SessionStatus } from './session-contract.js';
 
 /** Persistence port for sessions. Implemented by the persistence module. */
 export interface SessionRepo {
@@ -18,7 +18,16 @@ export interface SessionRepo {
    * {@link listByFeature} which hides internal sessions from feature views.
    */
   listByFeatureAll(featureId: string): Session[];
+  /**
+   * Every session. Only for whole-workspace passes that genuinely need all
+   * rows (startup migrations, import de-duplication, worktree safety checks);
+   * request paths use the indexed {@link listByStatus} or {@link countVisible}.
+   */
   listAll(): Session[];
+  /** Sessions in any of the given statuses (indexed); e.g. live ones for reconciliation. */
+  listByStatus(statuses: readonly SessionStatus[]): Session[];
+  /** Counts of user-visible (non-internal) sessions without materializing them. */
+  countVisible(): { total: number; running: number };
   /** Updates only the display name; null reverts to the ordinal label. */
   rename(id: string, name: string | null): void;
   /**

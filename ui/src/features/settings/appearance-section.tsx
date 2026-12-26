@@ -27,6 +27,7 @@ import {
   TERMINAL_SCHEMES,
   TERMINAL_TEXT_SIZES,
   UI_FONT_WEIGHTS,
+  UI_ZOOM_STEPS,
   accentColor,
   accentSwatch,
   accentWasAdjusted,
@@ -43,7 +44,9 @@ import {
   type TerminalFont,
   type TerminalScheme,
   type UiPreferences,
+  type UiZoom,
 } from '../../lib/ui-preferences.js';
+import { desktopBridge } from '../../lib/desktop-bridge.js';
 
 const THEME_MODES: ThemeMode[] = ['system', 'light', 'dark'];
 
@@ -181,6 +184,7 @@ export function AppearanceSection({ embedded }: { embedded?: boolean } = {}) {
   const { mode, theme, setMode } = useTheme();
   const { prefs, setPrefs, reset } = useUiPreferences();
   const saveError = useAppearanceSaveError();
+  const canZoom = typeof desktopBridge()?.setZoomFactor === 'function';
   const embeddedHeadingRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
@@ -271,6 +275,12 @@ export function AppearanceSection({ embedded }: { embedded?: boolean } = {}) {
         </Field>
         <Field label="Text size">
           <Choice label="Text size" value={prefs.textSize} options={TEXT_SIZES} onChange={(textSize) => setPrefs({ textSize })} />
+        </Field>
+        <Field label="UI zoom" hint={canZoom ? 'Scales the whole app; Ctrl/Cmd + = / - / 0' : 'Use your browser zoom outside the desktop app'}>
+          <select className="input appearance-select" aria-label="UI zoom" value={prefs.uiZoom} disabled={!canZoom}
+            onChange={(event) => setPrefs({ uiZoom: Number(event.target.value) as UiZoom })}>
+            {UI_ZOOM_STEPS.map((step) => <option key={step} value={step}>{step}%</option>)}
+          </select>
         </Field>
         <Field label="Code font" hint="Code blocks, diffs, paths and inline code">
           <RichSelect<TerminalFont> label="Code font" value={prefs.codeFont} groups={monoGroups}

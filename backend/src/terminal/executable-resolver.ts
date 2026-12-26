@@ -15,17 +15,13 @@ export interface ResolveExecutableDeps {
 const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 
 /**
- * Resolves a command name to a concrete executable path. Windows ConPTY (via
- * node-pty) does not search PATH or apply PATHEXT the way `child_process` does,
- * so a bare name like `copilot` must be resolved to `C:\...\copilot.exe` before
- * it can be spawned. Pure and fully testable; falls back to the original
- * command when nothing matches so the caller surfaces a clear spawn error.
+ * Every path {@link resolveExecutable} may probe for command, in probe order.
+ * Lets callers check them asynchronously ahead of a synchronous resolution.
  */
-export function resolveExecutable(
+export function executableCandidates(
   command: string,
-  deps: ResolveExecutableDeps = {},
-): string {
-  const fileExists = deps.fileExists ?? existsSync;
+  deps: Omit<ResolveExecutableDeps, 'fileExists'> = {},
+): string[] {
   const isWindows = deps.isWindows ?? process.platform === 'win32';
   const pathApi = isWindows ? win32 : posix;
   const { delimiter, isAbsolute, join, sep } = pathApi;
@@ -46,17 +42,25 @@ export function resolveExecutable(
     isWindows ? [...exts.map((ext) => base + ext), base] : [base];
 
   if (isAbsolute(command) || command.includes(sep) || command.includes('/')) {
-    return withExts(command).find(fileExists) ?? command;
+    return withExts(command);
   }
-
-  const dirs = (deps.pathEnv ?? process.env.PATH ?? '')
+  return (deps.pathEnv ?? process.env.PATH ?? '')
     .split(delimiter)
-    .filter((dir) => dir.length > 0);
-  for (const dir of dirs) {
-    const match = withExts(join(dir, command)).find(fileExists);
-    if (match) {
-      return match;
-    }
-  }
-  return command;
+    .filter((dir) => dir.length > 0)
+    .flatMap((dir) => withExts(join(dir, command)));
+}
+
+/**
+ * Resolves a command name to a concrete executable path. Windows ConPTY (via
+ * node-pty) does not search PATH or apply PATHEXT the way `child_process` does,
+ * so a bare name like `copilot` must be resolved to `C:\...\copilot.exe` before
+ * it can be spawned. Pure and fully testable; falls back to the original
+ * command when nothing matches so the caller surfaces a clear spawn error.
+ */
+export function resolveExecutable(
+  command: string,
+  deps: ResolveExecutableDeps = {},
+): string {
+  const fileExists = deps.fileExists ?? existsSync;
+  return executableCandidates(command, deps).find(fileExists) ?? command;
 }

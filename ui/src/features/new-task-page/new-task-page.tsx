@@ -1,3 +1,4 @@
+import { progressFill } from '../../lib/progress.js';
 import {
   useCallback,
   useEffect,
@@ -8,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useApi } from '../../app/api-context.js';
+import { useNewTaskNotifications } from '../notifications/use-agent-run-notifications.js';
 import { Insights, ExecutionTimeline } from '../monitoring/insights.js';
 import { OperationInsights } from '../meta-operations/operation-insights.js';
 import { useDraft } from '../../hooks/use-draft.js';
@@ -258,7 +260,7 @@ function AgentCard({
             >
               <span
                 className="new-task-file-chip-fill"
-                style={{ width: `${FILE_PROGRESS_PCT[fileProgress(agent.status)]}%` }}
+                style={progressFill(FILE_PROGRESS_PCT[fileProgress(agent.status)])}
                 aria-hidden="true"
               />
               <span className="new-task-file-chip-label">{file}</span>
@@ -805,6 +807,7 @@ function NewTaskPageInner({
   const [loading, setLoading] = useState(true);
   const [planning, setPlanning] = useState(false);
   const [implementing, setImplementing] = useState(false);
+  useNewTaskNotifications(feature, attachmentId, run, { loading, planning, implementing });
   const [cancelling, setCancelling] = useState(false);
   const [planLog, setPlanLog] = useState<string[]>([]);
   const [implementLog, setImplementLog] = useState<ImplLogEntry[]>([]);

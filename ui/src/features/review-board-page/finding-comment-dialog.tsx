@@ -141,7 +141,7 @@ export function FindingCommentDialog({
       // A successful mutation must not be repeated even if its returned anchor
       // or the local review changed while the provider was handling the request.
       setPosted(true);
-      notify({ kind: 'success', title: 'Comment posted',
+      notify({ kind: 'success', title: 'Comment posted', toast: true, category: 'ai', source: 'Review Board',
         message: `PR #${pullNumber}${prLevel ? ' · conversation' : ` · ${anchor!.path} line ${anchor!.line}`}` });
       if (pending) updateOperation({ ...pending, status: 'posted', thread: created });
       if (!prLevel && (created.path !== anchor!.path || created.line !== anchor!.line)) {

@@ -3,7 +3,11 @@ import type { ResourceSnapshot } from '../resource-pressure/resource-pressure.js
 interface IdlePool {
   /** `ide` pools are a guaranteed reserve: never retired for idling, shed last. */
   readonly lane?: 'ide' | 'agent';
-  stats(): { size: number; sessions: Array<{ state: string; startedAt: number; lastActiveAt: number | null; retiring?: boolean }> };
+  /** Cheap counts (no histories); see `MetaSessionPool.counts`. */
+  counts(): {
+    size: number; busy: number; waiting: number;
+    sessions: Array<{ state: string; startedAt: number; lastActiveAt: number | null; retiring?: boolean }>;
+  };
   resize(size: number): void;
 }
 interface MemoryReading { freeMemoryMb: number; minFreeMemoryMb: number; low: boolean }
@@ -20,25 +24,51 @@ export function createResourceOptimizer(deps: {
   memory?(): MemoryReading | null;
   onShed?(details: { freeMemoryMb: number; minFreeMemoryMb: number; from: number; to: number }): void;
 }) {
-  let lastDemand = deps.now();
+  // Per lane, so frequent IDE jobs never keep idle agent workers looking busy.
+  const lastDemand = new Map<'ide' | 'agent', number>([['ide', deps.now()], ['agent', deps.now()]]);
   const targets = new Map<IdlePool, { target: number; applied: number }>();
-  return {
+  // Active runs (e.g. a review fan-out) needing at least `count` sessions in a lane until `until`.
+  const pins = new Map<number, { lane: 'ide' | 'agent'; count: number; until: number }>();
+  let nextPin = 0;
+  const pinned = (lane: 'ide' | 'agent'): number => {
+    let floor = 0;
+    for (const [id, pin] of pins) {
+      if (pin.until <= deps.now()) pins.delete(id);
+      else if (pin.lane === lane) floor = Math.max(floor, pin.count);
+    }
+    return floor;
+  };
+  const optimizer = {
     forget(pool: IdlePool) { targets.delete(pool); },
+    /** Size a pool would return to once demand needs it (its saved target while released). */
+    restorableSize(pool: IdlePool): number {
+      const size = pool.counts().size;
+      const saved = targets.get(pool);
+      return saved && saved.applied === size ? Math.max(size, saved.target) : size;
+    },
     /**
-     * Restores capacity released while idle. With a `lane`, only that lane's
-     * pools come back: an IDE background job must not re-warm every idle agent
-     * worker (several GB) that no agent asked for.
+     * Restores capacity released while idle, proportionally: a pool grows only
+     * to what is in use (in-flight + waiting + one spare for this request),
+     * capped at its saved target, and grows further as demand rises. With a
+     * `lane`, only that lane's pools react: an IDE background job must not
+     * re-warm idle agent workers (several GB) that no agent asked for.
      */
     demand(lane?: 'ide' | 'agent') {
-      lastDemand = deps.now();
+      const at = deps.now();
+      if (lane === undefined) { lastDemand.set('ide', at); lastDemand.set('agent', at); } else lastDemand.set(lane, at);
       const healthy = deps.resources().status === 'normal' && deps.memory?.()?.low !== true;
       const current = new Set(deps.pools());
       for (const [pool, saved] of targets) {
-        if (!current.has(pool) || pool.stats().size !== saved.applied) { targets.delete(pool); continue; }
+        const counts = current.has(pool) ? pool.counts() : null;
+        if (!counts || counts.size !== saved.applied) { targets.delete(pool); continue; }
         if (lane !== undefined && (pool.lane ?? 'agent') !== lane) continue;
-        saved.applied = Math.max(saved.applied, healthy ? saved.target : Math.min(1, saved.target));
-        pool.resize(saved.applied);
-        if (healthy) targets.delete(pool);
+        const needed = Math.min(saved.target, Math.max(counts.busy + counts.waiting + 1, pinned(pool.lane ?? 'agent')));
+        const next = Math.max(saved.applied, healthy ? needed : Math.min(1, saved.target));
+        if (next !== saved.applied) {
+          saved.applied = next;
+          pool.resize(next);
+        }
+        if (healthy && saved.applied >= saved.target) targets.delete(pool);
       }
     },
     run() {
@@ -48,10 +78,20 @@ export function createResourceOptimizer(deps: {
         && (pressure.reasons.includes('low-memory') || pressure.reasons.includes('high-cpu'));
       for (const pool of deps.pools()) {
         if (pool.lane === 'ide') continue;
-        const status = pool.stats();
+        const status = pool.counts();
         if (targets.has(pool) && targets.get(pool)!.applied !== status.size) targets.delete(pool);
-        const idle = status.sessions.filter((session) => session.state === 'idle' && !session.retiring
-          && (constrained || deps.now() - Math.max(session.lastActiveAt ?? session.startedAt, lastDemand) >= deps.idleWorkerMs)).length;
+        // Each session is judged by its own last use; pools lease the most
+        // recently used session first, so surplus ones go stale and are released.
+        let idle = status.sessions.filter((session) => session.state === 'idle' && !session.retiring
+          && (constrained || deps.now() - (session.lastActiveAt ?? session.startedAt) >= deps.idleWorkerMs)).length;
+        if (!constrained && deps.now() - lastDemand.get(pool.lane ?? 'agent')! < deps.idleWorkerMs) {
+          // Recent demand in this lane keeps one spare beyond its in-flight work.
+          const live = status.sessions.filter((session) => !session.retiring).length;
+          idle = Math.min(idle, Math.max(0, live - (status.busy + status.waiting + 1)));
+        }
+        // A pinned run keeps its width; only memory/CPU pressure may go below it.
+        const floor = constrained ? 0 : pinned(pool.lane ?? 'agent');
+        if (floor > 0) idle = Math.min(idle, Math.max(0, status.sessions.filter((session) => !session.retiring).length - floor));
         if (idle === 0) continue;
         if (!targets.has(pool)) targets.set(pool, { target: status.size, applied: status.size });
         const saved = targets.get(pool)!;
@@ -74,7 +114,7 @@ export function createResourceOptimizer(deps: {
       if (!reading?.low) return false;
       const pools = [...deps.pools()].sort((left, right) => Number(left.lane === 'ide') - Number(right.lane === 'ide'));
       for (const pool of pools) {
-        const status = pool.stats();
+        const status = pool.counts();
         const live = status.sessions.filter((session) => !session.retiring).length;
         if (live <= MIN_WARM_UNDER_MEMORY_PRESSURE) continue;
         const saved = targets.get(pool);
@@ -88,5 +128,19 @@ export function createResourceOptimizer(deps: {
       }
       return true;
     },
+    /**
+     * Pin a lane at `count` sessions for an active run: restores released
+     * capacity up to that width now and keeps idle retirement from shrinking
+     * below it (memory/CPU pressure still can). Released by the returned
+     * function or automatically once `untilMs` passes, so a stuck run cannot
+     * hold capacity forever.
+     */
+    pin(lane: 'ide' | 'agent', count: number, untilMs: number): () => void {
+      const id = ++nextPin;
+      pins.set(id, { lane, count, until: untilMs });
+      optimizer.demand(lane);
+      return () => { pins.delete(id); };
+    },
   };
+  return optimizer;
 }

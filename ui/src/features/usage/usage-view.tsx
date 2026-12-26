@@ -28,6 +28,9 @@ import { BrandedLoader, LoadingStatus } from '../../components/loading.js';
 
 type Scope = 'workspace' | 'ide';
 
+/** Placeholder KPI cards while the first rollup loads (matches the KPI row). */
+const SKELETON_KPIS = ['aic', 'credits', 'usd', 'sessions', 'input', 'output'];
+
 const GRANULARITIES: { id: UsageGranularity; label: string }[] = [
   { id: 'day', label: 'Day' },
   { id: 'week', label: 'Week' },
@@ -52,7 +55,7 @@ export function UsageView({ signal, promptTarget }: { signal: number; promptTarg
   return (
     <div className={`dashboard usage-explorer ${state.loading && rollup ? 'is-refreshing' : ''}`.trim()} aria-busy={state.loading}>
       <header className="dash-header">
-        <h2 className="dash-title">Usage</h2>
+        <h1 className="dash-title">Usage</h1>
         <p className="dash-description">
           Recorded AI usage in the selected calendar period, including retained
           usage from deleted features and sessions. Calendar periods use UTC.
@@ -109,13 +112,26 @@ export function UsageView({ signal, promptTarget }: { signal: number; promptTarg
         </div>
       )}
 
-      {rollup && (
+      {rollup ? (
         <>
           <Totals rollup={rollup} />
           <PeriodBreakdown periods={rollup.periods} granularity={state.granularity} />
         </>
+      ) : !state.error && (
+        // Reserves the KPI row and period chart at their final size so the
+        // sections below never jump when the first rollup arrives (CLS).
+        <div className="usage-skeleton" data-testid="usage-skeleton">
+          <div className="dash-kpis usage-kpis" aria-hidden="true">
+            {SKELETON_KPIS.map((key) => <span key={key} className="usage-skeleton-block usage-skeleton-kpi" />)}
+          </div>
+          <div className="usage-skeleton-block usage-skeleton-chart">
+            <BrandedLoader title="Loading usage" detail="Reading workspace usage, IDE usage and activity"
+              progress={state.progress} />
+          </div>
+        </div>
       )}
       <PromptUsage window={state.window} signal={signal} target={promptTarget} />
+      {!rollup && !state.error && <div className="usage-skeleton-block usage-skeleton-split" aria-hidden="true" />}
       {rollup && (
         <>
           <div className="usage-split">
@@ -138,10 +154,6 @@ export function UsageView({ signal, promptTarget }: { signal: number; promptTarg
         <ActivityFeed records={state.activity?.records ?? []} /></>
       )}
 
-      {!rollup && !state.error && (
-        <BrandedLoader title="Loading usage" detail="Reading workspace usage, IDE usage and activity"
-          progress={state.progress} />
-      )}
     </div>
   );
 }
@@ -163,13 +175,13 @@ function Totals({ rollup }: { rollup: UsageRollup }) {
   return (
     <section className="dash-kpis usage-kpis" aria-label="Usage totals">
       <Kpi value={t.nanoAiu} format={formatAic} label="AI credits (AIC)" accent="var(--accent)" trend={trends.aic} />
-      <Kpi value={t.credits} format={formatCredits} label="Vendor credits" accent="#8b5cf6" trend={trends.credits} />
+      <Kpi value={t.credits} format={formatCredits} label="Vendor credits" accent="var(--chart-4)" trend={trends.credits} />
       {t.usdEstimate !== undefined && t.usdEstimate !== null && (
-        <Kpi value={t.usdEstimate} format={(value) => `$${value!.toFixed(4)}`} label="USD estimate (not AIC)" accent="#8b5cf6" />
+        <Kpi value={t.usdEstimate} format={(value) => `$${value!.toFixed(4)}`} label="USD estimate (not AIC)" accent="var(--chart-4)" />
       )}
-      <Kpi value={t.sessions} format={count} exact={exact} label="Sessions" accent="#0ea5e9" trend={trends.sessions} />
-      <Kpi value={t.inputTokens} format={count} exact={exact} label="Input tokens" accent="#22c55e" trend={trends.input} />
-      <Kpi value={t.outputTokens} format={count} exact={exact} label="Output tokens" accent="#f59e0b" trend={trends.output} />
+      <Kpi value={t.sessions} format={count} exact={exact} label="Sessions" accent="var(--chart-5)" trend={trends.sessions} />
+      <Kpi value={t.inputTokens} format={count} exact={exact} label="Input tokens" accent="var(--chart-3)" trend={trends.input} />
+      <Kpi value={t.outputTokens} format={count} exact={exact} label="Output tokens" accent="var(--chart-2)" trend={trends.output} />
     </section>
   );
 }

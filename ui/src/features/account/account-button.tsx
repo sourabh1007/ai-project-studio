@@ -21,7 +21,7 @@ export function AccountButton() {
       ? `Accounts: signed in to GitHub as ${identity.login}`
       : 'Accounts: not signed in to GitHub';
   return <>
-    <Tooltip label={label}>
+    <Tooltip placement="right" label={label}>
       <button type="button" className={`activity-item account-button${identity.login ? ' is-signed-in' : ''}`}
         aria-label={label} title={label} aria-haspopup="dialog" onClick={() => setOpen(true)}>
         {identity.login

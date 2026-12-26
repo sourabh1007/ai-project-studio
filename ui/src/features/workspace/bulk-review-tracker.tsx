@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from 'react';
+import { progressFill } from '../../lib/progress.js';
 import { formatDuration } from '../../lib/format.js';
 import { reviewBoardActivityLines, type LiveState } from '../../lib/stream.js';
 import { useLiveSelector } from '../../lib/live-store.js';
@@ -138,6 +139,7 @@ export function BulkReviewTracker({
       getReviewBoard: api.getReviewBoard,
       analyzeReviewBoardPerspective: api.analyzeReviewBoardPerspective,
       analyzeReviewBoardPerspectives: api.analyzeReviewBoardPerspectives,
+      streamReviewBoardRun: api.streamReviewBoardRun,
       getPrReview: api.getPrReview,
       retryPrReviewStep: api.retryPrReviewStep,
       settleReviewBoardQueue: api.settleReviewBoardQueue,
@@ -293,7 +295,7 @@ export function BulkReviewTracker({
                   <span className="brr-bar" aria-hidden="true">
                     <span
                       className="brr-bar-fill"
-                      style={{ width: `${pct}%` }}
+                      style={progressFill(pct)}
                     />
                   </span>
                 </span>

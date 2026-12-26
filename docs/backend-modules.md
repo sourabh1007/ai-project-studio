@@ -62,11 +62,11 @@ column is the module's config namespace (— means none).
 | `aggregation/` | `aggregation` | Feature/workspace rollups with a revision-keyed cache. | `feature-analytics.ts`, `cached-aggregate-reader.ts` |
 | `usage-detail/` | `usageDetail` | Paged per-turn drill-down. | `usage-detail-service.ts` |
 | `usage-rollup/` | — | Day/week/month/year rollups for workspace, IDE or feature scope. | `usage-rollup-service.ts` |
-| `usage-summary/` | — | Feature/folder tree totals with explicit `complete`/`partial`/`unavailable` state, computed in a worker. | `usage-summary-service.ts`, `usage-summary-worker-adapter.ts` |
+| `usage-summary/` | — | Feature/folder tree totals with explicit `complete`/`partial`/`unavailable` state, computed in a worker from usage pre-aggregated per tree node in SQL. | `usage-summary-service.ts`, `usage-summary-worker-adapter.ts` |
 | `usage-retention/` | — | Contracts for the retained-usage ledger that outlives deleted sessions/features. | `usage-retention-contract.ts` |
 | `ide-usage/` | `ideUsage` | "IDE AI" usage (internal metasessions) kept separate from development work. | `ide-usage-service.ts` |
 | `plan-usage/` | `planUsage` | Account AIC budget captured from the CLI `/usage` panel in a throwaway PTY; reads never wait for a capture. | `plan-usage-service.ts`, `pty-plan-usage-probe.ts` |
-| `mcp-usage/`, `skill-usage/` | `mcpUsage`, `skillUsage` | Observed MCP calls and skill invocations (metadata only). | `mcp-log-capture.ts`, `skill-usage.ts` |
+| `mcp-usage/`, `skill-usage/` | `mcpUsage`, `skillUsage` | Observed MCP calls and skill invocations (metadata only). Log capture resumes from durable per-source checkpoints (`usage.mcp_log_checkpoints`), polls only live sessions each tick and `stat`-sweeps completed logs every `completedSweepIntervalMs` (see [development.md](development.md#runtime-rules-for-backend-changes)). | `mcp-log-capture.ts`, `skill-usage.ts` |
 
 ## Knowledge
 | Module | Config | Responsibility | Key files |
@@ -88,7 +88,7 @@ column is the module's config namespace (— means none).
 | `workspace/` | — | Workspace admin/paths. Feature deletion quiesces the subtree in one bounded wait, deletes rows in one transaction and tears worktrees down in the background. | `workspace-admin-service.ts` |
 | `lifecycle/` | `lifecycle` | Application work ownership, quiescence, shutdown coordination, stopped-session usage recovery. | `shutdown-coordinator.ts`, `stopped-capture-recovery.ts` |
 | `client-operations/` | `clientOperations` | Durable idempotency keys for feature/session/agent creates. | `client-operations-service.ts` |
-| `background-jobs/` | `backgroundJobs` | Owns periodic jobs without overlap; resource optimizer (idle release, low-memory shedding). | `background-jobs-service.ts`, `resource-optimizer.ts` |
+| `background-jobs/` | `backgroundJobs` | Owns periodic jobs without overlap; exponential backoff for repeated identical failures (capped by `maxBackoffMs`, 6 h; reset on success or config/provider change) exposed as `failures`/`retryAt`; resource optimizer (idle release, low-memory shedding). | `background-jobs-service.ts`, `resource-optimizer.ts` |
 | `active-sessions/` | `activeSessions` | Snapshot of running sessions and metasessions. | `active-sessions-service.ts` |
 | `resources/`, `resource-pressure/` | `resources`, `resourcePressure` | App process/storage measurements, safe cleanup; host CPU/memory pressure sampling. | `resources-service.ts`, `resource-pressure.ts` |
 | `health/` | `health` | Bounded system health report. | `health-report-service.ts` |
@@ -119,11 +119,16 @@ starved the app.
   because `taskkill /T` can no longer find them.
 - **No synchronous `child_process` on the API thread.** No `execSync`,
   `execFileSync` or `spawnSync` in production code; use async spawns.
-- **CLI discovery is stale-while-revalidate.** Resolve executables through
-  `resolveCliExecutable`/`cliExists` in `main.ts`, backed by
+- **CLI discovery is stale-while-revalidate and prewarmed.** Resolve executables
+  through `resolveCliExecutable`/`cliExists` in `main.ts`, backed by
   `kernel/cached-exists.ts` (15 s TTL; expired entries are served while an async
-  re-check runs; cleared after installs). Never add a synchronous PATH scan to a
-  request path.
+  re-check runs; cleared after installs). `prewarmCliDiscovery` probes every
+  PATH × PATHEXT candidate (`executableCandidates`) with `fs/promises` at
+  startup (bounded to 3 s), after every PATH change, after installs, and before
+  `GET /providers`, `GET /providers/bootstrap` and `GET /agency/status` respond
+  (`discoveryReady`), so those synchronous reads and the ConPTY spawn
+  (`createNodePtySpawner({ fileExists: cliExists })`) hit the cache. Never add
+  a synchronous PATH scan to a request path.
 - **CPU-heavy work runs in bounded workers.** Use
   `kernel/background-work-runner.ts` (namespace `backgroundWork`: 1 active
   worker, 16 queued, 60 s deadline, 256 MB heap per worker). Every isolate also
@@ -166,7 +171,10 @@ lane width is re-read from the head task before each start.
 `processAdmission` defaults: `maxProcesses` 16, `maxWarmProcesses` 12 (must be
 below `maxProcesses`, so at least one slot stays free for cold work),
 `maxQueued` 32. Queued cold launches take priority when capacity frees.
-Interactive PTYs and provider-created descendants are not counted.
+`ideQueueReserve` (default **8**) wait slots can only be taken by IDE-lane warm
+waiters and cold launches, so an agent burst can never make IDE work fail with
+`queue-full`; agent waiters always keep at least one slot. Interactive PTYs and
+provider-created descendants are not counted.
 
 `minFreeMemoryMb` (default **768**) is one app-wide reserve of free system
 memory, measured at every start, for warm hosts, cold launches, MCP inspections
@@ -182,8 +190,9 @@ and worker isolates. While free memory is below it:
   narrow automatically.
 
 `processAdmission.recheckMemory()` runs on the same 2 s tick and admits waiting
-launches once memory recovers; the pre-shedding pool size is restored on the next
-AI request unless the user resized it.
+launches once memory recovers; the pre-shedding pool size is restored in
+proportion to demand on later AI requests unless the user resized it (see
+[metasessions](metasessions.md#warm-pools)).
 
 Reservations last until native exit is confirmed or the spawn provably failed;
 quarantined or unconfirmed-kill clients keep their reservation. Shutdown closes

@@ -41,7 +41,7 @@ function harness() {
     calls[name] = args;
   };
   const planner = {
-    list: () => (record('list'), [task]),
+    list: (range: unknown) => (record('list', range), [task]),
     create: (input: unknown) => (record('create', input), task),
     update: (id: string, patch: unknown) => (record('update', id, patch), task),
     remove: (id: string) => record('remove', id),
@@ -54,7 +54,16 @@ describe('planner-controller', () => {
     const { routes, calls } = harness();
     const res = pick(routes, 'get', '/planner/tasks')(req());
     expect(res).toEqual({ status: 200, body: [task] });
-    expect(calls.list).toEqual([]);
+    expect(calls.list).toEqual([{}]);
+  });
+
+  it('accepts optional date bounds and a limit, rejecting malformed ones', () => {
+    const { routes, calls } = harness();
+    const handler = pick(routes, 'get', '/planner/tasks');
+    handler(req({ query: { from: '2026-01-01', to: '2026-01-31', limit: '50' } }));
+    expect(calls.list).toEqual([{ from: '2026-01-01', to: '2026-01-31', limit: 50 }]);
+    expect(() => handler(req({ query: { from: 'yesterday' } }))).toThrow('Invalid request');
+    expect(() => handler(req({ query: { limit: '0' } }))).toThrow('Invalid request');
   });
 
   it('creates a task', () => {

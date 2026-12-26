@@ -105,9 +105,11 @@ export function createAcpMetaRunner(
         {
           prompt: request.prompt,
           model: request.model ?? deps.defaultModel(),
-          hardDeadlineAt: request.requireWarm ? request.deadlineAt : undefined,
+          // The request's absolute ceiling bounds queue + execution; the lease
+          // wait has its own (earlier) deadline, and execution starts at dispatch.
+          hardDeadlineAt: request.deadlineAt,
           cwd: request.cwd,
-          deadlineAt: request.deadlineAt,
+          deadlineAt: request.queueDeadlineAt ?? request.deadlineAt,
           timeoutMs: request.timeoutMs,
           onActivity,
           onExecutionPhase: phase,

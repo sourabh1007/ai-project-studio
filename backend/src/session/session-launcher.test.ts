@@ -380,7 +380,7 @@ describe('cold physical operation ownership', () => {
     });
     const warm = createAcpMetaRunner({ pool, newSessionId: () => 'warm-app', providerId: 'copilot', defaultModel: () => 'auto' });
     const routed = createPooledMetaRunner({
-      pool: { stats: () => pool.stats(), runDetailed: warm.runDetailed },
+      pool: { stats: () => pool.stats(), counts: () => pool.counts(), runDetailed: warm.runDetailed },
       fallback: cold, defaultTimeoutMs: 1000,
     });
     try {

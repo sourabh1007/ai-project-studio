@@ -35,10 +35,10 @@ export function createSessionReconciler(
     reconcileOrphans() {
       const endedAt = clock.isoNow();
       let reconciled = 0;
-      for (const listed of sessions.listAll()) {
+      for (const listed of sessions.listByStatus(['created', 'running'])) {
         // Listed rows carry a prompt preview; save the full row so it is never truncated.
-        const session = isTerminal(listed.status) ? null : sessions.get(listed.id);
-        if (!session) {
+        const session = sessions.get(listed.id);
+        if (!session || isTerminal(session.status)) {
           continue;
         }
         sessions.save({

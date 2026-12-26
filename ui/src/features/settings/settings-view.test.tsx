@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import { SettingsView } from './settings-view.js';
+import { requestViewSection } from '../../hooks/use-view-section.js';
 import type { ApiClient } from '../../lib/api.js';
 import type { ConfigResponse, ConfigUpdateResult, FieldMeta } from '../../lib/types.js';
 import { AutomationReadinessProvider } from '../../app/automation-readiness.js';
@@ -119,6 +120,12 @@ describe('SettingsView drafts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close selected setting' }));
     expect(screen.getByRole('textbox', { name: 'Mode' })).toHaveValue('cold');
     fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Notifications' }));
+    expect(screen.getByRole('checkbox', { name: 'Show desktop notifications' })).toBeInTheDocument();
+    act(() => requestViewSection('settings', 'not-a-tab'));
+    expect(screen.getByRole('tab', { name: 'Notifications' })).toHaveAttribute('aria-selected', 'true');
+    act(() => requestViewSection('settings', 'appearance'));
+    expect(screen.getByRole('tab', { name: 'Appearance' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('tab', { name: 'Search' }));
     expect(screen.getByRole('searchbox', { name: 'Find a setting' })).toHaveValue('meta mode');
     fireEvent.click(screen.getByRole('button', { name: /Meta.*Mode/ }));
@@ -845,7 +852,7 @@ describe('SettingsView editing, assistant and navigation details', () => {
       ['slash', /^Prompts & commands/, 'Prompts & Commands'], ['warm workers', /^Metasession capacity/, 'Metasession'],
       ['approval hooks', /^Console permissions/, 'Console control'], ['global shared', /^Workspace knowledge/, 'Workspace'],
       ['outbound', /^Network & credentials/, 'Privacy & network'], ['maintenance', /^Background jobs/, 'Background jobs'],
-      ['crashes', /^Health, updates & diagnostics/, 'Health & updates'],
+      ['crashes', /^Health, updates & diagnostics/, 'Health & updates'], ['quiet hours', /^Notifications/, 'Notifications'],
     ] as const) {
       fireEvent.click(screen.getByRole('tab', { name: 'Search' }));
       fireEvent.change(search, { target: { value: term } });

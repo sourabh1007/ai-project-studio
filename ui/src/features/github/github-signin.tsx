@@ -8,6 +8,7 @@ import { SelfHealButton } from '../../components/self-heal-button.js';
 import { isGhMissingError } from '../../lib/self-heal.js';
 import type { DeviceCodeStart } from '../../lib/types.js';
 import { desktopBridge } from '../../lib/desktop-bridge.js';
+import { clampPollMs } from '../../lib/poll-interval.js';
 
 function openExternal(url: string) {
   const bridge = desktopBridge();
@@ -84,7 +85,7 @@ export function GithubSignInModal({
 
         // GitHub's `slow_down` tells us to poll less often; we add 5s to the
         // interval each time or the flow can spin until the code expires.
-        let intervalMs = Math.max(code.interval, 1) * 1000;
+        let intervalMs = clampPollMs(code.interval * 1000, 5000);
         const deadline = Date.now() + Math.max(code.expiresIn, 1) * 1000;
         while (!cancelled.current && Date.now() < deadline) {
           await sleep(intervalMs);

@@ -4,6 +4,7 @@ import type {
   PlanUsageState,
 } from './plan-usage-contract.js';
 import { parsePlanUsage } from './plan-usage-parser.js';
+import { BackgroundJobBackoffError } from '../background-jobs/background-jobs-service.js';
 
 /**
  * Serves the account's AI-credit budget, captured from the Copilot CLI
@@ -54,16 +55,25 @@ export function createPlanUsageService(
   let inFlight: Promise<PlanUsage | null> | null = null;
   let lastError: string | null = null;
   let consecutiveFailures = 0;
+  let retryAt: number | null = null;
 
   const runProbe = async (): Promise<PlanUsage | null> => {
     let text: string | null;
     try {
       text = await deps.probe.capture();
     } catch (error) {
+      // A backoff skip is not a new attempt: keep the real failure (and its
+      // count) visible instead of replacing it with "still backing off".
+      if (error instanceof BackgroundJobBackoffError) {
+        retryAt = error.retryAt;
+        return cached;
+      }
+      retryAt = null;
       lastError = error instanceof Error ? error.message : String(error);
       consecutiveFailures += 1;
       return cached;
     }
+    retryAt = null;
     const parsed =
       text === null ? null : parsePlanUsage(text, deps.now().toISOString());
     if (parsed === null) {
@@ -107,7 +117,13 @@ export function createPlanUsageService(
       // the status bar does not flash an error and then recover.
       return lastError === null || consecutiveFailures < failureThreshold
         ? { status: 'capturing', usage: null, error: null }
-        : { status: 'unavailable', usage: null, error: lastError };
+        : {
+          status: 'unavailable',
+          usage: null,
+          error: retryAt === null
+            ? lastError
+            : `${lastError} Next retry at ${new Date(retryAt).toISOString()}.`,
+        };
     },
   };
 }

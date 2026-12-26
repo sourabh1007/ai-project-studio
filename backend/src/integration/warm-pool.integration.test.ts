@@ -97,6 +97,7 @@ describe('shared warm-pool integration', () => {
     const routed = createPooledMetaRunner({
       pool: {
         stats: () => pool!.stats(),
+        counts: () => pool!.counts(),
         runDetailed: (input) => warm.runDetailed(input),
       },
       fallback: cold,

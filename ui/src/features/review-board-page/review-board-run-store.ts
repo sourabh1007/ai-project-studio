@@ -23,9 +23,15 @@ import type {
   ReviewBoard,
   ReviewBoardPerspectiveEvent,
   ReviewBoardRatingChange,
+  ReviewCapacityState,
+  ReviewFailureClass,
   ReviewOptions,
+  ReviewRun,
+  ReviewTransport,
 } from '../../lib/types.js';
-import { ApiError } from '../../lib/api.js';
+import { ApiError, type StreamHooks } from '../../lib/api.js';
+import { notify } from '../../lib/toasts.js';
+import { reviewSettledNotification } from '../notifications/notification-events.js';
 import { metaConcurrency } from '../../lib/meta-concurrency.js';
 import {
   applyAgentRatingChange,
@@ -69,6 +75,11 @@ const PREP_POLL_MS = 1_500;
 /** Give up waiting for the change-graph rebuild after this long. */
 const PREP_TIMEOUT_MS = 600_000;
 const BULK_REVIEW_CONCURRENCY = 3;
+/** A review stream with no event (the backend heartbeats every ~15 s) for this long is treated as lost. */
+const STREAM_IDLE_MS = 45_000;
+/** First reconnect delay; doubles per consecutive loss up to RECONNECT_MAX_MS. */
+const RECONNECT_BASE_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
 
 /** The subset of the API client the store drives. */
 interface ReviewBoardRunApi {
@@ -90,6 +101,17 @@ interface ReviewBoardRunApi {
     featureId: string,
     onEvent: (event: ReviewBoardPerspectiveEvent) => void,
     signal?: AbortSignal,
+    hooks?: StreamHooks,
+  ): Promise<void>;
+  /**
+   * Reattach to the server-owned run without starting work. Optional so lean
+   * callers/tests can omit it; without it a lost stream fails the pass as before.
+   */
+  streamReviewBoardRun?(
+    featureId: string,
+    onEvent: (event: ReviewBoardPerspectiveEvent) => void,
+    signal?: AbortSignal,
+    hooks?: StreamHooks,
   ): Promise<void>;
   /** Read the current PR review (used to poll the change-graph rebuild). */
   getPrReview(featureId: string): Promise<PrReview>;
@@ -124,6 +146,10 @@ export interface PerspectiveProgress {
   /** Line-by-line audit trail of what was inspected and each outcome. */
   checks: PerspectiveCheck[];
   error: string | null;
+  /** Why the perspective failed (or is retrying), when the backend classified it. */
+  failureClass?: ReviewFailureClass | null;
+  /** Ran (or is running) on a warm metasession or a one-off cold CLI process. */
+  transport?: ReviewTransport | null;
   /** 1-based attempt currently running (>1 means a self-healing retry). */
   attempt: number;
   /** Actual analysis time, including retries; excludes time waiting in the queue. */
@@ -163,6 +189,10 @@ export interface ReviewBoardRunState {
   resolutions: FindingResolutionMap;
   publications: Record<string, 'pending' | 'posted' | 'uncertain'>;
   resolutionReasons: Record<string, string>;
+  /** Set while the review stream is lost and the store is reattaching; the run keeps going on the backend. */
+  reconnecting: { attempt: number; since: number } | null;
+  /** What the run is waiting for before it can dispatch perspectives (warm capacity), if anything. */
+  capacity: ReviewCapacityState | null;
 }
 
 /** Progress of the optional "take latest from remote" step before analysis. */
@@ -189,6 +219,8 @@ const EMPTY_STATE: ReviewBoardRunState = {
   resolutions: {},
   publications: {},
   resolutionReasons: {},
+  reconnecting: null,
+  capacity: null,
 };
 
 /** Internal per-feature record: public state plus the live run's control. */
@@ -201,12 +233,19 @@ interface FeatureRecord {
   livePromise: Promise<void> | null;
   loadMode: 'refresh' | 'force' | null;
   timingToken: number;
+  /** A persisted `running` run revision the backend said it is not executing; not re-followed. */
+  idleRun?: string;
 }
 
 function messageOf(error: unknown, fallback: string): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error && error.message) return error.message;
   return fallback;
+}
+
+/** A lost connection to the review stream rather than a failure of the review itself. */
+function isConnectionLoss(error: unknown): boolean {
+  return error instanceof TypeError || (error instanceof ApiError && (error.status === 0 || error.status >= 502));
 }
 
 /** A thrown value that represents an aborted/cancelled request. */
@@ -542,6 +581,7 @@ class ReviewBoardRunStore {
                 restored[perspective.id] = {
                   status: 'error', skipReason: null, checked: null,
                   rationale: [], checks: [], error: failure, attempt: 0,
+                  failureClass: board.run?.failureClasses?.[perspective.id] ?? null,
                 };
                 continue;
               }
@@ -557,6 +597,7 @@ class ReviewBoardRunStore {
                 status: analysis.skipped ? 'skipped' : 'done',
                 skipReason: analysis.skipReason, checked: analysis.summary,
                 rationale: analysis.rationale, checks: analysis.checks, error: null, attempt: 0,
+                transport: analysis.transport ?? null,
               };
             }
           }
@@ -593,6 +634,9 @@ class ReviewBoardRunStore {
             ...(newRun ? { resolutions: {}, publications: {}, resolutionReasons: {} } : {}),
           };
         });
+        // The run is executing server-side (another window started it, or the
+        // backend resumed it after a restart): follow it live.
+        if (board.run?.status === 'running') this.watch(featureId, api);
       } catch (error) {
         if (this.record(featureId).loadToken !== token) {
           return;
@@ -862,6 +906,10 @@ class ReviewBoardRunStore {
           ...prev, timing: { ...prev.timing!, finishedAt: Date.now() },
         }));
         if (!rec.controller?.signal.aborted) {
+          if (!this.removed.has(featureId)) {
+            const settled = reviewSettledNotification(featureId, rec.state);
+            if (settled) notify(settled);
+          }
           try { await api.settleReviewBoardQueue?.(featureId); }
           catch (error) { this.setPrep(featureId, { active: false, message: '', error: messageOf(error, 'Could not save review queue status.') }); }
         }
@@ -941,74 +989,17 @@ class ReviewBoardRunStore {
       this.record(featureId).timingToken !== timingToken;
 
     // Server-side fan-out: one streamed request drives the whole parallel pass.
-    // The backend reviews every perspective across the warm pool (reserving one
-    // session for other IDE work) and streams a result per lens as it settles,
-    // so concurrency scales with the pool instead of being capped at the
-    // browser's ~6 connections-per-origin. Per-lens retries happen server-side.
-    const applyEvent = (event: ReviewBoardPerspectiveEvent): void => {
-      if (isStale()) return;
-      if (event.type === 'failed' && !event.perspectiveId) {
-        throw new Error(event.error || 'Review could not start. Check change evidence and retry.');
-      }
-      const eventId = event.type === 'analyzed' ? event.analysis.perspectiveId : event.perspectiveId;
-      if (!ids.includes(eventId)) throw new Error(`Review stream returned an unknown perspective: ${eventId}`);
-      if (event.type === 'analyzed' && board.run && event.analysis.runId !== board.run.id) {
-        throw new Error('Review stream returned results for a different run. Reload the latest review.');
-      }
-      if (event.type === 'analyzing') {
-        this.setProgress(featureId, event.perspectiveId, {
-          status: 'analyzing',
-          skipReason: null,
-          checked: null,
-          rationale: [],
-          checks: [],
-          error: null,
-          attempt: 1,
-        });
-        return;
-      }
-      if (event.type === 'analyzed') {
-        const result = event.analysis;
-        this.update(featureId, (prev) => ({
-          ...prev,
-          board: {
-            ...mergeAnalyzedPerspective(prev.board!, result.perspective),
-            analyses: { ...prev.board!.analyses, [result.perspectiveId]: result },
-            uniqueFindings: undefined,
-          },
-        }));
-        this.setProgress(featureId, result.perspectiveId, {
-          status: result.skipped ? 'skipped' : 'done',
-          skipReason: result.skipReason,
-          checked: result.summary,
-          rationale: result.rationale,
-          checks: result.checks,
-          error: null,
-          attempt: 0,
-        });
-        return;
-      }
-      this.setProgress(featureId, event.perspectiveId, {
-        status: 'error',
-        skipReason: null,
-        checked: null,
-        rationale: [],
-        checks: [],
-        error: event.error || 'This perspective could not be analysed.',
-        attempt: 0,
-      });
-    };
-
+    // The backend owns the run (preparation included), so a dropped stream is
+    // reattached rather than treated as a failure; per-lens retries happen
+    // server-side.
+    let outcome: { status?: ReviewRun['status'] } | null = null;
     try {
-      await api.analyzeReviewBoardPerspectives(
-        featureId,
-        applyEvent,
-        controller.signal,
-      );
+      outcome = await this.followRun(featureId, api, true, controller, isStale,
+        (event) => this.applyRunEvent(featureId, ids, board.run?.id, isStale, event));
     } catch (error) {
-      // A stream-level failure (backend restart, dropped socket) isn't tied to
-      // any single lens, so surface it on every perspective still waiting rather
-      // than leaving them stuck on their spinners.
+      // A genuine start failure (not a lost connection) isn't tied to any single
+      // lens, so surface it on every perspective still waiting rather than
+      // leaving them stuck on their spinners.
       if (!isStale() && !isAbort(error)) {
         const message = messageOf(
           error,
@@ -1030,21 +1021,197 @@ class ReviewBoardRunStore {
         }
       }
     }
+    await this.settleRun(featureId, api, controller, isStale, outcome);
+  }
 
-    if (!isStale()) {
-      for (const [id, progress] of Object.entries(this.record(featureId).state.progress)) {
-        if (progress.status === 'pending' || progress.status === 'analyzing') {
-          this.setProgress(featureId, id, {
-            ...progress,
-            status: 'error',
-            // Cancelling always supersedes this run, so a live run was not aborted.
-            error: 'The review stream ended without a result for this perspective. Retry the review.',
-          });
-        }
-      }
-      this.update(featureId, (prev) => ({ ...prev, running: false }));
-      if (!controller.signal.aborted) await this.load(featureId, api);
+  /** Apply one streamed run event to the store. Throws on a start failure or a foreign event. */
+  private applyRunEvent(
+    featureId: string,
+    ids: readonly string[],
+    runId: string | undefined,
+    isStale: () => boolean,
+    event: Exclude<ReviewBoardPerspectiveEvent, { type: 'done' }>,
+  ): void {
+    if (isStale() || event.type === 'heartbeat' || event.type === 'phase') return;
+    if (event.type === 'capacity') {
+      this.update(featureId, (prev) => ({ ...prev, capacity: event.state === 'ready' ? null : event }));
+      return;
     }
+    if (event.type === 'failed' && !event.perspectiveId) {
+      throw new Error(event.error || 'Review could not start. Check change evidence and retry.');
+    }
+    const eventId = event.type === 'analyzed' ? event.analysis.perspectiveId : event.perspectiveId;
+    if (!ids.includes(eventId)) throw new Error(`Review stream returned an unknown perspective: ${eventId}`);
+    if (event.type === 'analyzed' && runId && event.analysis.runId !== runId) {
+      throw new Error('Review stream returned results for a different run. Reload the latest review.');
+    }
+    const blank = { skipReason: null, checked: null, rationale: [], checks: [] };
+    if (event.type === 'analyzing') {
+      const prev = this.record(featureId).state.progress[event.perspectiveId];
+      this.setProgress(featureId, event.perspectiveId, {
+        ...blank, status: 'analyzing', error: null, attempt: 1,
+        transport: event.transport ?? (prev?.status === 'retrying' ? prev.transport : null) ?? null,
+      });
+      return;
+    }
+    if (event.type === 'retrying') {
+      this.setProgress(featureId, event.perspectiveId, {
+        ...blank, status: 'retrying', error: null, attempt: event.attempt,
+        failureClass: event.failureClass, transport: event.transport ?? null,
+      });
+      return;
+    }
+    if (event.type === 'analyzed') {
+      const result = event.analysis;
+      this.update(featureId, (prev) => ({
+        ...prev,
+        board: {
+          ...mergeAnalyzedPerspective(prev.board!, result.perspective),
+          analyses: { ...prev.board!.analyses, [result.perspectiveId]: result },
+          uniqueFindings: undefined,
+        },
+      }));
+      this.setProgress(featureId, result.perspectiveId, {
+        status: result.skipped ? 'skipped' : 'done',
+        skipReason: result.skipReason,
+        checked: result.summary,
+        rationale: result.rationale,
+        checks: result.checks,
+        error: null,
+        attempt: 0,
+        transport: result.transport ?? null,
+      });
+      return;
+    }
+    this.setProgress(featureId, event.perspectiveId, {
+      ...blank,
+      status: 'error',
+      error: event.error || 'This perspective could not be analysed.',
+      attempt: 0,
+      failureClass: event.failureClass ?? null,
+    });
+  }
+
+  /**
+   * Follow a server-owned run over its NDJSON stream. `start` sends the
+   * start-or-attach POST until it provably reached the server (an OK response
+   * or any event); later attempts use the GET reattach stream, which never
+   * starts work. The idle watchdog is armed only once a request has left the
+   * client request lane, so a start queued behind other long streams is never
+   * mistaken for a lost one. A lost connection (network error, gateway 5xx, or
+   * no event — not even a heartbeat — for STREAM_IDLE_MS after sending) never
+   * fails a perspective: the store shows
+   * `reconnecting`, refreshes the board and reattaches with exponential backoff
+   * (capped at RECONNECT_MAX_MS) for as long as the run is followed. Resolves
+   * with the run's `done` status, or null when superseded; rethrows a genuine
+   * start failure.
+   */
+  private async followRun(
+    featureId: string,
+    api: ReviewBoardRunApi,
+    start: boolean,
+    controller: AbortController,
+    isStale: () => boolean,
+    onEvent: (event: Exclude<ReviewBoardPerspectiveEvent, { type: 'done' }>) => void,
+  ): Promise<{ status?: ReviewRun['status'] } | null> {
+    let startPending = start;
+    for (let attempt = 0; ; attempt += 1) {
+      // Aborted when the sent stream goes quiet for too long; the run's own controller cancels it too.
+      const stream = new AbortController();
+      const signal = AbortSignal.any([controller.signal, stream.signal]);
+      const abort = () => stream.abort();
+      let idle: ReturnType<typeof setTimeout> | undefined;
+      const arm = () => {
+        clearTimeout(idle);
+        idle = setTimeout(abort, STREAM_IDLE_MS);
+      };
+      const posting = startPending;
+      const reached = () => { if (posting) startPending = false; };
+      const outcome: { done?: { status?: ReviewRun['status'] } } = {};
+      const handle = (event: ReviewBoardPerspectiveEvent): void => {
+        arm();
+        reached();
+        if (this.record(featureId).state.reconnecting) this.update(featureId, (prev) => ({ ...prev, reconnecting: null }));
+        if (event.type === 'done') outcome.done = { status: event.status };
+        else onEvent(event);
+      };
+      const hooks: StreamHooks = { onSent: arm, onResponse: reached };
+      try {
+        await (posting
+          ? api.analyzeReviewBoardPerspectives(featureId, handle, signal, hooks)
+          : api.streamReviewBoardRun!(featureId, handle, signal, hooks));
+        // Without a reattach endpoint the end of the stream is the end of the run.
+        if (outcome.done || !api.streamReviewBoardRun) return outcome.done ?? {};
+      } catch (error) {
+        if (isStale() || controller.signal.aborted) return null;
+        if (!api.streamReviewBoardRun || !(stream.signal.aborted || isConnectionLoss(error))) throw error;
+      } finally {
+        clearTimeout(idle);
+      }
+      if (isStale()) return null;
+      this.update(featureId, (prev) => ({
+        ...prev, reconnecting: { attempt: attempt + 1, since: prev.reconnecting?.since ?? Date.now() },
+      }));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** attempt)));
+      if (isStale()) return null;
+      await this.refreshLive(featureId, api);
+    }
+  }
+
+  /** Close a followed run: flag perspectives that never reported, then reload the authoritative board. */
+  private async settleRun(
+    featureId: string,
+    api: ReviewBoardRunApi,
+    controller: AbortController,
+    isStale: () => boolean,
+    outcome: { status?: ReviewRun['status'] } | null,
+  ): Promise<void> {
+    if (isStale()) return;
+    const message = outcome?.status === 'interrupted'
+      ? 'The review was interrupted before this perspective finished. Retry the review to resume it.'
+      : outcome?.status === 'cancelled'
+        ? 'Review cancelled before this perspective completed.'
+        // Cancelling always supersedes this run, so a live run was not aborted.
+        : 'The review stream ended without a result for this perspective. Retry the review.';
+    for (const [id, progress] of Object.entries(this.record(featureId).state.progress)) {
+      if (progress.status === 'pending' || progress.status === 'analyzing' || progress.status === 'retrying') {
+        this.setProgress(featureId, id, { ...progress, status: 'error', error: message });
+      }
+    }
+    this.update(featureId, (prev) => ({ ...prev, running: false, reconnecting: null, capacity: null }));
+    if (!controller.signal.aborted) await this.load(featureId, api);
+  }
+
+  /**
+   * Follow a run the backend is already executing (opened from another window,
+   * or resumed after a restart) without starting anything.
+   */
+  private watch(featureId: string, api: ReviewBoardRunApi): void {
+    const rec = this.record(featureId);
+    const board = rec.state.board;
+    const key = `${board?.run?.id}:${board?.run?.revision}`;
+    if (!api.streamReviewBoardRun || !board || rec.state.running || rec.state.prep.active || rec.state.queued ||
+        rec.idleRun === key) return;
+    rec.controller?.abort();
+    const controller = new AbortController();
+    rec.controller = controller;
+    const token = (rec.runToken += 1);
+    const isStale = () => this.record(featureId).runToken !== token;
+    const ids = board.perspectives.map((p) => p.id);
+    this.update(featureId, (prev) => ({
+      ...prev, analyzed: true, running: true,
+      progress: Object.fromEntries(ids.map((id) => [id, prev.progress[id] ?? {
+        status: 'pending', skipReason: null, checked: null, rationale: [], checks: [], error: null, attempt: 0,
+      }])),
+    }));
+    void this.followRun(featureId, api, false, controller, isStale,
+      (event) => this.applyRunEvent(featureId, ids, board.run?.id, isStale, event))
+      .catch((): { status?: ReviewRun['status'] } => ({}))
+      .then((outcome) => {
+        // Nothing to follow (or it failed): don't re-follow this revision on every reload.
+        if (outcome?.status === undefined || outcome.status === 'running') rec.idleRun = key;
+        return this.settleRun(featureId, api, controller, isStale, outcome);
+      });
   }
 
   /**

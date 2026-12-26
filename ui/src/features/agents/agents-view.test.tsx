@@ -100,9 +100,12 @@ describe('Agents view', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('No agents installed.')).toBeInTheDocument();
   });
-  it('treats a missing catalog as no installed agents', async () => {
-    mount({ listAgents: vi.fn().mockResolvedValue(null), getConfig: vi.fn() });
+  it('treats a missing catalog as no installed agents and offers a refresh', async () => {
+    const listAgents = vi.fn().mockResolvedValue(null);
+    mount({ listAgents, getConfig: vi.fn() });
     expect(await screen.findByText('No agents installed.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(listAgents).toHaveBeenCalledTimes(2));
   });
 
   it('keeps cached agents and settings visible while refreshing and when refresh fails', async () => {

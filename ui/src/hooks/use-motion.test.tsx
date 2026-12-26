@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { playExitGhost, useAnimatedPresence, useMotion } from './use-motion.js';
+import { playExitGhost, REDUCED_MOTION_MAX_MS, useAnimatedPresence, useMotion } from './use-motion.js';
 import { Disclosure } from '../components/disclosure.js';
 
 afterEach(() => {
@@ -80,7 +80,7 @@ it('keeps disclosure children inert during exit and preserves their content acro
   expect(details).not.toHaveAttribute('open');
 });
 
-it('plays a non-interactive exit ghost only for connected, media-free surfaces with full motion', () => {
+it('plays a non-interactive exit ghost only for connected, media-free surfaces unless motion is off', () => {
   vi.useFakeTimers();
   document.documentElement.style.setProperty('--motion-modal-exit', '0.2s');
   const host = document.createElement('div');
@@ -91,7 +91,12 @@ it('plays a non-interactive exit ghost only for connected, media-free surfaces w
   host.append(node);
   playExitGhost(null, '--motion-modal-exit', 'full');
   playExitGhost(document.createElement('div'), '--motion-modal-exit', 'full');
+  playExitGhost(node, '--motion-modal-exit', 'off');
+  expect(host.children).toHaveLength(1);
+  // Reduced motion keeps a short fade capped at 120ms.
   playExitGhost(node, '--motion-modal-exit', 'reduced');
+  expect(host.children).toHaveLength(2);
+  vi.advanceTimersByTime(REDUCED_MOTION_MAX_MS + 50);
   expect(host.children).toHaveLength(1);
   playExitGhost(node, '--motion-modal-exit', 'full');
   const ghost = host.children[1] as HTMLElement;
@@ -110,6 +115,22 @@ it('plays a non-interactive exit ghost only for connected, media-free surfaces w
   document.documentElement.style.removeProperty('--motion-modal-exit');
   host.remove();
   vi.useRealTimers();
+});
+
+it('shortens exits to a 120ms fade under reduced motion', () => {
+  vi.useFakeTimers();
+  document.documentElement.setAttribute('data-motion', 'reduced');
+  document.documentElement.style.setProperty('--motion-panel-duration', '300ms');
+  function Example({ open }: { open: boolean }) {
+    const { present } = useAnimatedPresence(open, '--motion-panel-duration');
+    return present ? <div>Panel</div> : null;
+  }
+  const view = render(<Example open />);
+  view.rerender(<Example open={false} />);
+  act(() => vi.advanceTimersByTime(REDUCED_MOTION_MAX_MS - 1));
+  expect(screen.getByText('Panel')).toBeInTheDocument();
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.queryByText('Panel')).not.toBeInTheDocument();
 });
 
 it('removes a closing surface immediately when motion is off', async () => {

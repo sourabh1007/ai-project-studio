@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useApi } from '../../app/api-context.js';
 import { previewKind } from '../../lib/file-preview.js';
 import { Button } from '../../components/ui.js';
@@ -137,11 +138,7 @@ function SessionFilesSection({ sessionId, active, liveSignal, onOpenFile }: {
   const [tick, setTick] = useState(0);
   // Re-read while visible: a file the session just wrote shows up within seconds
   // even when its edit notice was missed.
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setTick((value) => value + 1), SESSION_FILES_POLL_MS);
-    return () => clearInterval(timer);
-  }, [active]);
+  useVisibleInterval(() => setTick((value) => value + 1), active ? SESSION_FILES_POLL_MS : null);
   useEffect(() => {
     if (!active) return;
     let cancelled = false;

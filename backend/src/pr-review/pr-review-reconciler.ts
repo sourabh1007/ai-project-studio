@@ -34,6 +34,8 @@ interface PrReviewReconcilerDeps {
    * exercise step reconciliation.
    */
   featureExists?: (featureId: string) => boolean;
+  /** Called for each Review Board run this pass marked interrupted, so it can be resumed. */
+  onRunInterrupted?: (featureId: string) => void;
 }
 
 /** A step is settled once it has reached a terminal (ready/failed) state. */
@@ -89,6 +91,7 @@ export function createPrReviewReconciler(
             : review.changeGraph,
           timestamps: { ...review.timestamps, updatedAt: failedAt },
         });
+        if (runOrphaned) deps.onRunInterrupted?.(review.featureId);
         reconciled += 1;
       }
       return reconciled;

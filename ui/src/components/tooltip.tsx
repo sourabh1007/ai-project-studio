@@ -3,8 +3,10 @@ import { createPortal } from 'react-dom';
 import { useAnimatedPresence } from '../hooks/use-motion.js';
 
 /** Pointer- and keyboard-accessible tooltip, rendered outside clipping panes. */
-export function Tooltip({ label, children }: {
+export function Tooltip({ label, children, placement = 'auto' }: {
   label: string;
+  /** `right` places the bubble beside the trigger (vertical icon rails); falls back when it would overflow. */
+  placement?: 'auto' | 'right';
   children: ReactElement<{ title?: string; 'aria-describedby'?: string }>;
 }) {
   const id = useId();
@@ -12,7 +14,7 @@ export function Tooltip({ label, children }: {
   const bubble = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const [visible, setVisible] = useState(false);
-  const [position, setPosition] = useState<{ left: number; top: number; side: 'top' | 'bottom' }>({ left: 0, top: 0, side: 'top' });
+  const [position, setPosition] = useState<{ left: number; top: number; side: 'top' | 'bottom' | 'right' }>({ left: 0, top: 0, side: 'top' });
   const presence = useAnimatedPresence(visible, '--motion-tooltip');
   const clear = () => clearTimeout(timer.current);
   const hide = () => { clear(); setVisible(false); };
@@ -36,14 +38,19 @@ export function Tooltip({ label, children }: {
     if (!visible || !trigger.current || !bubble.current) return;
     const anchor = trigger.current.getBoundingClientRect();
     const tip = bubble.current.getBoundingClientRect();
+    const clampTop = (value: number) => Math.max(8, Math.min(window.innerHeight - tip.height - 8, value));
+    if (placement === 'right' && anchor.right + tip.width + 16 <= window.innerWidth) {
+      setPosition({ left: anchor.right + 8, top: clampTop(anchor.top + (anchor.height - tip.height) / 2), side: 'right' });
+      return;
+    }
     const above = anchor.top >= tip.height + 12;
     const top = above ? anchor.top - tip.height - 8 : anchor.bottom + 8;
     setPosition({
       left: Math.max(8, Math.min(window.innerWidth - tip.width - 8, anchor.left + (anchor.width - tip.width) / 2)),
-      top: Math.max(8, Math.min(window.innerHeight - tip.height - 8, top)),
+      top: clampTop(top),
       side: above ? 'top' : 'bottom',
     });
-  }, [visible, label]);
+  }, [visible, label, placement]);
 
   return (
     <span ref={trigger} className="tooltip-trigger"

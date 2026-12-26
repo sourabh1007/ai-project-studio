@@ -16,6 +16,21 @@ export function scopeRange(scope: PlannerSummaryScope, date: string): string {
   return date.slice(0, 10);
 }
 
+/** Inclusive `YYYY-MM-DD` bounds of the scope, so listing can use the date index. */
+export function scopeBounds(
+  scope: PlannerSummaryScope,
+  date: string,
+): { from: string; to: string } {
+  const prefix = scopeRange(scope, date);
+  if (scope === 'year') {
+    return { from: `${prefix}-01-01`, to: `${prefix}-12-31` };
+  }
+  if (scope === 'month') {
+    return { from: `${prefix}-01`, to: `${prefix}-31` };
+  }
+  return { from: prefix, to: prefix };
+}
+
 /**
  * Selects the tasks whose calendar day falls within `scope` around `date`,
  * sorted by date then creation order so the rendered list reads chronologically.

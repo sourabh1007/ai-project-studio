@@ -1,4 +1,4 @@
-import type { SessionUsage, UsageTotals } from '../aggregation/aggregation-contract.js';
+import type { UsageTotals } from '../aggregation/aggregation-contract.js';
 
 /**
  * Explicit reliability of a node's native charge total:
@@ -43,25 +43,34 @@ export interface UsageSummaryGroupRow {
   parentGroupId: string | null;
 }
 
-export interface UsageSummarySessionRow {
-  id: string;
+/**
+ * Usage aggregated in SQL per tree node: a live session's own feature/group,
+ * or (for usage whose session row is gone) the recorded feature with no group.
+ * `sessions` counts distinct sessions with usage in the node.
+ */
+export interface UsageSummaryUsageRow extends UsageTotals {
   featureId: string;
   groupId: string | null;
 }
 
-/** Per feature+session usage, including retained usage of deleted sessions. */
-export interface UsageSummaryUsageRow extends SessionUsage {
+/** Live sessions with no usage rows yet, counted per node (never as zero charges). */
+export interface UsageSummaryIdleRow {
   featureId: string;
+  groupId: string | null;
+  sessions: number;
 }
 
-/** Read port: four bounded queries, independent of feature/group count. */
+/**
+ * Read port: four queries. Features and groups are the (small) tree catalog;
+ * usage and idle sessions arrive pre-aggregated per node, so the result size
+ * follows the number of tree nodes rather than sessions or usage rows.
+ */
 export interface UsageSummaryReader {
   features(): UsageSummaryFeatureRow[];
   groups(): UsageSummaryGroupRow[];
-  sessions(): UsageSummarySessionRow[];
   usage(): UsageSummaryUsageRow[];
+  idleSessions(): UsageSummaryIdleRow[];
 }
-
 export interface UsageSummaryService {
   summary(): UsageSummary;
 }

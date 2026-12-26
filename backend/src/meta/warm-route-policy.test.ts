@@ -31,15 +31,24 @@ const baseRequest: MetaRequest = {
   prompt: 'hi',
 };
 
+const pool = (sessions: number, target = sessions, limited = false) => ({ sessions, target, limited });
+
 it('uses configured on-demand capacity rather than the absence of reusable warm sessions', () => {
-  expect(metaFanOutCapacity(undefined, 0, 10)).toBe(10);
-  expect(metaFanOutCapacity('acp', 4, 10)).toBe(4);
-  expect(metaFanOutCapacity('acp', 0, 10)).toBe(0);
+  expect(metaFanOutCapacity(undefined, pool(0), 10)).toBe(10);
+  expect(metaFanOutCapacity('acp', pool(4), 10)).toBe(4);
+  expect(metaFanOutCapacity('acp', pool(0), 10)).toBe(0);
 });
 
 it('queues full configured review fan-out during warm startup instead of locking a new review to one worker', () => {
-  expect(metaFanOutCapacity('acp', 0, 10, true)).toBe(10);
-  expect(metaFanOutCapacity('acp', 1, 10, true)).toBe(10);
+  expect(metaFanOutCapacity('acp', pool(0), 10, true)).toBe(10);
+  expect(metaFanOutCapacity('acp', pool(1), 10, true)).toBe(10);
+});
+
+it('plans for the size a released pool is restoring to unless resources stop it from growing', () => {
+  // One worker left warm after idle release, restoring to five.
+  expect(metaFanOutCapacity('acp', pool(1, 5), 5)).toBe(5);
+  expect(metaFanOutCapacity('acp', pool(2, 5, true), 5)).toBe(2);
+  expect(metaFanOutCapacity('acp', pool(3, 2), 5)).toBe(3);
 });
 
 describe('warmPoolAvailability', () => {

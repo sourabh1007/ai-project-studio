@@ -1401,6 +1401,21 @@ test('Help ▸ Force Restart… runs in the main process, even with a frozen ren
   assert.deepEqual([f.counts().relaunches, f.counts().exits], [1, 1]);
 });
 
+test('View menu forwards zoom commands to the renderer instead of using zoom roles', () => {
+  const f = fixture({});
+  f.owner.installApplicationMenu();
+  const view = f.owned.menus.at(-1).find((menu) => menu.label === 'View');
+  assert.equal(view.submenu.some((entry) => /zoom/i.test(entry.role ?? '')), false);
+  const sent = [];
+  const win = { webContents: { send: (...args) => sent.push(args) } };
+  for (const label of ['Zoom In', 'Zoom Out', 'Actual Size']) {
+    const item = view.submenu.find((entry) => entry.label === label);
+    assert.equal(item.accelerator, undefined);
+    item.click(item, win);
+  }
+  view.submenu.find((entry) => entry.label === 'Zoom In').click(null, undefined);
+  assert.deepEqual(sent, [['ui:zoom', 'in'], ['ui:zoom', 'out'], ['ui:zoom', 'reset']]);
+});
 test('processes that survive are named to the user and logged, and the app still restarts', async () => {
   const f = fixture({
     closeResponse: 1,

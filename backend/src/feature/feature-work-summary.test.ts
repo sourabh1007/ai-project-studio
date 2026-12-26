@@ -35,6 +35,8 @@ function repoOf(sessions: Session[]): SessionRepo {
     listByFeature: () => sessions,
     listByFeatureAll: () => sessions,
     listAll: () => sessions,
+    listByStatus: () => sessions,
+    countVisible: () => ({ total: 0, running: 0 }),
     delete: () => undefined,
     deleteByFeature: () => undefined,
     rename: () => undefined,

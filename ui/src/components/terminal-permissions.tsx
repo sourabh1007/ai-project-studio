@@ -1,4 +1,4 @@
-import { startVisibleInterval } from '../lib/visible-interval.js';
+import { useVisibleInterval } from '../hooks/use-visible-interval.js';
 import { useEffect, useRef, useState } from 'react';
 import { createApiClient, type ApiClient } from '../lib/api.js';
 import { Button, ErrorText, Modal } from './ui.js';
@@ -33,6 +33,7 @@ export function SessionPermissionIcon({ sessionId, sessionStatus, client }: {
   client: PermissionClient;
 }) {
   const [status, setStatus] = useState<Status | null>(null);
+  const refreshRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     let active = true;
     let revision = 0;
@@ -52,17 +53,16 @@ export function SessionPermissionIcon({ sessionId, sessionStatus, client }: {
       setStatus(detail.status);
     };
     refresh();
-    const stopPolling = sessionStatus === 'running' || sessionStatus === 'created'
-      ? startVisibleInterval(refresh, 30_000) : undefined;
+    refreshRef.current = refresh;
     window.addEventListener('focus', refresh);
     window.addEventListener(TERMINAL_PERMISSION_CHANGED, changed);
     return () => {
       active = false;
-      stopPolling?.();
       window.removeEventListener('focus', refresh);
       window.removeEventListener(TERMINAL_PERMISSION_CHANGED, changed);
     };
   }, [client, sessionId, sessionStatus]);
+  useVisibleInterval(() => refreshRef.current!(), sessionStatus === 'running' || sessionStatus === 'created' ? 30_000 : null);
   if (status?.mode !== 'administrator' || status.needsConsent || status.switching) return null;
   return <span className="session-administrator-icon" role="img" aria-label="Administrator session"
     title="Administrator session: this terminal and its tools have administrator access">

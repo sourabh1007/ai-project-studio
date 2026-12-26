@@ -18,6 +18,9 @@ import {
   TERMINAL_FONT_GROUPS,
   TERMINAL_TEXT_SIZES,
   UI_FONT_WEIGHTS,
+  UI_ZOOM_STEPS,
+  isUiZoom,
+  stepUiZoom,
   accentColor,
   deriveCssVariables,
   fontStack,
@@ -149,6 +152,24 @@ describe('normalizeUiPreferences', () => {
     ).toEqual(DEFAULT_UI_PREFERENCES);
   });
 
+  it('migrates density/radius saved before layout revision 2 to the new defaults', () => {
+    expect(normalizeUiPreferences({ density: 'compact', radius: 'sharp' })).toMatchObject({
+      density: 'comfortable', radius: 'soft', layoutVersion: 2,
+    });
+    expect(normalizeUiPreferences({ density: 'cozy', layoutVersion: 2 }).density).toBe('comfortable');
+    expect(normalizeUiPreferences({ density: 'cozy' }).density).toBe('comfortable');
+    expect(normalizeUiPreferences({ density: 'compact', radius: 'sharp', layoutVersion: 2 })).toMatchObject({
+      density: 'compact', radius: 'sharp',
+    });
+  });
+
+  it('keeps explicit pre-revision-2 density/radius choices that were not the old defaults', () => {
+    expect(normalizeUiPreferences({ density: 'comfortable', radius: 'round' })).toMatchObject({
+      density: 'comfortable', radius: 'round', layoutVersion: 2,
+    });
+    expect(normalizeUiPreferences({ radius: 'soft' }).radius).toBe('soft');
+  });
+
   it('keeps valid values and fills the rest with defaults', () => {
     const p = normalizeUiPreferences({ accent: 'teal', motion: 'off' });
     expect(p.accent).toBe('teal');
@@ -186,14 +207,17 @@ describe('normalizeUiPreferences', () => {
 });
 
 describe('deriveCssVariables', () => {
-  it('uses compact desktop defaults without overriding explicit choices', () => {
+  it('uses comfortable defaults (13px body, 32px controls, 6/8/12 radii) without overriding explicit choices', () => {
     const defaults = deriveCssVariables(DEFAULT_UI_PREFERENCES, 'light');
     expect(DEFAULT_UI_PREFERENCES.accent).toBe('blue');
-    expect(defaults['--fs-body']).toBe('12px');
-    expect(defaults['--lh-body']).toBe('16px');
-    expect(defaults['--radius-md']).toBe('3px');
-    expect(defaults['--control-height']).toBe('28px');
-    expect(normalizeUiPreferences({ accent: 'indigo', radius: 'round', textSize: 'large' }))
+    expect(defaults['--fs-body']).toBe('13px');
+    expect(defaults['--lh-body']).toBe('18px');
+    expect(defaults['--radius-sm']).toBe('6px');
+    expect(defaults['--radius-md']).toBe('8px');
+    expect(defaults['--radius-lg']).toBe('12px');
+    expect(defaults['--control-height']).toBe('32px');
+    expect(defaults['--accent-text']).toBe('#1d4ed8');
+    expect(normalizeUiPreferences({ accent: 'indigo', radius: 'round', textSize: 'large', layoutVersion: 2 }))
       .toMatchObject({ accent: 'indigo', radius: 'round', textSize: 'large' });
   });
   it('applies the accent + readable contrast per theme', () => {
@@ -220,8 +244,33 @@ describe('deriveCssVariables', () => {
       { ...DEFAULT_UI_PREFERENCES, textSize: 'x-large' },
       'light',
     );
-    expect(small['--fs-body']).toBe('11.04px');
-    expect(xl['--fs-body']).toBe('14.4px');
+    // Readable text keeps a 12px floor (micro-labels 11px); headings still shrink.
+    expect(small['--fs-body']).toBe('12px');
+    expect(small['--fs-meta']).toBe('12px');
+    expect(small['--fs-micro']).toBe('11px');
+    expect(small['--fs-page-title']).toBe('18px');
+    expect(xl['--fs-body']).toBe('16px');
+    expect(xl['--fs-micro']).toBe('13px');
+    // Every size is a whole pixel.
+    for (const value of [...Object.values(small), ...Object.values(xl)].filter((v) => /^[\d.]+px$/.test(v))) {
+      expect(value).toMatch(/^\d+px$/);
+    }
+  });
+
+  it('validates and steps the app-wide UI zoom within its supported range', () => {
+    expect(DEFAULT_UI_PREFERENCES.uiZoom).toBe(100);
+    expect(UI_ZOOM_STEPS[0]).toBe(90);
+    expect(UI_ZOOM_STEPS.at(-1)).toBe(150);
+    expect(normalizeUiPreferences({ uiZoom: 125 }).uiZoom).toBe(100);
+    expect(normalizeUiPreferences({ uiZoom: '110' }).uiZoom).toBe(100);
+    expect(normalizeUiPreferences({ uiZoom: 130 }).uiZoom).toBe(130);
+    expect(isUiZoom(140)).toBe(true);
+    expect(isUiZoom(Number.NaN)).toBe(false);
+    expect(stepUiZoom(100, 'in')).toBe(110);
+    expect(stepUiZoom(100, 'out')).toBe(90);
+    expect(stepUiZoom(150, 'in')).toBe(150);
+    expect(stepUiZoom(90, 'out')).toBe(90);
+    expect(stepUiZoom(140, 'reset')).toBe(100);
   });
 
   it('scales spacing + control height by density', () => {
@@ -233,9 +282,15 @@ describe('deriveCssVariables', () => {
       { ...DEFAULT_UI_PREFERENCES, density: 'comfortable' },
       'light',
     );
+    expect(DENSITIES).toEqual(['comfortable', 'compact']);
     expect(compact['--control-height']).toBe('28px');
-    expect(roomy['--control-height']).toBe('38px');
-    expect(compact['--space-4']).not.toBe(roomy['--space-4']);
+    expect(roomy['--control-height']).toBe('32px');
+    expect(roomy['--space-4']).toBe('16px');
+    expect(compact['--space-4']).toBe('12px');
+    // Integer scale only: no fractional spacing in either density.
+    for (const v of [compact, roomy]) {
+      for (let step = 1; step <= 7; step++) expect([4, 8, 12, 16, 24, 32, 48]).toContain(Number.parseInt(v[`--space-${step}`]!, 10));
+    }
   });
 
   it('maps radius, font and motion tokens', () => {
@@ -243,7 +298,7 @@ describe('deriveCssVariables', () => {
       { ...DEFAULT_UI_PREFERENCES, radius: 'sharp', font: 'reading', motion: 'off' },
       'light',
     );
-    expect(sharp['--radius-md']).toBe('3px');
+    expect(sharp['--radius-md']).toBe('4px');
     expect(sharp['--font-sans']).toContain('Georgia');
     expect(sharp['--transition-fast']).toBe('1ms linear');
     expect(sharp['--ease-out']).toBe('linear');

@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { attachDialogFocusOwnership } from '../../lib/focus-ownership.js';
 import {
   NETWORK_INTEGRATIONS,
   categoryLabel,
@@ -91,6 +92,9 @@ export function NetworkCenter({ open, onClose }: NetworkCenterProps) {
     () => groupIntegrationsByProvider(filtered),
     [filtered],
   );
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Trap Tab inside the dialog and return focus to its opener on close.
+  useEffect(() => (open ? attachDialogFocusOwnership(panelRef.current!, { initialFocus: panelRef.current }) : undefined), [open]);
 
   if (!open) {
     return null;
@@ -118,7 +122,7 @@ export function NetworkCenter({ open, onClose }: NetworkCenterProps) {
             onClose();
           }
         }}
-        ref={(node) => node?.focus()}
+        ref={panelRef}
       >
         <header className="netcenter-header">
           <div>

@@ -1037,3 +1037,54 @@ describe('ReviewBoardPage sign-off identity', () => {
     );
   });
 });
+
+describe('ReviewBoardPage run resilience', () => {
+  it('shows capacity waits and reconnects without failing perspectives, then explains each failure class', async () => {
+    let current = immutable(board('f-resilience', 'sha-a'), 'resilience', 'running');
+    current.perspectives.push({ ...current.perspectives[0], id: 'testing', name: 'Testing' });
+    current.run!.perspectiveIds = ['security', 'testing'];
+    const c = client(vi.fn(async () => current)) as ApiClient;
+    let send!: Parameters<ApiClient['analyzeReviewBoardPerspectives']>[1];
+    let drop!: (error: Error) => void;
+    c.analyzeReviewBoardPerspectives = vi.fn((_id, emit) => new Promise<void>((_resolve, reject) => { send = emit; drop = reject; }));
+    const result = { perspectiveId: 'security', perspective: current.perspectives[0], runId: 'resilience', skipped: false,
+      skipReason: null, summary: 'Inspected source.', rationale: [], checks: [], transport: 'cold' as const };
+    c.streamReviewBoardRun = vi.fn(async (_id, emit) => {
+      emit({ type: 'analyzed', analysis: result });
+      emit({ type: 'failed', perspectiveId: 'testing', error: 'No warm metasession became ready within 120s.', failureClass: 'capacity' });
+      current = { ...current, analyses: { security: result }, run: { ...current.run!, status: 'failed',
+        failures: { testing: 'No warm metasession became ready within 120s.' }, failureClasses: { testing: 'capacity' } } };
+      emit({ type: 'done', status: 'failed' });
+    });
+    const running = reviewBoardRunStore.analyze(current.featureId, c, { waitForGraph: false });
+    await waitFor(() => expect(c.analyzeReviewBoardPerspectives).toHaveBeenCalledOnce());
+    render(<ApiProvider value={c}><ReviewBoardPage featureId={current.featureId} /></ApiProvider>);
+    act(() => send({ type: 'capacity', state: 'waiting', ready: 0, starting: 2, target: 4, waitedMs: 0 }));
+    expect(await screen.findByText('Waiting for metasessions — 2 of 4 starting…')).toBeVisible();
+    act(() => drop(new TypeError('Failed to fetch')));
+    expect(await screen.findByText(/Reconnecting to the review… \(attempt 1\)/)).toBeVisible();
+    expect(screen.queryByText(/couldn't be analysed/)).not.toBeInTheDocument();
+    await act(async () => { await running; });
+    expect(await screen.findByText(/1 perspective couldn't be analysed/)).toBeVisible();
+    expect(screen.getByText('No metasession was available (1)')).toBeVisible();
+    expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Technical details'));
+    expect(screen.getAllByText('No warm metasession became ready within 120s.')[0]).toBeVisible();
+    Element.prototype.scrollIntoView = vi.fn();
+    const details = await openDetails();
+    fireEvent.click(within(details).getByRole('button', { name: /^Security/ }));
+    expect(within(details).getByText('Ran on a one-off CLI process because no warm metasession was free in time.')).toBeVisible();
+    fireEvent.click(within(details).getAllByRole('button', { name: /^Testing/ })[0]);
+    expect(within(details).getByText('No metasession was available.')).toBeVisible();
+  }, 10_000);
+
+  it('asks for a fresh review when an interrupted run cannot resume on stale evidence', async () => {
+    const value = immutable(board('f-stale-resume', 'sha-a'), 'stale', 'failed');
+    value.run = { ...value.run!, status: 'interrupted', resumeBlocked: 'The pull request head or target branch changed since this review started.' };
+    const c = client(vi.fn().mockResolvedValue(value)) as ApiClient;
+    render(<ApiProvider value={c}><ReviewBoardPage featureId={value.featureId} /></ApiProvider>);
+    expect(await screen.findByText('Review needs fresh evidence')).toBeVisible();
+    expect(screen.getByText(/changed since this review started/)).toBeVisible();
+    expect(screen.getByRole('button', { name: /Take latest/ })).toBeVisible();
+  });
+});

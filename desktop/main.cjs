@@ -12,7 +12,10 @@ const ipcInput = require('./ipc-input.cjs');
 const { createBackendFailureLog } = require('./backend-failure-log.cjs');
 const { attachRendererRecovery } = require('./renderer-recovery.cjs');
 const { createHttpCacheCleanupHandler } = require('./http-cache-cleanup.cjs');
-const { createAppearanceStore, registerAppearanceIpc } = require('./appearance-store.cjs');
+const {
+  appearanceArgument, createAppearanceStore, createDebouncedJsonFile, registerAppearanceIpc,
+} = require('./appearance-store.cjs');
+const { createDesktopNotifier, registerNotificationIpc } = require('./os-notifications.cjs');
 const { createStablePort } = require('./stable-port.cjs');
 let clipboardAttachmentStore = null;
 const {
@@ -97,22 +100,33 @@ function recordBackendFailure(entry) {
   return failureLog.record(entry);
 }
 
+// Read once, then served from memory: every window launch used to re-read it.
+let persistedTheme = null;
 function readPersistedTheme() {
+  if (persistedTheme) return persistedTheme;
   try {
-    const raw = fs.readFileSync(THEME_FILE, 'utf8');
-    const mode = JSON.parse(raw).mode;
-    return mode === 'light' || mode === 'dark' ? mode : 'dark';
+    const mode = JSON.parse(fs.readFileSync(THEME_FILE, 'utf8')).mode;
+    persistedTheme = mode === 'light' || mode === 'dark' ? mode : 'dark';
   } catch {
-    return 'dark';
+    persistedTheme = 'dark';
   }
+  return persistedTheme;
 }
 
+// Debounced atomic async write; best effort (a missing theme falls back to dark).
+let themeFile = null;
 function writePersistedTheme(mode) {
-  try {
-    fs.writeFileSync(THEME_FILE, JSON.stringify({ mode }), 'utf8');
-  } catch {
-    /* best effort; a missing persisted theme just falls back to dark. */
-  }
+  if (mode === readPersistedTheme()) return;
+  persistedTheme = mode;
+  themeFile ??= createDebouncedJsonFile(THEME_FILE);
+  void themeFile.write({ mode });
+}
+
+// Owns appearance.json for every window; created in initializeDesktop.
+let appearanceStore = null;
+/** Launch argument carrying the saved appearance for a synchronous, flash-free first paint. */
+function appearanceLaunchArguments() {
+  return appearanceStore ? [appearanceArgument(appearanceStore.read())] : [];
 }
 const STARTUP_TIMEOUT_MS = Number(process.env.CW_STARTUP_TIMEOUT_MS || 30000);
 // Cold backend/module/database initialization can outlast the renderer budget.
@@ -1026,11 +1040,27 @@ function installApplicationMenu() {
           },
         ]),
   ];
+  // The UI zoom preference is owned by the renderer (Settings ▸ Appearance and
+  // Ctrl/Cmd+=/-/0), so the menu forwards commands instead of using Electron's
+  // zoom roles, which would change the zoom without updating the preference.
+  // No accelerators: on Windows they would fire alongside the renderer chords.
+  const sendZoom = (command) => (_item, win) => win?.webContents.send('ui:zoom', command);
+  const viewSubmenu = [
+    { role: 'reload' },
+    { role: 'forceReload' },
+    { role: 'toggleDevTools' },
+    { type: 'separator' },
+    { label: 'Actual Size', click: sendZoom('reset') },
+    { label: 'Zoom In', click: sendZoom('in') },
+    { label: 'Zoom Out', click: sendZoom('out') },
+    { type: 'separator' },
+    { role: 'togglefullscreen' },
+  ];
   const template = [
     ...(isMac ? [{ role: 'appMenu' }] : []),
     { role: 'fileMenu' },
     { label: 'Edit', submenu: editSubmenu },
-    { role: 'viewMenu' },
+    { label: 'View', submenu: viewSubmenu },
     { role: 'windowMenu' },
     { role: 'help', submenu: helpSubmenu },
   ];
@@ -1056,6 +1086,7 @@ function createWindow(loadUrl, splash = null) {
       nodeIntegration: false,
       sandbox: true,
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: appearanceLaunchArguments(),
     },
   });
   let painted = false;
@@ -1268,6 +1299,7 @@ function openPopoutWindow(tab, label) {
       nodeIntegration: false,
       sandbox: true,
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: appearanceLaunchArguments(),
     },
   });
   superviseRenderer(win, loadUrl, 'popout');
@@ -1361,9 +1393,10 @@ function initializeDesktop() {
   // persisted value so the launch chrome matches the window background; the
   // renderer syncs the authoritative value once it mounts.
   nativeTheme.themeSource = readPersistedTheme();
+  appearanceStore = createAppearanceStore(path.join(app.getPath('userData'), 'appearance.json'));
   registerAppearanceIpc({
     ipcMain,
-    store: createAppearanceStore(path.join(app.getPath('userData'), 'appearance.json')),
+    store: appearanceStore,
     isTrustedSender: (event) => isTrustedSender(event) && event.senderFrame === event.sender.mainFrame,
     changed: (key, value, sender) => {
       for (const window of BrowserWindow.getAllWindows()) {
@@ -1381,6 +1414,23 @@ function initializeDesktop() {
       nativeTheme.themeSource = mode;
       writePersistedTheme(mode);
     }
+  });
+
+  // Native notifications, taskbar badge/flash and progress for the renderer's
+  // notification centre. Clicking a notification focuses the main window and
+  // tells it which entry to open.
+  registerNotificationIpc({
+    ipcMain,
+    isTrustedSender,
+    isMainWindowSender: (event) => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents),
+    notifier: createDesktopNotifier({
+      Notification: require('electron').Notification,
+      app,
+      nativeImage,
+      platform: process.platform,
+      getWindow: () => mainWindow,
+      icon: appIcon() || undefined,
+    }),
   });
 
   // Reveal a session-created file in the OS file explorer. Guarded to a safe
@@ -1743,6 +1793,12 @@ if (!gotLock) {
     // shuts the app down instead of leaving it resident in the dock with a
     // stopped backend. `before-quit` performs the cooperative backend stop.
     app.quit();
+  });
+
+  // Debounced appearance/theme writes still pending at exit are written now.
+  app.on('will-quit', () => {
+    appearanceStore?.flushSync();
+    themeFile?.flushSync();
   });
 
   app.on('before-quit', (event) => {

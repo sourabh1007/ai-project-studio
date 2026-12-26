@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { MetaPoolCloseError, MetaSessionBusyError, MetaSessionPool, type PooledClient } from './acp-pool.js';
+import {
+  MAX_LIVE_PROMPT_CHARS, MAX_LIVE_RESPONSE_CHARS, MetaPoolCloseError, MetaSessionBusyError, MetaSessionPool, sessionTurnLimit,
+  type PooledClient,
+} from './acp-pool.js';
+import { createResourceOptimizer } from '../../background-jobs/resource-optimizer.js';
+import type { ResourceSnapshot } from '../../resource-pressure/resource-pressure.js';
 import { AcpClient, AcpRequestError, type AcpProcess, type AcpTurnRequest, type AcpTurnResult } from './acp-client.js';
 import { createMetaOperationPhysicalOwnership } from '../meta-operation-physical-ownership.js';
 import { createAcpMetaRunner } from './acp-meta-runner.js';
@@ -261,12 +266,13 @@ describe('warm session retirement', () => {
       pool.recycle('CLI flags changed');
       await flush();
       expect(pool.stats().lastRetirement).toMatchObject({ sessionId: '*', reason: 'CLI flags changed' });
-      expect(created[1].alive).toBe(false);
-      expect(created[0].alive).toBe(true);
+      // Leasing is most-recently-used first, so the turn runs on s2.
+      expect(created[0].alive).toBe(false);
+      expect(created[1].alive).toBe(true);
       finish();
       await running;
       await flush();
-      expect(created[0].alive).toBe(false);
+      expect(created[1].alive).toBe(false);
       expect(created.length).toBeGreaterThanOrEqual(4);
       expect(pool.stats()).toMatchObject({ live: 2, idle: 2 });
       pool.close();
@@ -279,7 +285,8 @@ describe('fair retryable native pool shutdown', () => {
     const created: FakeClient[] = [];
     const pool = new MetaSessionPool({ size: 10, createClient: () => {
       const client: FakeClient = new FakeClient({ run: async () => {
-        if (client === created[0]) throw new Error('unhealthy worker');
+        // Leasing is most-recently-used first, so the first turn lands on the last worker.
+        if (client === created[9]) throw new Error('unhealthy worker');
         return { text: 'reviewed', sessionId: `native-${created.indexOf(client)}`, stopReason: 'end_turn', usage: null };
       } });
       created.push(client);
@@ -292,11 +299,11 @@ describe('fair retryable native pool shutdown', () => {
       await expect(pool.run({ prompt: 'review' })).rejects.toThrow('unhealthy worker');
       await flush();
       // A turn that failed after reaching the model always retires its worker.
-      expect(created[0].alive).toBe(false);
+      expect(created[9].alive).toBe(false);
       expect(created).toHaveLength(11);
       expect(pool.stats()).toMatchObject({ size: 10, live: 10, idle: 10 });
-      expect((await pool.run({ prompt: 'retry' })).sessionId).toBe('native-1');
-      expect(created[0].turns).toHaveLength(1);
+      expect((await pool.run({ prompt: 'retry' })).sessionId).toBe('native-10');
+      expect(created[9].turns).toHaveLength(1);
     } finally { pool.close(); }
   });
 
@@ -1177,7 +1184,7 @@ describe('MetaSessionPool', () => {
       await expect(run).rejects.toMatchObject({
         name: 'MetaAbortError',
         termination: 'confirmed',
-        message: 'Provider timed out after 10ms',
+        message: 'Provider timed out after 10ms (waited 0.0s for a session, ran 0.0s)',
       });
       expect(created[0].killed).toBe(1);
     } finally {
@@ -1510,19 +1517,10 @@ describe('MetaSessionPool', () => {
       ready: true,
       served: 0,
     });
+    // Most recently used first: the last session checked in is leased.
     expect(stats.sessions).toEqual([
       {
         id: 's1',
-        state: 'busy',
-        served: 0,
-        startedAt: 5000,
-        lastActiveAt: 5000,
-        inputTokens: 0,
-        outputTokens: 0,
-        history: [],
-      },
-      {
-        id: 's2',
         state: 'idle',
         served: 0,
         startedAt: 5000,
@@ -1531,9 +1529,19 @@ describe('MetaSessionPool', () => {
         outputTokens: 0,
         history: [],
       },
+      {
+        id: 's2',
+        state: 'busy',
+        served: 0,
+        startedAt: 5000,
+        lastActiveAt: 5000,
+        inputTokens: 0,
+        outputTokens: 0,
+        history: [],
+      },
     ]);
     pool.release(leased);
-    expect(pool.stats().sessions[0].state).toBe('idle');
+    expect(pool.stats().sessions[1].state).toBe('idle');
     pool.close();
     expect(pool.ready).toBe(false);
   });
@@ -1983,7 +1991,9 @@ describe('MetaSessionPool', () => {
       purpose: 'self-recovery',
       label: 'Self-recovery diagnosis',
       prompt: 'diagnose',
+      promptChars: 8,
       response: 'Hello world',
+      responseChars: 11,
       startedAt: 42,
     });
     // The pool observes the raw chunks but still forwards them to the caller.
@@ -2168,15 +2178,16 @@ describe('MetaSessionPool', () => {
     expect(created[0].killed).toBe(0);
     pool.resize(1);
     expect(created.map((client) => client.killed)).toEqual([0, 0]);
-    resolvers[0]();
-    await first;
+    // Most recently used first: the first turn ran on s2, the second on s1.
+    resolvers[1]();
+    await second;
     // The highest-numbered busy session (s2) was marked surplus, so s1 stays
     // warm when it checks back in and the live count remains truthful until
     // the surplus session actually exits.
     expect(created[0].killed).toBe(0);
     expect(pool.stats().live).toBe(2);
-    resolvers[1]();
-    await second;
+    resolvers[0]();
+    await first;
     expect(created[1].killed).toBe(1);
     expect(pool.stats().live).toBe(1);
     pool.close();
@@ -2336,5 +2347,177 @@ describe('MetaSessionPool', () => {
     ).spawn();
     expect(created).toHaveLength(1);
     pool.close();
+  });
+});
+
+describe('allocation behaviour', () => {
+  it('reports cheap counts without copying histories or live turns', async () => {
+    const budget = createProcessAdmission({ maxProcesses: 2, maxWarmProcesses: 1, maxQueued: 4 });
+    const clients: FakeClient[] = [];
+    let boot!: () => void;
+    const pool = new MetaSessionPool({ size: 3, lane: 'ide', processAdmission: budget, now: () => 9, createClient: () => {
+      const client = new FakeClient({ disposeExits: false });
+      if (clients.length === 0) client.initialize = () => new Promise<void>((resolve) => { boot = resolve; });
+      clients.push(client);
+      return client;
+    } });
+    try {
+      const starting = pool.start();
+      expect(pool.counts()).toMatchObject({ size: 3, live: 1, idle: 0, busy: 0, warming: 1, retiring: 0, waiting: 0,
+        waitingForCapacity: true, generation: 0, held: false, lane: 'ide',
+        sessions: [{ id: 's1', state: 'warming', startedAt: 9, lastActiveAt: null }] });
+      boot(); await starting;
+      const lease = await pool.acquire();
+      expect(pool.counts()).toMatchObject({ live: 1, idle: 0, busy: 1, warming: 0 });
+      pool.resize(0);
+      // A busy session asked to retire keeps counting as busy (and retiring) until it exits.
+      expect(pool.counts()).toMatchObject({ size: 0, busy: 1, retiring: 1, waitingForCapacity: false,
+        sessions: [{ id: 's1', state: 'busy', retiring: true }] });
+      expect(pool.counts().capacityLimit).toBeUndefined();
+      expect(pool.counts().bootFailure).toBeUndefined();
+      pool.release(lease);
+    } finally { pool.close(); clients.forEach((client) => client.exit()); budget.close(); }
+    const refused = new MetaSessionPool({ size: 2, createClient: () => new FakeClient({ initFails: true }),
+      canGrow: () => ({ ok: false, kind: 'memory', reason: 'Low memory.', actions: [] }) });
+    try {
+      await refused.start();
+      expect(refused.counts()).toMatchObject({ live: 0, waitingForCapacity: false, capacityLimit: { kind: 'memory' } });
+    } finally { refused.close(); }
+    const failing = new MetaSessionPool({ size: 1, replenishDelayMs: 60_000, createClient: () => new FakeClient({ initFails: true }) });
+    try {
+      await expect(failing.start()).rejects.toThrow('boot failed');
+      expect(failing.counts().bootFailure).toMatchObject({ message: 'boot failed' });
+    } finally { failing.close(); }
+  });
+
+  it('counts a warming session asked to retire as retiring, not warming', async () => {
+    const client = new FakeClient({ disposeExits: false });
+    client.initialize = () => new Promise<void>(() => undefined);
+    const pool = new MetaSessionPool({ size: 1, createClient: () => client });
+    void pool.start();
+    await flush();
+    pool.resize(0);
+    expect(pool.counts()).toMatchObject({ warming: 0, retiring: 1, sessions: [{ state: 'warming', retiring: true }] });
+    pool.close(); client.exit();
+  });
+
+  it('leases the most recently used session so surplus sessions stay untouched', async () => {
+    let now = 0;
+    const pool = new MetaSessionPool({ size: 3, now: () => now, createClient: () => new FakeClient() });
+    try {
+      await pool.start();
+      for (let turn = 0; turn < 4; turn += 1) {
+        now += 1_000;
+        await pool.run({ prompt: `turn ${turn}` });
+      }
+      expect(pool.stats().sessions.map((session) => session.served)).toEqual([0, 0, 4]);
+      expect(pool.counts().sessions.map((session) => session.lastActiveAt)).toEqual([null, null, 4_000]);
+    } finally { pool.close(); }
+  });
+
+  it('simulation: most-recently-used leasing lets the optimizer release surplus agent workers while work keeps arriving', async () => {
+    let now = 0;
+    const created: FakeClient[] = [];
+    const pool = new MetaSessionPool({ size: 3, lane: 'agent', now: () => now,
+      createClient: () => { const client = new FakeClient(); created.push(client); return client; } });
+    const optimizer = createResourceOptimizer({
+      now: () => now, idleWorkerMs: 5 * 60_000, pools: () => [pool], clearUnusedCaches: () => undefined,
+      resources: () => ({ status: 'normal', reasons: [] }) as unknown as ResourceSnapshot,
+    });
+    try {
+      await pool.start();
+      // One agent request a minute and an IDE job every 30 s, for six minutes.
+      for (let minute = 1; minute <= 6; minute += 1) {
+        now = minute * 60_000 - 30_000;
+        optimizer.demand('ide');
+        now = minute * 60_000;
+        optimizer.demand('agent');
+        await pool.run({ prompt: `agent ${minute}` });
+        optimizer.run();
+      }
+      // The surplus went stale and was released; one worker serves the steady load.
+      expect(pool.counts()).toMatchObject({ size: 1, live: 1 });
+      expect(created.filter((client) => client.killed > 0)).toHaveLength(2);
+      expect(optimizer.restorableSize(pool)).toBe(3);
+    } finally { pool.close(); }
+  });
+
+  it('bounds the live turn: a prompt preview and the response tail, with full character counts', async () => {
+    let release!: (result: AcpTurnResult) => void;
+    const pool = new MetaSessionPool({ size: 1, createClient: () => new FakeClient({ run: (request) => {
+      request.onActivity?.('a'.repeat(10_000));
+      request.onActivity?.('b'.repeat(10_000));
+      return new Promise<AcpTurnResult>((resolve) => { release = resolve; });
+    } }) });
+    try {
+      await pool.start();
+      const prompt = 'p'.repeat(MAX_LIVE_PROMPT_CHARS + 500);
+      const turn = pool.run({ prompt });
+      await flush();
+      const live = pool.stats().sessions[0].live!;
+      expect(live.prompt).toBe(`${'p'.repeat(MAX_LIVE_PROMPT_CHARS)}…`);
+      expect(live.promptChars).toBe(prompt.length);
+      expect(live.response).toHaveLength(MAX_LIVE_RESPONSE_CHARS);
+      expect(live.response).toBe('a'.repeat(MAX_LIVE_RESPONSE_CHARS - 10_000) + 'b'.repeat(10_000));
+      expect(live.responseChars).toBe(20_000);
+      release({ text: 'done', sessionId: 's', stopReason: 'end_turn', usage: null });
+      await turn;
+      // History keeps the head of the reply, as before.
+      expect(pool.stats().sessions[0].history[0].response).toBe(`${'a'.repeat(10_000)}${'b'.repeat(2_000)}…`);
+    } finally { pool.close(); }
+  });
+
+  it('says how long a request waited when its queue deadline expires before a session frees', async () => {
+    vi.useFakeTimers();
+    const pool = new MetaSessionPool({ size: 1, createClient: () => new FakeClient() });
+    try {
+      await pool.start();
+      const lease = await pool.acquire();
+      const waiting = pool.run({ prompt: 'queued', timeoutMs: 1_000, deadlineAt: Date.now() + 2_000 });
+      const failed = expect(waiting).rejects.toThrow(
+        'Provider timed out after 1000ms before it started (waited 2.0s for a session, ran 0.0s)');
+      await vi.advanceTimersByTimeAsync(2_000);
+      await failed;
+      pool.release(lease);
+    } finally { pool.close(); vi.useRealTimers(); }
+  });
+
+  it('gives each session a deterministic turn limit within 25% of the configured one', () => {
+    expect([1, 2, 3, 4, 5, 9].map((seq) => sessionTurnLimit(20, seq))).toEqual([21, 16, 23, 18, 24, 15]);
+    expect(sessionTurnLimit(0, 1)).toBe(0);
+    expect(sessionTurnLimit(1, 9)).toBe(1);
+  });
+
+  it('recycles one aged session at a time, deferring the next until its replacement is warm', async () => {
+    const finish: Array<() => void> = [];
+    const boots: Array<() => void> = [];
+    const created: FakeClient[] = [];
+    const pool = new MetaSessionPool({ size: 2, maxTurnsPerSession: 1, createClient: () => {
+      const client = new FakeClient({ run: () => new Promise((resolve) => {
+        finish.push(() => resolve({ text: 'ok', sessionId: 's', stopReason: 'end_turn', usage: null }));
+      }) });
+      if (created.length >= 2) client.initialize = () => new Promise<void>((resolve) => { boots.push(resolve); });
+      created.push(client);
+      return client;
+    } });
+    try {
+      await pool.start();
+      const first = pool.run({ prompt: 'a' });
+      const second = pool.run({ prompt: 'b' });
+      await flush();
+      finish[0](); await first;
+      // The first aged session is replaced; its replacement is still booting.
+      expect(created).toHaveLength(3);
+      expect(created.filter((client) => client.killed > 0)).toHaveLength(1);
+      finish[1](); await second;
+      // The second is also due, but stays in service while the replacement warms.
+      expect(created.filter((client) => client.killed > 0)).toHaveLength(1);
+      expect(pool.counts()).toMatchObject({ idle: 1, warming: 1 });
+      boots[0](); await flush();
+      expect(created.filter((client) => client.killed > 0)).toHaveLength(2);
+      expect(created).toHaveLength(4);
+      boots[1](); await flush();
+      expect(pool.counts()).toMatchObject({ live: 2, idle: 2, warming: 0 });
+    } finally { pool.close(); }
   });
 });

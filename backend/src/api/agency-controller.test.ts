@@ -24,4 +24,13 @@ describe('agency-controller', () => {
 
     expect(result).toEqual({ status: 200, body: { installed: true } });
   });
+  it('awaits asynchronous CLI discovery before the synchronous status read', async () => {
+    const order: string[] = [];
+    const result = await pick(createAgencyRoutes({
+      discoveryReady: async () => { order.push('ready'); },
+      agencyStatus: () => { order.push('status'); return { installed: false }; },
+    }), 'get', '/agency/status')(req());
+    expect(order).toEqual(['ready', 'status']);
+    expect(result.body).toEqual({ installed: false });
+  });
 });

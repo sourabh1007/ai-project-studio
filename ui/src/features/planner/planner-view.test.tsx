@@ -12,6 +12,7 @@ import { actionsForTask, PlannerView } from './planner-view.js';
 import { AutomationReadinessProvider } from '../../app/automation-readiness.js';
 import { PROVIDER_CHANGED } from '../../lib/provider-selection.js';
 import { launchRegistryFor, MAX_RETAINED_LAUNCHES } from '../../lib/planner-launch.js';
+import { requestViewSection } from '../../hooks/use-view-section.js';
 
 function task(overrides: Partial<PlannerTask> = {}): PlannerTask {
   return {
@@ -124,6 +125,10 @@ describe('PlannerView', () => {
     expect(screen.getByRole('tab', { name: 'Meetings' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('tab', { name: 'Tasks' }));
     expect(await screen.findByRole('combobox', { name: 'New task' })).toBeVisible();
+    act(() => requestViewSection('planner', 'unknown'));
+    expect(screen.getByRole('tab', { name: 'Tasks' })).toHaveAttribute('aria-selected', 'true');
+    act(() => requestViewSection('planner', 'meetings'));
+    expect(await screen.findByText('Design sync')).toBeVisible();
   });
 
   it('hides unavailable AI planning and review while keeping task editing and sessions usable', async () => {

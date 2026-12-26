@@ -6,7 +6,11 @@ import { contrastRatio, type ResolvedTheme } from './theme.js';
 import {
   ACCENT_KEYS,
   ACCENT_SURFACE,
+  ACCENT_TINT_ALPHA,
+  ACCENT_TINT_SURFACE,
   MIN_ACCENT_CONTRAST,
+  blendHex,
+  deriveAccentText,
   accentSwatch,
   accentWasAdjusted,
   hslToRgb,
@@ -134,14 +138,25 @@ describe('accent surface tokens', () => {
 
 describe('resolveAccent', () => {
   it('returns the hand-tuned preset colours unchanged', () => {
-    expect(resolveAccent('emerald', 'light')).toEqual({
+    expect(resolveAccent('emerald', 'light')).toMatchObject({
       color: '#047857',
       contrast: '#ffffff',
     });
-    expect(resolveAccent('emerald', 'dark')).toEqual({
+    expect(resolveAccent('emerald', 'dark')).toMatchObject({
       color: '#34d399',
       contrast: '#04231a',
     });
+    expect(resolveAccent('blue', 'light').text).toBe('#1d4ed8');
+    expect(resolveAccent('blue', 'dark').text).toBe('#93c5fd');
+  });
+
+  it.each(THEMES)('derives accent text that stays AA on a 14 percent accent tint in %s', (theme) => {
+    for (const accent of [...ACCENT_KEYS, '#ffd400', '#1a1a1a', '#00ff88']) {
+      const { color, text } = resolveAccent(accent, theme);
+      const tint = blendHex(color, ACCENT_TINT_SURFACE[theme], ACCENT_TINT_ALPHA);
+      expect(contrastRatio(text, tint), `${accent} ${theme}`).toBeGreaterThanOrEqual(4.5);
+      expect(deriveAccentText(color, theme)).toMatch(/^#[0-9a-f]{6}$/);
+    }
   });
 
   it.each(THEMES)(

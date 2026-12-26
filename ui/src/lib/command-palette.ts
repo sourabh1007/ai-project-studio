@@ -18,6 +18,31 @@ export interface Command {
   shortcut?: string;
 }
 
+/** A run of commands sharing one section, in display order. */
+export interface CommandGroup<T extends Command> {
+  section: string;
+  commands: T[];
+}
+
+/** Section label for commands registered without one. */
+export const DEFAULT_SECTION = 'Commands';
+
+/**
+ * Groups ranked results by section for display. Groups appear in the order of
+ * their best-ranked command and keep the ranking inside each group, so the
+ * best match is always the first row of the first group.
+ */
+export function groupCommands<T extends Command>(results: readonly T[]): CommandGroup<T>[] {
+  const groups = new Map<string, T[]>();
+  for (const command of results) {
+    const section = command.section ?? DEFAULT_SECTION;
+    const list = groups.get(section);
+    if (list) list.push(command);
+    else groups.set(section, [command]);
+  }
+  return [...groups].map(([section, commands]) => ({ section, commands }));
+}
+
 /**
  * Scores how well `query` fuzzy-matches `text`. Returns `null` when `query` is
  * not a subsequence of `text`. Higher is better: consecutive matches and

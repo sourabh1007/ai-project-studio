@@ -75,6 +75,20 @@ describe('one active-session polling cadence', () => {
     expect(result.current.debug).toEqual(debug);
   });
 
+  it('clamps a missing or tiny server poll interval instead of spinning a 0 ms loop', async () => {
+    const client = api();
+    client.getActiveSessions.mockResolvedValue({ ...snapshot, pollMs: undefined as unknown as number });
+    renderHook(() => useActiveSessions(client, null));
+    await flush();
+    // Before the clamp, Math.max(1000, NaN) scheduled the next poll with 0 ms.
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(client.getActiveSessions.mock.calls.length).toBeLessThanOrEqual(5);
+    client.getActiveSessions.mockResolvedValue({ ...snapshot, pollMs: 1 });
+    const before = client.getActiveSessions.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(client.getActiveSessions.mock.calls.length - before).toBeLessThanOrEqual(11);
+  });
+
   it('ignores a metadata response that arrives after unmounting', async () => {
     let finish!: (value: ActiveSessionsSnapshot) => void;
     const client: ActiveSessionsApi = {

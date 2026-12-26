@@ -440,4 +440,17 @@ describe('pr-review-repo', () => {
       edges: [],
     });
   });
+  it('lists Review Board import intent through a partial index without parsing documents', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    const repo = createPrReviewRepo(db);
+    repo.save(review({ featureId: 'pending', reviewBoardPending: true }));
+    repo.save(review({ featureId: 'settled', reviewBoardPending: false }));
+    repo.save(review({ featureId: 'none' }));
+    expect(repo.listReviewBoardPending()).toEqual(['pending']);
+    const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT feature_id FROM pr_reviews
+      WHERE json_extract(document, '$.reviewBoardPending') = 1`).all()
+      .map((row) => String((row as { detail: string }).detail)).join('\n');
+    expect(plan).toContain('idx_pr_reviews_board_pending');
+    db.close();
+  });
 });

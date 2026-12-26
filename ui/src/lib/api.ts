@@ -5,7 +5,7 @@ import type { PromptUsageSnapshot } from '../features/usage/prompt-usage.js';
 import { TEXT_PASTE_TIMEOUT_MS, type TextAttachmentsSnapshot } from './terminal-paste.js';
 import type { IdeCapabilityList, IdeCommandOutcome, StartupAnswer } from './ide-commands.js';
 import { createRequestLane, type RequestLane } from './request-lane.js';
-import { MAX_PARALLEL_META_TURNS, MAX_PARALLEL_READS } from './meta-concurrency.js';
+import { MAX_PARALLEL_META_TURNS, MAX_PARALLEL_READS, MAX_PARALLEL_SLOW_READS } from './meta-concurrency.js';
 import type {
   PlannerWorkProvenance,
   PlannerTrackingStatus,
@@ -244,6 +244,29 @@ async function readUsagePages(
   }
 }
 
+/**
+ * Reads whose backend handler waits on subprocesses, network or repository-wide
+ * work (CLI discovery, aggregated health probes, gh/GCM auth status, MCP server
+ * inspection, git status/preview of a worktree, metasession usage and repo
+ * insights). They run in the slow read lane so a burst of them cannot hold the
+ * interactive read lane.
+ */
+const SLOW_READ_PATHS: readonly RegExp[] = [
+  /^\/providers\/bootstrap(?:\?|$)/,
+  /^\/agency\/status(?:\?|$)/,
+  /^\/system-health(?:\?|$)/,
+  /^\/github\/(?:status|accounts)(?:\?|$)/,
+  /^\/azure-devops\/(?:status|avatar)(?:\?|$)/,
+  /^\/mcp\/providers\/[^/]+\/servers\/[^/]+\/(?:status|tools)(?:\/[^/?]+)?(?:\?|$)/,
+  /^\/sessions\/[^/]+\/changes(?:\/preview)?(?:\?|$)/,
+  /^\/meta\/pools\/usage(?:\?|$)/,
+  /^\/repos\/[^/]+\/insights(?:\?|$)/,
+];
+
+export function isSlowRead(path: string): boolean {
+  return SLOW_READ_PATHS.some((pattern) => pattern.test(path));
+}
+
 /** Typed client for the AI Project Studio backend API. */
 export function createApiClient(options: ApiClientOptions = {}) {
   const baseUrl = options.baseUrl ?? '/api';
@@ -320,6 +343,47 @@ export function createApiClient(options: ApiClientOptions = {}) {
     }
   }
 
+  /** Read a Review Board NDJSON stream (start or reattach), delivering each event to `onEvent`. */
+  async function streamReviewBoardEvents(
+    response: Response,
+    path: string,
+    onEvent: (event: ReviewBoardPerspectiveEvent) => void,
+  ): Promise<void> {
+    if (!response.ok) {
+      throw new ApiError(response.status, await errorMessage(response, path));
+    }
+    if (!response.body) {
+      throw new ApiError(
+        0,
+        `Request failed: ${path} returned no stream. The backend may be starting up — please retry.`,
+      );
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const flush = (chunk: string): void => {
+      buffer += chunk;
+      let newline = buffer.indexOf('\n');
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line.length > 0) {
+          onEvent(JSON.parse(line) as ReviewBoardPerspectiveEvent);
+        }
+        newline = buffer.indexOf('\n');
+      }
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      flush(decoder.decode(value, { stream: true }));
+    }
+    const tail = buffer.trim();
+    if (tail.length > 0) {
+      onEvent(JSON.parse(tail) as ReviewBoardPerspectiveEvent);
+    }
+  }
+
   /**
    * Read a Bug Bash NDJSON stream, delivering each event to `onEvent`. Shared by
    * the generate and run passes, which both stream {activity|agent|done|failed|
@@ -373,6 +437,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
   const GET_TIMEOUT_MS = options.getTimeoutMs ?? 20_000;
   const longLane = createRequestLane(MAX_PARALLEL_META_TURNS);
   const readLane = createRequestLane(MAX_PARALLEL_READS);
+  const slowReadLane = createRequestLane(MAX_PARALLEL_SLOW_READS);
   const inspectionBudgets = new Map<string, number>();
   async function getMcpServers(providerId: string): Promise<ProviderMcpConfig> {
     const config = await request<ProviderMcpConfig>(
@@ -437,7 +502,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
     timeoutMs?: number,
   ): Promise<T> {
     if ((init?.method ?? 'GET').toUpperCase() !== 'GET') return requestOnce<T>(path, init, validate, timeoutMs);
-    return readLane.run(() => requestOnce<T>(path, init, validate, timeoutMs), init?.signal ?? undefined);
+    const lane = isSlowRead(path) ? slowReadLane : readLane;
+    return lane.run(() => requestOnce<T>(path, init, validate, timeoutMs), init?.signal ?? undefined);
   }
 
   async function requestOnce<T>(
@@ -834,45 +900,31 @@ export function createApiClient(options: ApiClientOptions = {}) {
       featureId: string,
       onEvent: (event: ReviewBoardPerspectiveEvent) => void,
       signal?: AbortSignal,
+      hooks?: StreamHooks,
     ): Promise<void> => {
       const path = `/features/${featureId}/review-board/analyze-perspectives`;
+      hooks?.onSent();
       const response = await doFetch(`${baseUrl}${path}`, {
         ...jsonBody({}),
         ...(signal ? { signal } : {}),
       });
-      if (!response.ok) {
-        throw new ApiError(response.status, await errorMessage(response, path));
-      }
-      if (!response.body) {
-        throw new ApiError(
-          0,
-          `Request failed: ${path} returned no stream. The backend may be starting up — please retry.`,
-        );
-      }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      const flush = (chunk: string): void => {
-        buffer += chunk;
-        let newline = buffer.indexOf('\n');
-        while (newline >= 0) {
-          const line = buffer.slice(0, newline).trim();
-          buffer = buffer.slice(newline + 1);
-          if (line.length > 0) {
-            onEvent(JSON.parse(line) as ReviewBoardPerspectiveEvent);
-          }
-          newline = buffer.indexOf('\n');
-        }
-      };
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        flush(decoder.decode(value, { stream: true }));
-      }
-      const tail = buffer.trim();
-      if (tail.length > 0) {
-        onEvent(JSON.parse(tail) as ReviewBoardPerspectiveEvent);
-      }
+      if (response.ok) hooks?.onResponse();
+      await streamReviewBoardEvents(response, path, onEvent);
+    },
+    // Reattach (GET) to the feature's active review run without starting work:
+    // replays its current per-perspective state, then tails it. When nothing is
+    // running it sends one `done` event with the persisted run status.
+    streamReviewBoardRun: async (
+      featureId: string,
+      onEvent: (event: ReviewBoardPerspectiveEvent) => void,
+      signal?: AbortSignal,
+      hooks?: StreamHooks,
+    ): Promise<void> => {
+      const path = `/features/${featureId}/review-board/run/stream`;
+      hooks?.onSent();
+      const response = await doFetch(`${baseUrl}${path}`, signal ? { signal } : {});
+      if (response.ok) hooks?.onResponse();
+      await streamReviewBoardEvents(response, path, onEvent);
     },
     chatReviewBoard: (
       featureId: string,
@@ -1690,13 +1742,32 @@ export function createApiClient(options: ApiClientOptions = {}) {
 }
 
 /**
+ * Lifecycle callbacks for a long-lived stream. `onSent` fires once the request
+ * has left its client lane and is being sent (start idle watchdogs here, never
+ * while still queued); `onResponse` fires when the server answered with an OK
+ * status, i.e. the request provably reached it.
+ */
+export interface StreamHooks {
+  onSent(): void;
+  onResponse(): void;
+}
+
+/**
  * Requests that hold a browser connection for a whole AI turn or stream. They
  * share one bounded lane (see request-lane.ts) so quick reads such as
  * Settings, `/config` and `/meta/pools` always find a free connection.
+ *
+ * Passive reattach/watch streams (`streamReviewBoardRun`, `streamNewTask`,
+ * `streamBugBash`) deliberately stay in this lane: each holds a real socket for
+ * as long as its run lasts, and Chromium allows only 6 per origin, so a
+ * separate lane (or none) would let observers eat the connections reserved for
+ * the usage SSE and quick reads. A start queued behind them simply waits for a
+ * slot; callers arm idle watchdogs from {@link StreamHooks.onSent}, so time
+ * spent queued is never mistaken for a lost stream.
  */
 export const LONG_REQUEST_METHODS = [
   'analyzeRepoInsights', 'createPrFeatureStreamed',
-  'analyzeReviewBoard', 'analyzeReviewBoardPerspective', 'analyzeReviewBoardPerspectives', 'chatReviewBoard',
+  'analyzeReviewBoard', 'analyzeReviewBoardPerspective', 'analyzeReviewBoardPerspectives', 'streamReviewBoardRun', 'chatReviewBoard',
   'planNewTask', 'implementNewTask', 'streamNewTask', 'refineNewTask', 'clarifyNewTask', 'livePlanNewTask',
   'generateBugBash', 'runBugBash', 'streamBugBash', 'refineBugBash',
   'explainPrReviewFile', 'chatPrReviewGraph', 'explainSessionChange', 'explainSessionImpact',

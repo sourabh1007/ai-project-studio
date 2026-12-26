@@ -4,6 +4,7 @@ import {
   formatChord,
   type KeyEventLike,
   matchShortcut,
+  matchZoomShortcut,
   type ShortcutBinding,
 } from './keyboard-shortcuts.js';
 
@@ -62,6 +63,23 @@ describe('matchShortcut', () => {
 
   it('returns null when nothing matches', () => {
     expect(matchShortcut(evt({ key: 'z' }), bindings)).toBeNull();
+  });
+});
+
+describe('matchZoomShortcut', () => {
+  it('maps Ctrl/Cmd with =, +, - and 0 to zoom commands', () => {
+    expect(matchZoomShortcut(evt({ key: '=', ctrlKey: true }))).toBe('in');
+    expect(matchZoomShortcut(evt({ key: '+', ctrlKey: true, shiftKey: true }))).toBe('in');
+    expect(matchZoomShortcut(evt({ key: '-', metaKey: true }))).toBe('out');
+    expect(matchZoomShortcut(evt({ key: '0', ctrlKey: true }))).toBe('reset');
+  });
+
+  it('ignores chords without Ctrl/Cmd, with Alt, Shift on - or 0, and other keys', () => {
+    expect(matchZoomShortcut(evt({ key: '=' }))).toBeNull();
+    expect(matchZoomShortcut(evt({ key: '=', ctrlKey: true, altKey: true }))).toBeNull();
+    expect(matchZoomShortcut(evt({ key: '-', ctrlKey: true, shiftKey: true }))).toBeNull();
+    expect(matchZoomShortcut(evt({ key: '0', ctrlKey: true, shiftKey: true }))).toBeNull();
+    expect(matchZoomShortcut(evt({ key: '9', ctrlKey: true }))).toBeNull();
   });
 });
 

@@ -35,6 +35,7 @@ import {
   LogsIcon,
   ConfigIcon,
   AdvancedIcon,
+  BellIcon,
   ChevronIcon,
   SearchIcon,
 } from '../../components/icons.js';
@@ -46,6 +47,8 @@ import { AutomationReadinessNotice, useAutomationReadiness } from '../../app/aut
 import { SoftwareUpdateSection } from '../updates/software-update-section.js';
 import { CliSection } from './cli-section.js';
 import { AppearanceSection } from './appearance-section.js';
+import { NotificationSettings } from '../notifications/notification-settings.js';
+import { useViewSection } from '../../hooks/use-view-section.js';
 import { NetworkActivitySection } from './network-activity-section.js';
 import { DiagnosticsSection } from './diagnostics-section.js';
 import { HealthSection } from './health-section.js';
@@ -586,6 +589,7 @@ function NamespaceEditor({
 type TabId =
   | 'search'
   | 'appearance'
+  | 'notifications'
   | 'cli'
   | 'config'
   | 'prompts'
@@ -611,6 +615,7 @@ const TABS: TabDef[] = [
   { id: 'context', label: 'Workspace context' },
   { id: 'config', label: 'Configuration' },
   { id: 'appearance', label: 'Appearance' },
+  { id: 'notifications', label: 'Notifications' },
   { id: 'network', label: 'Network' },
   { id: 'background', label: 'Background jobs' },
   { id: 'health', label: 'System' },
@@ -621,6 +626,7 @@ const CATEGORIES: Array<{ id: string; label: string; description: string; tabs: 
   { id: 'ai', label: 'AI & tools', icon: AiIcon, description: 'Choose your CLI, customize AI behavior and control session capabilities.', tabs: ['cli', 'prompts', 'metasession', 'console'] },
   { id: 'workspace', label: 'Workspace', icon: WorkspaceContextIcon, description: 'Manage saved teams and shared workspace knowledge.', tabs: ['context'] },
   { id: 'appearance', label: 'Appearance', icon: PaletteIcon, description: 'Personalize the look, readability and motion of the IDE.', tabs: ['appearance'] },
+  { id: 'notifications', label: 'Notifications', icon: BellIcon, description: 'Choose what reaches you: toasts, desktop notifications, quiet hours and taskbar signals.', tabs: ['notifications'] },
   { id: 'privacy', label: 'Privacy & network', icon: AuthKeyIcon, description: 'Inspect outbound connections and how integrations authenticate.', tabs: ['network'] },
   { id: 'system', label: 'System', icon: OverviewIcon, description: 'Check health, software updates and background jobs.', tabs: ['health', 'background'] },
   { id: 'advanced', label: 'Advanced', icon: AdvancedIcon, description: 'Detailed module configuration. Keep current values unless you understand their impact.', tabs: ['config'] },
@@ -642,6 +648,8 @@ function useTabIndicator(activeKey: string) {
       const active = list.querySelector<HTMLElement>('[aria-selected="true"]')!;
       list.style.setProperty('--indicator-x', `${active.offsetLeft}px`);
       list.style.setProperty('--indicator-w', `${active.offsetWidth}px`);
+      list.style.setProperty('--indicator-y', `${active.offsetTop}px`);
+      list.style.setProperty('--indicator-h', `${active.offsetHeight}px`);
       if (list.dataset.indicator !== 'ready') {
         // Commit the first position before enabling the glide, so a freshly
         // mounted bar never animates in from the left edge.
@@ -677,6 +685,10 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
   const categoryNav = useTabIndicator(category.id);
   const sectionNav = useTabIndicator(tab);
   useEffect(() => { if (capacityRequest !== undefined) setTab('metasession'); }, [capacityRequest]);
+  useViewSection('settings', (section) => {
+    const target = TABS.find((entry) => entry.id === section);
+    if (target) setTab(target.id);
+  });
   const [promptAnchor, setPromptAnchor] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -858,6 +870,7 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
 
   return (
     <>
+      <h1 className="sr-only">Settings</h1>
       {confirmRestart && (
         <ConfirmDialog
           title="Restart the app?"
@@ -907,7 +920,8 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
         </div>
       )}
 
-      <div ref={categoryNav} className="settings-categories" role="tablist" aria-label="Settings categories">
+      <div className="settings-layout">
+      <div ref={categoryNav} className="settings-categories" role="tablist" aria-orientation="vertical" aria-label="Settings categories">
         {CATEGORIES.map((entry) => {
           const Icon = entry.icon;
           return <button key={entry.id} type="button" role="tab"
@@ -916,6 +930,7 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
         })}
         <span className="settings-tab-indicator" aria-hidden />
       </div>
+      <div className="settings-main">
       <header key={category.id} id="settings-content-target" className="settings-category-header">
         <span className="settings-category-badge" aria-hidden><CategoryIcon size={18} /></span>
         <div>
@@ -980,6 +995,21 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
             keywords={['theme', 'dark', 'light', 'density', 'font', 'color', 'console', 'terminal', 'preview']}
           >
             <AppearanceSection embedded />
+          </CollapsibleCard>
+        </SettingsPage>
+      )}
+
+      {tab === 'notifications' && (
+        <SettingsPage key={searchReveal?.request} searchLabel="Search notification settings…">
+          <CollapsibleCard
+            id="notifications-main"
+            revealRequest={searchReveal?.id === 'ui:notifications' ? searchReveal.request : undefined}
+            title="Notifications"
+            subtitle="Desktop notifications, toasts per category, quiet hours and taskbar signals."
+            defaultOpen
+            keywords={['notification', 'toast', 'alert', 'quiet', 'badge', 'taskbar', 'dock', 'sound']}
+          >
+            <NotificationSettings />
           </CollapsibleCard>
         </SettingsPage>
       )}
@@ -1292,6 +1322,8 @@ export function SettingsView({ worktreesRequest, capacityRequest }: { worktreesR
           </CollapsibleCard>
         </SettingsPage>
       )}
+      </div>
+      </div>
     </>
   );
 }

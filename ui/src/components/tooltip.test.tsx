@@ -73,3 +73,27 @@ it('places the bubble above a trigger with room and re-shows it when re-entered 
     document.documentElement.style.removeProperty('--motion-tooltip');
   }
 });
+
+it('places rail tooltips to the right of the trigger and falls back when there is no room', () => {
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ top, bottom: top + height, left, right: left + width, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  let triggerLeft = 4;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.getAttribute('role') === 'tooltip' ? rect(0, 0, 80, 20) : rect(triggerLeft, 300, 40, 40);
+  };
+  try {
+    render(<Tooltip placement="right" label="Usage"><button>U</button></Tooltip>);
+    act(() => screen.getByRole('button').focus());
+    const bubble = screen.getByRole('tooltip');
+    expect(bubble).toHaveAttribute('data-side', 'right');
+    expect(bubble.style.left).toBe('52px');
+    expect(bubble.style.top).toBe('310px');
+    act(() => screen.getByRole('button').blur());
+    triggerLeft = window.innerWidth - 50;
+    act(() => screen.getByRole('button').focus());
+    expect(screen.getByRole('tooltip')).toHaveAttribute('data-side', 'top');
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = original;
+  }
+});

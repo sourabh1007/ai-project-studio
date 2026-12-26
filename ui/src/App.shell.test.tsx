@@ -12,6 +12,7 @@ import { OPEN_PROMPT_USAGE_EVENT } from './features/usage/prompt-usage.js';
 import { OPEN_TOOL_OWNER_EVENT } from './features/settings/tools-section.js';
 import { notify } from './lib/toasts.js';
 import { failActivity } from './lib/activity.js';
+import { getNotificationCenter } from './lib/notification-center.js';
 import { reviewBoardRunStore } from './features/review-board-page/review-board-run-store.js';
 import type { ActiveSessionEntry } from './features/active-sessions/active-session-types.js';
 
@@ -59,6 +60,7 @@ vi.mock('./features/monitoring/monitoring-host.js', () => ({
   </>,
 }));
 vi.mock('./features/ide-control/ide-command-host.js', () => ({ IdeCommandHost: () => null }));
+vi.mock('./features/notifications/notifications-host.js', () => ({ NotificationsHost: () => null }));
 vi.mock('./features/status-bar/active-sessions-status.js', () => ({
   ActiveSessionsStatus: ({ onOpen }: { onOpen: (entry: ActiveSessionEntry) => void }) => <>
     <button onClick={() => onOpen({ kind: 'meta', sessionId: 'x', label: 'IDE' } as ActiveSessionEntry)}>Open IDE session</button>
@@ -211,6 +213,10 @@ describe('App shell', () => {
     fireEvent.click(within(palette()).getByRole('button', { name: 'Show Keyboard Shortcuts' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close shortcuts' }));
     expect(screen.queryByRole('button', { name: 'Close shortcuts' })).toBeNull();
+    fireEvent.click(within(palette()).getByRole('button', { name: 'Open Notifications' }));
+    expect(getNotificationCenter().openRequest).toEqual({ count: 1, mode: 'open' });
+    ctrl('N', true);
+    expect(getNotificationCenter().openRequest).toEqual({ count: 2, mode: 'toggle' });
 
     act(() => { window.dispatchEvent(new CustomEvent(OPEN_TOOL_OWNER_EVENT, { detail: 'elsewhere' })); });
     expect(statusLabel()).toBe('Workspace');

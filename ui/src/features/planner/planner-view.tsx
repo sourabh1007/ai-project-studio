@@ -3,6 +3,7 @@ import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { BrandedLoader, LoadingStatus } from '../../components/loading.js';
 import { useDraft } from '../../hooks/use-draft.js';
+import { useViewSection } from '../../hooks/use-view-section.js';
 import { useUiPreferences } from '../../hooks/use-ui-preferences.js';
 import { Button, ConfirmDialog, EmptyState, ErrorText, IconBadge, Modal } from '../../components/ui.js';
 import { AutomationReadinessNotice, useAutomationReadiness } from '../../app/automation-readiness.js';
@@ -237,6 +238,7 @@ export function PlannerView({
   const repos = useAsync(() => api.listRepos(), [], 'repos');
 
   const [mode, setMode] = useState<'planner' | 'backlog' | 'meetings'>('planner');
+  useViewSection('planner', (section) => { if (section === 'meetings') setMode('meetings'); });
   const [day, setDay] = useState(() => todayIso());
   const previousDayRef = useRef(day);
   const titleDraft = useDraft(TITLE_DRAFT_KEY, '');

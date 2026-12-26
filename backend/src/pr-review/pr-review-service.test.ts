@@ -33,6 +33,7 @@ function memoryRepo(): PrReviewRepo & { rows: Map<string, PrReview> } {
     rows,
     get: (featureId) => rows.get(featureId) ?? null,
     listAll: () => [...rows.values()],
+    listReviewBoardPending: () => [],
     findFeatureByPull: (repoId, pullNumber) => {
       for (const review of rows.values()) {
         if (review.repoId === repoId && review.pull.number === pullNumber) {

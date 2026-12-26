@@ -142,6 +142,10 @@ export function createPrReviewRepo(db: DatabaseSync): PrReviewRepo {
     'SELECT feature_id, document FROM pr_reviews WHERE feature_id = ?',
   );
   const selectAll = db.prepare('SELECT feature_id, document FROM pr_reviews');
+  // Served by the partial index idx_pr_reviews_board_pending: O(pending), no document parsing.
+  const selectBoardPending = db.prepare(
+    `SELECT feature_id FROM pr_reviews WHERE json_extract(document, '$.reviewBoardPending') = 1`,
+  );
   const selectByPull = db.prepare(
     `SELECT feature_id FROM pr_reviews
        WHERE repo_id = ? AND pull_number = ?
@@ -170,6 +174,9 @@ export function createPrReviewRepo(db: DatabaseSync): PrReviewRepo {
             JSON.parse(row.document) as PrReviewDocument,
           ),
         );
+    },
+    listReviewBoardPending() {
+      return (selectBoardPending.all() as unknown as Array<{ feature_id: string }>).map((row) => row.feature_id);
     },
     findFeatureByPull(repoId, pullNumber) {
       const row = selectByPull.get(repoId, pullNumber) as

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
 import type { AgentCatalogItem } from '../../lib/types.js';
-import { Card } from '../../components/ui.js';
+import { Card, EmptyState } from '../../components/ui.js';
+import { AiChatIcon } from '../../components/icons.js';
 import { ErrorState } from '../../components/error-state.js';
 import { Loader, LoadingStatus } from '../../components/loading.js';
 import { AgentIcon } from '../../agent-host/agent-icon.js';
@@ -110,10 +111,10 @@ export function AgentsView() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   if (loading && !data) {
-    return <Loader label="Loading agents…" />;
+    return <><h1 className="sr-only">Agents</h1><Loader label="Loading agents…" /></>;
   }
   if (error && !data) {
-    return <ErrorState error={cause ?? error} onRetry={reload} />;
+    return <><h1 className="sr-only">Agents</h1><ErrorState error={cause ?? error} onRetry={reload} /></>;
   }
 
   const items = data ?? [];
@@ -121,7 +122,7 @@ export function AgentsView() {
     items.find((item) => item.manifest.id === selectedId) ?? null;
 
   if (selected) {
-    return <AgentDetail item={selected} onBack={() => setSelectedId(null)} />;
+    return <><h1 className="sr-only">Agents</h1><AgentDetail item={selected} onBack={() => setSelectedId(null)} /></>;
   }
 
   return (
@@ -135,7 +136,8 @@ export function AgentsView() {
         </p>
       </header>
       {items.length === 0 ? (
-        <p className="muted">No agents installed.</p>
+        <EmptyState icon={<AiChatIcon size={20} />} message="No agents installed."
+          action={{ label: 'Refresh', onClick: () => reload() }} />
       ) : (
         <div className="agents-grid">
           {items.map((item) => (

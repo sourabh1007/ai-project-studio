@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useApi } from '../../app/api-context.js';
+import { useBugBashNotifications } from '../notifications/use-agent-run-notifications.js';
 import { Insights, ExecutionTimeline, InsightMatrix } from '../monitoring/insights.js';
 import { OperationInsights } from '../meta-operations/operation-insights.js';
 import { useAgentUsage } from '../../hooks/use-agent-usage.js';
@@ -1114,6 +1115,7 @@ export function BugBashPage({ feature, attachmentId }: BugBashPageProps) {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [running, setRunning] = useState(false);
+  useBugBashNotifications(feature, attachmentId, run, { loading, generating, running });
   const [cancelling, setCancelling] = useState(false);
   const [generateLog, setGenerateLog] = useState<RunLogEntry[]>([]);
   const [runLog, setRunLog] = useState<RunLogEntry[]>([]);

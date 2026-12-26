@@ -43,7 +43,7 @@ describe('active instance inventory and live debug', () => {
   it('includes every running user/cold/warm instance, never duplicates pooled leases or finished sessions', () => {
     const f = fixture();
     f.observe({ transport: 'warm-acp', sessionIds: ['pooled'], sessionId: 'pooled' });
-    f.setWarm([warm({ state: 'busy', live: { operationId: 'op', purpose: 'review', label: 'Live review', prompt: 'PROMPT SECRET', response: 'response', startedAt: 1 } }),
+    f.setWarm([warm({ state: 'busy', live: { operationId: 'op', purpose: 'review', label: 'Live review', prompt: 'PROMPT SECRET', response: 'response', promptChars: 0, responseChars: 0, startedAt: 1 } }),
       warm({ id: 's2' }), warm({ id: 's3', state: 'warming' })]);
     f.sessions.mockReturnValue([session(), session({ id: 'pooled', kind: 'meta' }), session({ id: 'cold', kind: 'meta', name: null }), session({ id: 'finished', status: 'completed' })]);
     const result = f.service.snapshot();
@@ -58,7 +58,7 @@ describe('active instance inventory and live debug', () => {
 
   it('lists IDE reserve sessions alongside agent sessions', () => {
     const f = fixture();
-    f.setReserved([warm({ id: 'ide1', state: 'busy', live: { purpose: 'session-summary', prompt: 'p', response: 'summary text', startedAt: 1 } })]);
+    f.setReserved([warm({ id: 'ide1', state: 'busy', live: { purpose: 'session-summary', prompt: 'p', response: 'summary text', promptChars: 0, responseChars: 0, startedAt: 1 } })]);
     f.setWarm([warm()]);
     expect(f.service.snapshot().entries.map((entry) => entry.id)).toEqual(['warm:ide1', 'warm:s1']);
     expect(f.service.debug('warm:ide1')).toMatchObject({ output: 'summary text' });
@@ -68,7 +68,7 @@ describe('active instance inventory and live debug', () => {
     const f = fixture();
     f.observe({ transport: 'warm-acp' });
     f.tracker.activity('op', '🔧 running read · secret arguments');
-    f.setWarm([warm({ state: 'busy', live: { operationId: 'op', purpose: 'review', prompt: 'PROMPT', response: `${'x'.repeat(300)} token=SECRET`, startedAt: 1 } })]);
+    f.setWarm([warm({ state: 'busy', live: { operationId: 'op', purpose: 'review', prompt: 'PROMPT', response: `${'x'.repeat(300)} token=SECRET`, promptChars: 6, responseChars: 313, startedAt: 1 } })]);
     const active = f.service.debug('warm:s1');
     expect(active.output.length).toBe(256);
     expect(active.output).not.toContain('SECRET');
@@ -91,8 +91,8 @@ describe('active instance inventory and live debug', () => {
       session({ name: null }), session({ id: 'fallback', name: null, seq: null }),
       session({ id: 'internal', scope: 'internal', name: null, featureId: '' }), session({ id: 'orphan', kind: 'meta' }),
     ]);
-    f.setWarm([warm({ live: { operationId: 'op', purpose: 'review', prompt: '', response: '', startedAt: 1 }, state: 'busy' }),
-      warm({ id: 'new', live: { operationId: 'unknown', purpose: 'general', prompt: '', response: '', startedAt: 1 }, state: 'busy' })]);
+    f.setWarm([warm({ live: { operationId: 'op', purpose: 'review', prompt: '', response: '', promptChars: 0, responseChars: 0, startedAt: 1 }, state: 'busy' }),
+      warm({ id: 'new', live: { operationId: 'unknown', purpose: 'general', prompt: '', response: '', promptChars: 0, responseChars: 0, startedAt: 1 }, state: 'busy' })]);
     const snapshot = f.service.snapshot();
     expect(snapshot.entries.map((entry) => entry.label)).toContain('Session #2');
     expect(snapshot.entries.map((entry) => entry.label)).toContain('Session fallback');

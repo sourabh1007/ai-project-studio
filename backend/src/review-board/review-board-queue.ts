@@ -4,8 +4,7 @@ import type { PrReviewRepo } from '../pr-review/pr-review-contract.js';
 export function createReviewBoardQueue(reviews: PrReviewRepo) {
   return {
     pending(): string[] {
-      return reviews.listAll().filter((review) => review.reviewBoardPending === true)
-        .map((review) => review.featureId);
+      return reviews.listReviewBoardPending();
     },
     settle(featureId: string): void {
       const review = reviews.get(featureId);

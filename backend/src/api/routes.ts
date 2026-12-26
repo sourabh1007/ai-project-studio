@@ -200,6 +200,8 @@ export interface ApiRoutesDeps {
   providers: ProviderRegistry;
   /** Default provider + each provider's install state for the first-run UI. */
   providerBootstrapInfo: () => ProviderBootstrapInfo;
+  /** Awaited by CLI install-status routes so discovery misses are probed asynchronously. */
+  cliDiscoveryReady?: () => Promise<void>;
   executionPolicy?: ProviderExecutionPolicy;
   drainProviderWork?: () => Promise<void>;
   updateInternalAgencyOptIn?: (enabled: boolean) => void;
@@ -402,7 +404,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
       sessions: deps.sessions, permissions: deps.terminalPermissions, executionPolicy: deps.executionPolicy,
     }),
     ...createProviderRoutes({
-      registry: deps.providers, bootstrapInfo: deps.providerBootstrapInfo,
+      registry: deps.providers, bootstrapInfo: deps.providerBootstrapInfo, discoveryReady: deps.cliDiscoveryReady,
       microsoftSignedIn: deps.microsoftSignedIn,
       executionPolicy: deps.executionPolicy,
       isProviderEligible: deps.isProviderEligible,
@@ -508,7 +510,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
       get: deps.metaSettings,
       update: deps.updateMetaSettings,
     }),
-    ...createAgencyRoutes({ agencyStatus: deps.agencyStatus }),
+    ...createAgencyRoutes({ agencyStatus: deps.agencyStatus, discoveryReady: deps.cliDiscoveryReady }),
     ...createGithubRoutes({
       githubStatus: deps.githubStatus,
       githubAccounts: deps.githubAccounts,

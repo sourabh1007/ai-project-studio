@@ -1,4 +1,4 @@
-import { startVisibleInterval } from '../../lib/visible-interval.js';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { useEffect, useRef, useState } from 'react';
@@ -38,14 +38,13 @@ export function WorktreesSection({ embedded }: { embedded?: boolean } = {}) {
   const mounted = useRef(true);
   const embeddedHeadingRef = useRef<HTMLSpanElement | null>(null);
 
+  useVisibleInterval(reload, 3000);
   useEffect(() => {
     mounted.current = true;
-    const stopPolling = startVisibleInterval(reload, 3000);
     const refresh = () => reload();
     window.addEventListener('focus', refresh);
     return () => {
       mounted.current = false;
-      stopPolling();
       window.removeEventListener('focus', refresh);
     };
   }, [reload]);

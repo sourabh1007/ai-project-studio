@@ -46,15 +46,40 @@ feature ─▶ owned ─▶ recording ─▶ pooled ─▶ warm pools (ACP hosts
 | --- | --- | --- |
 | **owned** | `meta/owned-meta-runner.ts` | Assigns an app-owned operation id for restart-safe ownership bookkeeping. |
 | **recording** | `meta/recording-meta-runner.ts` | Persists lifecycle + result to `usage.meta_operations` (*Saved AI operations*). |
-| **pooled** | `meta/pooled-meta-runner.ts` | Routes to a warm host of the request's lane (`metaLaneOf`) whenever that pool has a target size and no capacity limit or boot failure — even while its workers are still starting, so requests queue for a warming worker instead of launching a hidden cold CLI. Otherwise falls back to a cold launch. |
+| **pooled** | `meta/pooled-meta-runner.ts` | Routes to a warm host of the request's lane (`metaLaneOf`) while that pool has a usable (non-retiring) worker, or can bring one up (positive target, no capacity limit, no process-slot shortage, no failing boot). Otherwise ordinary work runs cold; see [budgets and cold fallback](#budgets-and-cold-fallback). |
 | **warm pools** | `meta/acp/` | Pre-warmed **ACP** (Agent Client Protocol) hosts leased per turn. |
 | **cold** | `meta/meta-runner.ts` | Spawns a fresh headless CLI session on demand. |
 
 Before dispatch, `main.ts` calls `resourceOptimizer.demand(lane)` for the lane
 that will serve the request, so only that lane's idle-released workers are
 re-warmed (`background-jobs/resource-optimizer.ts`). Do not call `demand()`
-without a lane for ordinary requests: an IDE job must not re-warm every idle
-agent worker.
+without a lane for ordinary requests: an IDE job must not re-warm (or keep
+warm) idle agent workers.
+
+Routing and growth checks read `MetaSessionPool.counts()` (sizes and per-session
+state only). `stats()` copies session histories and live turns and is for status
+surfaces only.
+
+### Budgets and cold fallback
+
+| Setting (default) | Applies to | Meaning |
+| --- | --- | --- |
+| `meta.timeoutMs` (**300 s**) / request `timeoutMs` | every turn | Execution budget. Starts when a warm session is leased (or a cold launch starts), never at arrival. |
+| `meta.warmPool.maxWarmWaitMs` (**30 s**, 0 = off) | ordinary requests when no session is idle | Longest wait for a busy or booting worker. If none was leased in time (nothing was dispatched), the request runs cold. |
+| `meta.warmPool.maxQueueWaitMs` (**10 min**) | warm-only reviews; ordinary requests when a session is idle or the bound above is off | Longest warm queue wait. Warm-only reviews never run cold. |
+
+The request's `deadlineAt` (the caller's, e.g. the Review Board's overall review
+deadline, or arrival + queue budget + `timeoutMs`) is an absolute ceiling over
+queueing and execution (`hardDeadlineAt` on the ACP turn). Timeout errors say how
+long the request waited for a session and how long it ran.
+
+Ordinary requests also run cold when the warm wait queue is full (still bounded
+by cold admission), or when a warm turn fails before dispatch
+(`AcpRequestError.allowFallbackToCold`). A warm turn that was dispatched is never
+retried cold. Warm-only reviews surface `queue-full` and other errors. Each cold
+route reason (`capacity-limit`, `waiting-for-capacity`, `boot-failure`,
+`no-target`, `warm-wait-expired`, `queue-full`) is logged as
+`Metasession ran cold instead of warm` at most once a minute per lane.
 
 ## Warm pools
 
@@ -79,15 +104,38 @@ worker, `evaluateAgentGrowth` (`meta/agent-capacity.ts`) checks that:
 
 A failed check keeps the pool below its maximum and reports `capacityLimit`
 (kind, reason, suggested actions), shown on the agent lane in Settings. Pools
-re-check every 2 s. Idle agent workers are released after `idleWorkerMs`, but
-the resource optimizer always keeps **at least one** agent worker warm so agent
-work (e.g. Review Board context discovery) never finds an empty pool. Under low memory, agent workers are shed one at a time
-before IDE workers ([process admission](backend-modules.md#shared-headless-process-admission)).
-Unhealthy workers are retired and replaced.
+re-check every 2 s. Unhealthy workers are retired and replaced.
+
+**Idle release and restore** (`background-jobs/resource-optimizer.ts`):
+
+- Pools lease the **most recently used** idle worker first, so surplus workers
+  stay untouched.
+- An idle agent worker unused for `backgroundJobs.idleWorkerMs` (default
+  **5 min**) is released. Demand is tracked per lane: IDE jobs never keep agent
+  workers warm. While its own lane saw demand within that window, a pool keeps
+  one spare beyond its in-flight and waiting work. At least **one** agent worker
+  always stays warm so agent work (e.g. Review Board context discovery) never
+  finds an empty pool.
+- A released pool is restored **in proportion to demand**: each request grows it
+  to in-flight + waiting + 1, capped at the saved size, while resources are
+  healthy (only one worker under pressure). A user resize replaces the saved size.
+- A running agent fan-out can **pin** its lane: `resourceOptimizer.pin(lane,
+  count, untilMs)` restores released capacity up to `count` at once and keeps
+  idle release from shrinking the lane below it. The pin ends when its release
+  function runs or `untilMs` passes, so a stuck run cannot hold workers forever;
+  memory/CPU pressure and shedding still apply.
+- Under low memory, agent workers are shed one at a time before IDE workers
+  ([process admission](backend-modules.md#shared-headless-process-admission)).
+- Agent-lane waiters cannot take the last `processAdmission.ideQueueReserve`
+  (default **8**) wait-queue slots, so agent bursts never make IDE work fail
+  with `queue-full`.
 
 Settings ▸ Metasession and `GET /meta/pools` show live ready/warming/busy counts.
-Each busy session's `live` turn carries its prompt, streamed reply and the last
-200 tool/activity lines (`live.activity`). Clicking a session opens its
+Each busy session's `live` turn carries a bounded view: the first 2,000 prompt
+characters (`prompt`, full length in `promptChars`), the last 16,000 streamed
+reply characters (`response`, total in `responseChars`) and the last 200
+tool/activity lines (`live.activity`). The console notes when either is
+truncated. Clicking a session opens its
 **console**: the running command, its activity and reply, and a prompt box that
 runs a turn on that exact idle session (`POST /meta/pools/sessions/:id/prompt`,
 purpose `console`; `MetaSessionBusyError` → 409 when it is not idle).
@@ -113,7 +161,10 @@ Warm workers (and cold `noTools` turns) cannot call MCP tools, so they start
   server per turn, plus a sign-in page per authenticated server). Never start a
   warm worker without the suppression list.
 - `meta.warmPool.maxTurnsPerSession` (default **20**, 0 = off) replaces a worker
-  with a fresh process after that many turns.
+  with a fresh process after about that many turns. Each worker's limit is moved
+  by up to ±25% based on its creation order, and only one worker per pool is
+  recycled at a time: a worker that comes due while another replacement is
+  booting keeps serving and is recycled once that replacement is warm.
 
 Metasessions that need tools keep their native MCP configuration and run cold.
 Workers initialize both ACP and a native session before becoming idle.
@@ -133,18 +184,40 @@ Both pools are tool-free, so strict Review Board turns use warm capacity
 without weakening no-tools rules. Fresh native sessions isolate review turns
 and working directories; review models are applied over ACP before dispatch.
 
-- **Width** — `yieldingFanOutWidth` (`meta/warm-route-policy.ts`): ready
-  agent-pool workers minus a reserve of about a fifth (at least one), minus one
-  per other request waiting on the pool; never below 1. Re-read before each
-  dispatch.
+- **Width** — `yieldingFanOutWidth` (`meta/warm-route-policy.ts`) applied to
+  `metaFanOutCapacity`: the agent pool's ready and warming workers, or the size
+  it is at or restoring to after idle release unless a capacity limit or
+  process-slot shortage stops it growing; minus a reserve of about a fifth (at
+  least one), minus one per other request waiting on the pool; never below 1.
+  Re-read before each dispatch, so a board started right after idle release
+  queues work for workers that are coming instead of running serially.
 - **Shared lens lane** — every running board shares one FIFO lane
   (`kernel/shared-lane.ts`), so concurrent boards together never exceed that
   width; a later board queues behind earlier ones.
-- **Startup and retries** — reviews requested during startup wait for
-  initialization. Strict warm reviews retry on warm workers, never one-shot
-  cold launches: `reviewBoard.transientRetryAttempts` (default 4) plus one final
-  attempt per step, within the overall review deadline. Completed perspectives
-  stay saved; exhausted retries or required sign-in are explicit failures.
+- **Reservation** — when a run starts preparing it pins the agent lane at its
+  perspective count (capped at `meta.warmPool.size`) until the run ends or its
+  `reviewBoard.reviewTimeoutMs` deadline passes, so workers boot while context
+  is prepared and are not idle-released mid-review.
+- **Readiness gate** — before dispatching, a strict review waits (polling every
+  second, at most `reviewBoard.capacityWaitMs`, default **2 min**) for one ready
+  agent worker and streams `capacity` events (ready/starting/target and the
+  limit reason: startup, recovery, process slots, memory, boot failure).
+- **Retries** — runner-level: `reviewBoard.transientRetryAttempts` (default 4)
+  plus one final warm attempt per step, within the overall review deadline.
+  Run-level: a perspective whose failure is transient (no warm session before
+  dispatch, a lost worker, upstream 5xx) is retried
+  `reviewBoard.lensRetryAttempts` (default 2) more times with linear backoff;
+  a dispatched turn that failed otherwise is reported, not retried.
+- **Cold fallback** — `reviewBoard.coldFallback` (default `{ enabled: true,
+  afterMs: 120000, maxConcurrent: 2 }`). The review service, not the generic
+  runner, decides it: a lens not dispatched to a warm worker within `afterMs`
+  (immediately when the gate found warm workers unavailable, or after a capacity
+  failure) gives up its warm wait and runs once with `forceCold` and
+  `requireWarm: false`, still `noTools` — the same headless MCP isolation as
+  any cold metasession. At most `maxConcurrent` cold lenses run across all
+  boards. The pooled runner still refuses to route a `requireWarm` request cold.
+  Completed perspectives stay saved; exhausted retries or required sign-in are
+  explicit failures.
 
 ## Internal scope & IDE AI
 

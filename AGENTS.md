@@ -47,6 +47,13 @@ Bash). npm workspaces:
    non-obvious intent.
 8. **Commit trailers**: include the co-author/session trailers used in this
    repo's history.
+9. **UI text, focus and announcements.** Size UI text with the `--fs-*`
+   tokens: readable text is never below 12px (`--fs-meta`); `--fs-micro`
+   (11px, semibold) is only for badges, pills, counts, kbd hints and eyebrow
+   labels. Keyboard focus uses the shared `--focus-outline` on
+   `:focus-visible`; never `outline: none` without an equivalent ring.
+   Announce state changes (`role="status"`/`role="alert"`), not streaming
+   text. See [docs/ui-guide.md](docs/ui-guide.md#accessibility).
 
 ## Architecture in one screen
 

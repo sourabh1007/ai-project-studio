@@ -1,3 +1,4 @@
+import { useCallback, useSyncExternalStore } from 'react';
 import { ApiError } from './api.js';
 import type { Feature } from './types.js';
 
@@ -95,3 +96,12 @@ export class FeatureDeletionStore {
 }
 
 export const featureDeletionStore = new FeatureDeletionStore();
+
+/**
+ * One feature's deletion job. Jobs are immutable, so the snapshot only changes
+ * identity when this feature's job changes and other rows do not re-render.
+ */
+export function useFeatureDeletionJob(featureId: string, store: FeatureDeletionStore = featureDeletionStore) {
+  const select = useCallback(() => store.getSnapshot().find((job) => job.id === featureId), [store, featureId]);
+  return useSyncExternalStore(store.subscribe, select);
+}

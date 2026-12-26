@@ -97,6 +97,10 @@ export interface ReviewRun {
   startedAt: string;
   finishedAt?: string;
   failures: Record<string, string>;
+  /** Failure class per entry in `failures`, when the backend classified it. */
+  failureClasses?: Record<string, import('./review-board-contract.js').ReviewFailureClass>;
+  /** Set when an interrupted run cannot resume because its evidence is stale. */
+  resumeBlocked?: string;
   prompts?: Record<string, { common: string; focus: string; issueFormat: string }>;
   discussion?: import('./review-board-prompt.js').ExistingCommentThread[];
 }

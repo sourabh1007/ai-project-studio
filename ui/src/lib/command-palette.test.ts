@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   type Command,
+  DEFAULT_SECTION,
   filterCommands,
   fuzzyScore,
+  groupCommands,
 } from './command-palette.js';
 
 describe('fuzzyScore', () => {
@@ -73,5 +75,20 @@ describe('filterCommands', () => {
       { id: 'bat', title: 'Bat' },
     ];
     expect(filterCommands(tie, 'a').map((c) => c.id)).toEqual(['bat', 'cat']);
+  });
+});
+
+describe('groupCommands', () => {
+  it('groups by section in best-rank order and labels unsectioned commands', () => {
+    const groups = groupCommands([
+      { id: 'a', title: 'A', section: 'View' },
+      { id: 'b', title: 'B' },
+      { id: 'c', title: 'C', section: 'View' },
+    ]);
+    expect(groups).toEqual([
+      { section: 'View', commands: [{ id: 'a', title: 'A', section: 'View' }, { id: 'c', title: 'C', section: 'View' }] },
+      { section: DEFAULT_SECTION, commands: [{ id: 'b', title: 'B' }] },
+    ]);
+    expect(groupCommands([])).toEqual([]);
   });
 });

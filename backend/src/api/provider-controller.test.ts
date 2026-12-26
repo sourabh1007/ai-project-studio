@@ -400,4 +400,20 @@ describe('provider-controller', () => {
       ),
     ).rejects.toMatchObject({ kind: 'not_found' });
   });
+  it('awaits asynchronous CLI discovery before reading install state on status routes', async () => {
+    const order: string[] = [];
+    const registry = createProviderRegistry();
+    registry.register(provider('copilot', []));
+    const routes = createProviderRoutes({
+      registry, microsoftSignedIn: () => false,
+      discoveryReady: async () => { order.push('ready'); },
+      bootstrapInfo: () => {
+        order.push('info');
+        return { defaultProvider: 'copilot', providers: [{ id: 'copilot', installed: true }] };
+      },
+    });
+    await pick(routes, 'get', '/providers')(req());
+    await pick(routes, 'get', '/providers/bootstrap')(req());
+    expect(order).toEqual(['ready', 'info', 'ready', 'info']);
+  });
 });

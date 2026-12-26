@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { AcpRequestError } from './acp/acp-client.js';
 import type { MetaRequest, MetaRunResult, MetaRunner } from './meta-runner.js';
-import type { MetaSessionPoolStats } from './acp/acp-pool.js';
+import { MetaAbortError } from './meta-runner.js';
+import { MetaSessionPool, type MetaSessionPoolStats, type PooledClient } from './acp/acp-pool.js';
+import { createAcpMetaRunner } from './acp/acp-meta-runner.js';
+import { ProcessAdmissionError } from '../kernel/process-admission.js';
 import {
   createLaneRoutedMetaRunner,
   createPooledMetaRunner,
@@ -23,6 +26,11 @@ function stats(overrides: Partial<MetaSessionPoolStats> = {}): MetaSessionPoolSt
   };
 }
 
+type Counts = ReturnType<WarmPool['counts']>;
+function counts(overrides: Partial<Counts> = {}): Counts {
+  return { size: 1, live: 1, idle: 1, retiring: 0, waitingForCapacity: false, lane: 'agent', ...overrides };
+}
+
 function pool(
   options: {
     live?: number;
@@ -35,6 +43,7 @@ function pool(
   return {
     calls,
     stats: () => stats({ live, idle: Math.max(0, live), ready: live > 0 }),
+    counts: () => counts({ live, idle: Math.max(0, live) }),
     runDetailed: async (request) => {
       calls.push(request);
       if (options.error !== undefined) {
@@ -199,17 +208,23 @@ describe('createPooledMetaRunner', () => {
   });
 
   it('uses the cold runner when the pool has nothing it can start', async () => {
-    const limited = { ...pool({ live: 0 }), stats: () => stats({ live: 0, idle: 0, ready: false,
+    const limited = { ...pool({ live: 0 }), counts: () => counts({ live: 0, idle: 0,
       capacityLimit: { kind: 'memory' as const, reason: 'Low memory.', actions: [], since: 0 } }) };
-    const failing = { ...pool({ live: 0 }), stats: () => stats({ live: 0, idle: 0, ready: false,
+    const failing = { ...pool({ live: 0 }), counts: () => counts({ live: 0, idle: 0,
       bootFailure: { sessionId: 's1', message: 'boot failed', at: 0, consecutive: 2, retryInMs: 1000 } }) };
-    const empty = { ...pool({ live: 0 }), stats: () => stats({ size: 0, live: 0, idle: 0, ready: false }) };
-    for (const warm of [limited, failing, empty]) {
+    const empty = { ...pool({ live: 0 }), counts: () => counts({ size: 0, live: 0, idle: 0 }) };
+    // No process slot can be had for a new worker, and the only worker is retiring.
+    const slotless = { ...pool({ live: 0 }), counts: () => counts({ live: 1, idle: 0, retiring: 1, waitingForCapacity: true }) };
+    const reasons: string[] = [];
+    for (const warm of [limited, failing, empty, slotless]) {
       const cold = coldRunner('cold-text');
-      const runner = createPooledMetaRunner({ pool: warm, defaultTimeoutMs: 100, fallback: cold });
+      const runner = createPooledMetaRunner({ pool: warm, defaultTimeoutMs: 100, fallback: cold,
+        onColdRoute: (reason) => reasons.push(reason) });
       expect(await runner.run(req())).toBe('cold-text');
       expect(cold.calls).toHaveLength(1);
+      expect(warm.calls).toHaveLength(0);
     }
+    expect(reasons).toEqual(['capacity-limit', 'boot-failure', 'no-target', 'waiting-for-capacity']);
   });
 
   it('waits for a warm session instead of cold-spawning when the pool is live but saturated', async () => {
@@ -217,7 +232,7 @@ describe('createPooledMetaRunner', () => {
     // must lease from the pool — which queues and waits for one to free — never
     // cold-spawn a new CLI.
     const warm = pool({ live: 3 });
-    warm.stats = () => stats({ live: 3, idle: 0, busy: 3, ready: false });
+    warm.counts = () => counts({ live: 3, idle: 0 });
     const cold = coldRunner('cold-text');
     const runner = createPooledMetaRunner({
       pool: warm,
@@ -415,6 +430,149 @@ describe('createPooledMetaRunner', () => {
     });
     await expect(runner.run(req())).rejects.toThrow('timed out');
     expect(demand.events).toEqual(['begin', 'end']);
+  });
+});
+
+describe('warm wait and execution budgets', () => {
+  const notStarted = (timeoutMs?: number) => new MetaAbortError({ kind: 'timed_out', timeoutMs, termination: 'not-started' });
+
+  it('bounds the warm wait of ordinary work when no session is idle, then runs cold (logged once per minute)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      const warm = pool();
+      warm.counts = () => counts({ idle: 0 });
+      warm.runDetailed = async (request) => {
+        warm.calls.push(request);
+        vi.setSystemTime(request.queueDeadlineAt!);
+        throw notStarted(request.timeoutMs);
+      };
+      const cold = coldRunner('cold-text');
+      const onColdRoute = vi.fn();
+      const runner = createPooledMetaRunner({ pool: warm, fallback: cold, defaultTimeoutMs: 1_000,
+        maxWarmWaitMs: 30_000, maxQueueWaitMs: 600_000, onColdRoute });
+      expect(await runner.run(req())).toBe('cold-text');
+      expect(warm.calls[0]).toMatchObject({ queueDeadlineAt: 30_000, deadlineAt: 31_000, timeoutMs: 1_000 });
+      // The cold run gets its full execution budget from when it starts.
+      expect(cold.calls[0]).toMatchObject({ deadlineAt: 31_000, timeoutMs: 1_000 });
+      expect(onColdRoute).toHaveBeenCalledWith('warm-wait-expired', expect.objectContaining({ waitedMs: 30_000 }));
+      await runner.run(req());
+      expect(onColdRoute).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(200_000);
+      await runner.run(req());
+      expect(onColdRoute).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives warm-only reviews the longer queue budget plus a full execution budget and never runs them cold', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      const warm = pool();
+      // Even a capacity-limited pool keeps warm-only reviews on warm workers.
+      warm.counts = () => counts({ live: 0, idle: 0,
+        capacityLimit: { kind: 'memory' as const, reason: 'Low memory.', actions: [], since: 0 } });
+      warm.runDetailed = async (request) => { warm.calls.push(request); throw notStarted(request.timeoutMs); };
+      const cold = coldRunner();
+      const runner = createPooledMetaRunner({ pool: warm, fallback: cold, defaultTimeoutMs: 1_000,
+        maxWarmWaitMs: 30_000, maxQueueWaitMs: 600_000 });
+      await expect(runner.run(req({ requireWarm: true }))).rejects.toThrow('before it started');
+      expect(warm.calls[0]).toMatchObject({ queueDeadlineAt: 600_000, deadlineAt: 601_000 });
+      expect(cold.calls).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the caller deadline as the ceiling and never falls back once it or the caller stopped the wait', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      const warm = pool();
+      warm.counts = () => counts({ idle: 0 });
+      const controller = new AbortController();
+      warm.runDetailed = async (request) => {
+        warm.calls.push(request);
+        if (request.signal) controller.abort(); else vi.setSystemTime(request.deadlineAt!);
+        throw notStarted(request.timeoutMs);
+      };
+      const cold = coldRunner();
+      const runner = createPooledMetaRunner({ pool: warm, fallback: cold, defaultTimeoutMs: 1_000,
+        maxWarmWaitMs: 30_000, maxQueueWaitMs: 600_000 });
+      await expect(runner.run(req({ deadlineAt: 5_000 }))).rejects.toThrow('before it started');
+      expect(warm.calls[0]).toMatchObject({ queueDeadlineAt: 5_000, deadlineAt: 5_000 });
+      await expect(runner.run(req({ signal: controller.signal }))).rejects.toThrow('before it started');
+      expect(cold.calls).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits up to the queue budget when a session is idle or the warm-wait bound is off', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      const idle = pool();
+      await createPooledMetaRunner({ pool: idle, fallback: coldRunner(), defaultTimeoutMs: 1_000,
+        maxWarmWaitMs: 30_000, maxQueueWaitMs: 600_000 }).run(req());
+      expect(idle.calls[0]).toMatchObject({ queueDeadlineAt: 600_000, deadlineAt: 601_000 });
+      const busy = pool();
+      busy.counts = () => counts({ idle: 0 });
+      await createPooledMetaRunner({ pool: busy, fallback: coldRunner(), defaultTimeoutMs: 1_000, maxWarmWaitMs: 0 }).run(req());
+      expect(busy.calls[0]).toMatchObject({ queueDeadlineAt: 1_000, deadlineAt: 2_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('runs ordinary work cold when the warm wait queue is full, but not warm-only reviews or other refusals', async () => {
+    const warm = pool({ error: new ProcessAdmissionError('queue-full') });
+    const cold = coldRunner('cold-text');
+    const onColdRoute = vi.fn();
+    const runner = createPooledMetaRunner({ pool: warm, fallback: cold, defaultTimeoutMs: 100, onColdRoute });
+    expect(await runner.run(req())).toBe('cold-text');
+    expect(onColdRoute).toHaveBeenCalledWith('queue-full', expect.any(Object));
+    await expect(runner.run(req({ requireWarm: true }))).rejects.toThrow('wait queue is full');
+    const closed = createPooledMetaRunner({ pool: pool({ error: new ProcessAdmissionError('closed') }), fallback: cold, defaultTimeoutMs: 100 });
+    await expect(closed.run(req())).rejects.toThrow('shutting down');
+    expect(cold.calls).toHaveLength(1);
+  });
+
+  it('simulation: ordinary work behind a saturated pool runs cold after the warm-wait budget, not the 5-minute timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      let finishLong!: () => void;
+      const client: PooledClient = {
+        alive: true, reusable: true,
+        initialize: async () => {}, onExit: () => {}, dispose: () => {},
+        runTurn: () => new Promise((resolve) => {
+          finishLong = () => resolve({ text: 'long', sessionId: 'native', stopReason: 'end_turn', usage: null });
+        }),
+      };
+      const acpPool = new MetaSessionPool({ size: 1, createClient: () => client });
+      await acpPool.start();
+      const warmRunner = createAcpMetaRunner({ pool: acpPool, newSessionId: () => 'acp', providerId: 'copilot', defaultModel: () => 'auto' });
+      const cold = coldRunner('cold-text');
+      const runner = createPooledMetaRunner({
+        pool: { stats: () => acpPool.stats(), counts: () => acpPool.counts(), runDetailed: warmRunner.runDetailed },
+        fallback: cold, defaultTimeoutMs: 300_000, maxWarmWaitMs: 30_000, maxQueueWaitMs: 600_000,
+      });
+      const long = runner.runDetailed(req({ prompt: 'long' }));
+      await vi.advanceTimersByTimeAsync(0);
+      const startedAt = Date.now();
+      const second = runner.runDetailed(req({ prompt: 'second' }));
+      await vi.advanceTimersByTimeAsync(30_000);
+      await expect(second).resolves.toMatchObject({ text: 'cold-text' });
+      expect(Date.now() - startedAt).toBe(30_000);
+      expect(acpPool.counts().waiting).toBe(0);
+      finishLong();
+      await expect(long).resolves.toMatchObject({ text: 'long' });
+      acpPool.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

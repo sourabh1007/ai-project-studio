@@ -26,6 +26,8 @@ import { AccountButton } from './features/account/account-button.js';
 import { UpdateBanner } from './features/updates/update-banner.js';
 import { OperationNoticeBanner } from './components/operation-notice-banner.js';
 import { Toaster } from './components/toaster.js';
+import { NotificationsHost } from './features/notifications/notifications-host.js';
+import { requestNotificationCenter } from './lib/notification-center.js';
 import { notify } from './lib/toasts.js';
 import { useMetasessionHealthAlerts } from './hooks/use-metasession-health.js';
 import { OPEN_METASESSIONS_EVENT } from './lib/metasession-view.js';
@@ -35,10 +37,12 @@ import { OPEN_PROMPT_SETTINGS_EVENT } from './features/settings/prompts-nav.js';
 import { OPEN_PROMPT_USAGE_EVENT, type PromptUsageTarget } from './features/usage/prompt-usage.js';
 import { OPEN_TOOL_OWNER_EVENT } from './features/settings/tools-section.js';
 import { ViewSkeleton } from './components/view-skeleton.js';
+import { ViewErrorBoundary } from './components/view-error-boundary.js';
 import { useMicrosoftIdentitySync } from './hooks/use-microsoft-identity.js';
 import { CliSelector } from './features/bootstrap/cli-selector.js';
 import { CLI_SHORTCUT_CHANGED, CLI_SHORTCUT_KEY, PROVIDER_CHANGED, cliShortcutBinding, cliShortcutLabel, isCliShortcut, ownsCliShortcut, type CliShortcut, type ProviderSelectionChange } from './lib/provider-selection.js';
 import { useProviderBootstrap } from './hooks/use-provider-bootstrap.js';
+import { focusViewHeading } from './app/view-focus.js';
 
 // Heavy views are code-split so the initial bundle stays small. Each view is
 // warmed during idle time after startup (and on hover/focus of its dock icon),
@@ -108,10 +112,11 @@ import { useConnectionStatus } from './hooks/use-connection-status.js';
 import { PlanUsageIndicator } from './components/plan-usage-indicator.js';
 import {
   matchShortcut,
+  matchZoomShortcut,
   type ShortcutBinding,
 } from './lib/keyboard-shortcuts.js';
 import { usePersistentState } from './hooks/use-persistent-state.js';
-import { useApplyUiPreferences } from './hooks/use-ui-preferences.js';
+import { applyUiZoomCommand, useApplyUiPreferences } from './hooks/use-ui-preferences.js';
 import { isOneOf } from './lib/persisted-state.js';
 import { hasOpenModalDialog } from './lib/focus-ownership.js';
 import { desktopBridge } from './lib/desktop-bridge.js';
@@ -148,7 +153,20 @@ const SHORTCUT_BINDINGS: ShortcutBinding[] = [
   { id: 'toggle-sidebar', title: 'Toggle sidebar', key: 'b', ctrlOrMeta: true },
   { id: 'open-settings', title: 'Open settings', key: ',', ctrlOrMeta: true },
   { id: 'show-shortcuts', title: 'Show keyboard shortcuts', key: '/', ctrlOrMeta: true },
+  { id: 'notifications', title: 'Open notifications', key: 'n', ctrlOrMeta: true, shift: true },
 ];
+/** Desktop-only UI zoom chords, matched by `matchZoomShortcut` and listed for discovery. */
+const ZOOM_BINDINGS: ShortcutBinding[] = [
+  { id: 'zoom-in', title: 'Zoom in', key: '=', ctrlOrMeta: true },
+  { id: 'zoom-out', title: 'Zoom out', key: '-', ctrlOrMeta: true },
+  { id: 'zoom-reset', title: 'Reset zoom', key: '0', ctrlOrMeta: true },
+];
+const VIEW_LABELS: Record<View, string> = {
+  workspace: 'Workspace', planner: 'Task Tracker', skills: 'Skills', mcp: 'MCP Servers',
+  automations: 'Monitors', usage: 'Usage', agents: 'Agents', settings: 'Settings',
+};
+/** How long a view counts as on its first load (entrance animations may play). */
+const FRESH_VIEW_MS = 1500;
 
 export function App() {
   const [promptUsageTarget, setPromptUsageTarget] = useState<PromptUsageTarget>();
@@ -182,6 +200,25 @@ export function App() {
   // Views that already played their entrance; re-showing them is instant so
   // switching menus never dims and re-brightens the whole content area.
   const [settledViews, setSettledViews] = useState<ReadonlySet<View>>(() => new Set());
+  // Views whose first-load window has passed. Dashboard entrance animations
+  // only run while a view is still "fresh" (styles/motion.css), so keep-alive
+  // re-shows and data refreshes never replay them.
+  const [loadedViews, setLoadedViews] = useState<ReadonlySet<View>>(() => new Set());
+  useEffect(() => {
+    if (loadedViews.has(view)) return undefined;
+    const timer = window.setTimeout(() => setLoadedViews((previous) => new Set(previous).add(view)), FRESH_VIEW_MS);
+    return () => window.clearTimeout(timer);
+  }, [view, loadedViews]);
+  // Navigating moves focus to the new view's heading (WCAG 2.4.3), unless the
+  // view already focused something itself (e.g. a terminal) or a dialog is open.
+  const firstView = useRef(true);
+  useEffect(() => {
+    if (firstView.current) {
+      firstView.current = false;
+      return undefined;
+    }
+    return focusViewHeading(view);
+  }, [view]);
   useEffect(() => {
     if (view === 'workspace') setWorkspaceVisited(true);
     else setRecentViews((previous) => previous[0] === view ? previous
@@ -201,7 +238,11 @@ export function App() {
   const [cliOpen, setCliOpen] = useState(false);
   const [cliShortcut, setCliShortcut] = usePersistentState<CliShortcut>(CLI_SHORTCUT_KEY, 'l', { validate: isCliShortcut });
   const [providerSwitch, setProviderSwitch] = useState<{ providerId: string; nonce: number; resumeSession?: boolean } | null>(null);
-  const shortcutBindings = useMemo(() => [...SHORTCUT_BINDINGS, ...cliShortcutBinding(cliShortcut)], [cliShortcut]);
+  // Native zoom exists only in the desktop shell; browsers keep their own zoom keys.
+  const canZoom = typeof desktopBridge()?.setZoomFactor === 'function';
+  const shortcutBindings = useMemo(() => [...SHORTCUT_BINDINGS, ...(canZoom ? ZOOM_BINDINGS : []),
+    ...cliShortcutBinding(cliShortcut)], [cliShortcut, canZoom]);
+  useEffect(() => desktopBridge()?.onZoomCommand?.(applyUiZoomCommand), []);
   useEffect(() => {
     const changed = (event: Event) => {
       const info = (event as CustomEvent<ProviderSelectionChange>).detail;
@@ -329,6 +370,13 @@ export function App() {
   // Keeps all app-level chords in one place instead of scattered listeners.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const zoom = canZoom ? matchZoomShortcut(event) : null;
+      if (zoom) {
+        event.preventDefault();
+        event.stopPropagation();
+        applyUiZoomCommand(zoom);
+        return;
+      }
       if (hasOpenModalDialog()) {
         return;
       }
@@ -361,11 +409,14 @@ export function App() {
         case 'show-shortcuts':
           setShortcutsOpen((prev) => !prev);
           break;
+        case 'notifications':
+          requestNotificationCenter('toggle');
+          break;
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [shortcutBindings]);
+  }, [shortcutBindings, canZoom]);
 
   // A prompt "Edit in Settings" deep-link can fire from any view (e.g. the
   // review board inside the workspace); switch to Settings so its own listener
@@ -414,6 +465,7 @@ export function App() {
         keywords: ['monitoring', 'telemetry', 'timeline', 'capacity', 'usage'], run: goto('usage') },
       {
         id: 'view-workspace',
+        icon: <FilesIcon size={14} />,
         title: 'Open Explorer',
         section: 'Navigation',
         keywords: ['workspace', 'files', 'sessions'],
@@ -421,6 +473,7 @@ export function App() {
       },
       {
         id: 'view-planner',
+        icon: <PlannerIcon size={14} />,
         title: 'Open Task Tracker',
         section: 'Navigation',
         keywords: ['tasks', 'checklist', 'todo', 'priority', 'planner', 'tracker', 'meetings'],
@@ -428,6 +481,7 @@ export function App() {
       },
       {
         id: 'view-skills',
+        icon: <SkillsIcon size={14} />,
         title: 'Open Skills',
         section: 'Navigation',
         keywords: ['prompts'],
@@ -435,6 +489,7 @@ export function App() {
       },
       {
         id: 'view-mcp',
+        icon: <McpIcon size={14} />,
         title: 'Open MCP Servers',
         section: 'Navigation',
         keywords: ['tools', 'model context protocol'],
@@ -442,6 +497,7 @@ export function App() {
       },
       {
         id: 'view-automations',
+        icon: <AutomationIcon size={14} />,
         title: 'Open Monitors',
         section: 'Navigation',
         keywords: ['monitors', 'automations', 'agents', 'pipelines', 'watch'],
@@ -449,6 +505,7 @@ export function App() {
       },
       {
         id: 'view-usage',
+        icon: <UsageIcon size={14} />,
         title: 'Open Usage',
         section: 'Navigation',
         keywords: ['usage', 'credits', 'aic', 'cost', 'analytics', 'metasession', 'billing'],
@@ -456,6 +513,7 @@ export function App() {
       },
       {
         id: 'view-agents',
+        icon: <AiChatIcon size={14} />,
         title: 'Open Agents',
         section: 'Navigation',
         keywords: ['agents', 'review board', 'analysis', 'attach'],
@@ -463,6 +521,7 @@ export function App() {
       },
       {
         id: 'view-settings',
+        icon: <SettingsIcon size={14} />,
         title: 'Open Settings',
         section: 'Navigation',
         keywords: ['preferences', 'config'],
@@ -470,6 +529,7 @@ export function App() {
       },
       {
         id: 'switch-cli',
+        icon: <SessionIcon size={14} />,
         title: 'Choose active CLI',
         section: 'Navigation',
         keywords: ['provider', 'claude', 'copilot', 'agency'],
@@ -478,6 +538,7 @@ export function App() {
       },
       {
         id: 'toggle-theme',
+        icon: theme === 'dark' ? <SunIcon size={14} /> : <MoonIcon size={14} />,
         title: `Theme: ${themeModeLabel(mode)} (cycle)`,
         section: 'Appearance',
         keywords: ['dark', 'light', 'system', 'appearance', 'theme'],
@@ -492,6 +553,7 @@ export function App() {
       },
       {
         id: 'toggle-sidebar',
+        icon: <CollapseSidebarIcon size={14} />,
         title: 'Toggle Sidebar',
         section: 'View',
         keywords: ['explorer', 'panel', 'hide', 'show'],
@@ -513,9 +575,17 @@ export function App() {
         shortcut: 'Ctrl+/',
         run: () => setShortcutsOpen(true),
       },
+      {
+        id: 'open-notifications',
+        title: 'Open Notifications',
+        section: 'View',
+        keywords: ['notification', 'alerts', 'inbox', 'history', 'bell'],
+        shortcut: 'Ctrl+Shift+N',
+        run: () => requestNotificationCenter('open'),
+      },
       ...forceRestartCommands(),
     ];
-  }, [mode, cycle, cliShortcut]);
+  }, [mode, theme, cycle, cliShortcut]);
 
   const planUsage = usePlanUsage();
   const connection = useConnectionStatus();
@@ -530,6 +600,10 @@ export function App() {
       setCapacityRequest((previous) => (previous ?? 0) + 1);
       setView('settings');
     }}><div className="ide-shell">
+      <a className="skip-link" href="#main-content" onClick={(event) => {
+        event.preventDefault();
+        document.getElementById('main-content')?.focus();
+      }}>Skip to main content</a>
       <Toaster />
       <IdeCommandHost controls={ideControls} />
       <CommandPalette
@@ -547,7 +621,7 @@ export function App() {
       <div className={`ide-main${dockVisible ? '' : ' is-dock-hidden'}`}>
         <nav id="icon-dock" className="activitybar" aria-label="Primary" hidden={!dockVisible}>
           <div className="activitybar-group">
-            <Tooltip label="Command palette (Ctrl+K)">
+            <Tooltip placement="right" label="Command palette (Ctrl+K)">
             <button
               type="button"
               className="activitybar-brand"
@@ -558,7 +632,7 @@ export function App() {
               <BrandMark size={28} />
             </button>
             </Tooltip>
-            <Tooltip label="Explorer (Ctrl+B)">
+            <Tooltip placement="right" label="Explorer (Ctrl+B)">
             <button
               type="button"
               className={`activity-item ${
@@ -581,7 +655,7 @@ export function App() {
               <FilesIcon size={22} />
             </button>
             </Tooltip>
-            <Tooltip label="Task Tracker">
+            <Tooltip placement="right" label="Task Tracker">
             <button
               type="button"
               className={`activity-item ${view === 'planner' ? 'is-active' : ''}`.trim()}
@@ -594,7 +668,7 @@ export function App() {
               <PlannerIcon size={22} />
             </button>
             </Tooltip>
-            <Tooltip label="Skills">
+            <Tooltip placement="right" label="Skills">
             <button
               type="button"
               className={`activity-item ${view === 'skills' ? 'is-active' : ''}`.trim()}
@@ -607,7 +681,7 @@ export function App() {
               <SkillsIcon size={22} />
             </button>
             </Tooltip>
-            <Tooltip label="MCP Servers">
+            <Tooltip placement="right" label="MCP Servers">
             <button
               type="button"
               className={`activity-item ${view === 'mcp' ? 'is-active' : ''}`.trim()}
@@ -620,7 +694,7 @@ export function App() {
               <McpIcon size={22} />
             </button>
             </Tooltip>
-            <Tooltip label="Monitors">
+            <Tooltip placement="right" label="Monitors">
             <button
               type="button"
               className={`activity-item ${
@@ -635,7 +709,7 @@ export function App() {
               <AutomationIcon size={22} />
             </button>
             </Tooltip>
-            <Tooltip label="Usage">
+            <Tooltip placement="right" label="Usage">
             <button
               type="button"
               className={`activity-item ${view === 'usage' ? 'is-active' : ''}`.trim()}
@@ -648,7 +722,7 @@ export function App() {
               <UsageIcon size={22} />
             </button>
             </Tooltip>
-            <Tooltip label="Agents">
+            <Tooltip placement="right" label="Agents">
             <button
               type="button"
               className={`activity-item ${view === 'agents' ? 'is-active' : ''}`.trim()}
@@ -661,7 +735,7 @@ export function App() {
               <AiChatIcon size={22} />
             </button>
             </Tooltip>
-            <Tooltip label="Settings">
+            <Tooltip placement="right" label="Settings">
             <button
               type="button"
               className={`activity-item ${view === 'settings' ? 'is-active' : ''}`.trim()}
@@ -677,14 +751,14 @@ export function App() {
           </div>
           <div className="activitybar-group">
             <AccountButton />
-            <Tooltip label={`Choose active CLI (${cliShortcutLabel(cliShortcut, navigator.platform)})`}>
+            <Tooltip placement="right" label={`Choose active CLI (${cliShortcutLabel(cliShortcut, navigator.platform)})`}>
               <button type="button" className="activity-item" aria-label="Choose active CLI"
                 title={`Choose active CLI — ${cliShortcutLabel(cliShortcut, navigator.platform)}`}
                 onClick={() => setCliOpen(true)}>
                 <SessionIcon size={20} />
               </button>
             </Tooltip>
-            <Tooltip label={`Theme: ${themeModeLabel(mode)}; switch to ${theme === 'dark' ? 'light' : 'dark'}`}>
+            <Tooltip placement="right" label={`Theme: ${themeModeLabel(mode)}; switch to ${theme === 'dark' ? 'light' : 'dark'}`}>
             <button
               type="button"
               className="activity-item"
@@ -698,7 +772,7 @@ export function App() {
           </div>
         </nav>
 
-        <div className="ide-content">
+        <main id="main-content" className="ide-content" tabIndex={-1} aria-label={VIEW_LABELS[view]}>
           {/* Notices float over the active view so they never take layout space. */}
           <div className="ide-notices">
             {monitoringOrigin && <div className="monitor-controls"><button type="button" className="ghost-button" onClick={() => {
@@ -716,11 +790,13 @@ export function App() {
           </div>
           <PageCacheProvider scope={api}>
           {VIEW_ORDER.filter((id) => id === view || id === monitoringOrigin?.view || recentViews.includes(id) || (id === 'workspace' && workspaceVisited)).map((shownView) => <div
-            className={`view-transition${settledViews.has(shownView) ? '' : ' is-entering'}`} key={shownView} hidden={shownView !== view}
+            className={`view-transition${settledViews.has(shownView) ? '' : ' is-entering'}${loadedViews.has(shownView) ? '' : ' is-fresh'}`}
+            key={shownView} data-view={shownView} hidden={shownView !== view}
             onAnimationEnd={(event) => {
               if (event.target === event.currentTarget) setSettledViews((previous) => previous.has(shownView) ? previous : new Set(previous).add(shownView));
             }}>
             <PageVisibility.Provider value={shownView === view}>
+            <ViewErrorBoundary label={VIEW_LABELS[shownView]}>
             <Suspense fallback={<ViewSkeleton label={shownView === 'workspace' ? 'Explorer' : shownView} />}>
               {shownView === 'workspace' ? (
                 <WorkspaceView
@@ -762,13 +838,14 @@ export function App() {
                 </div>
               )}
             </Suspense>
+            </ViewErrorBoundary>
             </PageVisibility.Provider>
           </div>)}
           </PageCacheProvider>
-        </div>
+        </main>
       </div>
 
-      <footer className="statusbar">
+      <footer className="statusbar" aria-label="Status bar">
         <div className="statusbar-group">
           <button
             type="button"
@@ -781,23 +858,7 @@ export function App() {
           >
             <CollapseSidebarIcon size={14} />
           </button>
-          <span className="statusbar-item statusbar-accent">
-            {view === 'workspace'
-              ? 'Workspace'
-              : view === 'planner'
-                ? 'Task Tracker'
-                : view === 'skills'
-                ? 'Skills'
-                : view === 'mcp'
-                  ? 'MCP Servers'
-                  : view === 'automations'
-                  ? 'Monitors'
-                  : view === 'usage'
-                    ? 'Usage'
-                    : view === 'agents'
-                      ? 'Agents'
-                      : 'Settings'}
-          </span>
+          <span className="statusbar-item statusbar-accent">{VIEW_LABELS[view]}</span>
           <ActiveSessionsStatus api={api} onOpen={openActiveSession} />
           <ActivityStatus />
         </div>
@@ -809,6 +870,7 @@ export function App() {
           <MetaModelStatus />
           <PlanUsageIndicator state={planUsage} />
           <IdeUsageStatus />
+          <NotificationsHost onOpenView={setView} connection={connection.state} shortcut="Ctrl+Shift+N" />
           <span className="statusbar-item" title={`Theme: ${themeModeLabel(mode)}`}>
             {themeModeLabel(mode)}
           </span>

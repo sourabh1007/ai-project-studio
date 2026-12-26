@@ -110,6 +110,20 @@ describe('Metasession details and controls', () => {
     fireEvent.scroll(log);
   });
 
+  it('shows full lengths and a truncation note for a bounded live prompt and reply', async () => {
+    const busy = session('s2', {
+      state: 'busy', served: 1, lastActiveAt: 500,
+      live: { purpose: 'review-board', prompt: 'Review this diff', promptChars: 30_000,
+        response: 'Found 2 issues', responseChars: 50_000, startedAt: 0 },
+    });
+    renderSection(makeApi({ getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: pool({ idle: 1, busy: 1, sessions: [session('s1'), busy] }) }) }));
+    fireEvent.click(await screen.findByLabelText('Metasession s2: Busy, 1 turns. View details'));
+    const console = within(screen.getByRole('region', { name: 'Metasession console' }));
+    expect(console.getByText(`Prompt sent (${(30_000).toLocaleString()} chars)`)).toBeInTheDocument();
+    expect(console.getByText('Showing the first 16 characters.')).toBeInTheDocument();
+    expect(console.getByText(`Showing the last 14 of ${(50_000).toLocaleString()} characters.`)).toBeInTheDocument();
+  });
+
   it('runs a prompt on an idle session from its console and shows the reply or the failure', async () => {
     let finish: (value: { text: string }) => void = () => undefined;
     const api = makeApi({

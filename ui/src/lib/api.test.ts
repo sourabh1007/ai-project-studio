@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createApiClient, inLongRequestLane, LONG_REQUEST_METHODS, USAGE_EVENTS_PAGE_SIZE, type FetchLike } from './api.js';
-import { MAX_PARALLEL_META_TURNS, MAX_PARALLEL_READS } from './meta-concurrency.js';
+import { ApiError, createApiClient, inLongRequestLane, isSlowRead, LONG_REQUEST_METHODS, USAGE_EVENTS_PAGE_SIZE, type FetchLike } from './api.js';
+import { MAX_PARALLEL_META_TURNS, MAX_PARALLEL_READS, MAX_PARALLEL_SLOW_READS } from './meta-concurrency.js';
 import type { RequestLane } from './request-lane.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -63,6 +63,40 @@ describe('createApiClient', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it('keeps a burst of slow status reads in their own lane so interactive reads are sent at once', async () => {
+    const pending: Array<() => void> = [];
+    const sent: string[] = [];
+    const fetchImpl: FetchLike = (input) => new Promise((resolve) => {
+      sent.push(input);
+      pending.push(() => resolve(jsonResponse([])));
+    });
+    const api = createApiClient({ fetchImpl });
+    const slow = [
+      api.getSystemHealth(), api.getAgencyStatus(), api.getGithubStatus(),
+      api.getWorkingChanges('s1'), api.getMetaUsage(),
+    ];
+    const interactive = ['a', 'b', 'c'].map((id) => api.listGroups(id));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent.filter((url) => url.includes('/groups'))).toHaveLength(3);
+    expect(sent.filter((url) => !url.includes('/groups'))).toHaveLength(MAX_PARALLEL_SLOW_READS);
+    while (pending.length) {
+      for (const finish of pending.splice(0)) finish();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await expect(Promise.all([...slow, ...interactive])).resolves.toHaveLength(8);
+    expect(sent).toHaveLength(8);
+  });
+  it('classifies only status and inspection reads as slow', () => {
+    expect(isSlowRead('/providers/bootstrap')).toBe(true);
+    expect(isSlowRead('/azure-devops/status?url=x')).toBe(true);
+    expect(isSlowRead('/mcp/providers/copilot/servers/one/tools')).toBe(true);
+    expect(isSlowRead('/sessions/s/changes?untracked=all')).toBe(true);
+    expect(isSlowRead('/sessions/s/changes/preview')).toBe(true);
+    expect(isSlowRead('/repos/r/insights?refresh=true')).toBe(true);
+    expect(isSlowRead('/sessions/s/changes/diff?path=a')).toBe(false);
+    expect(isSlowRead('/providers')).toBe(false);
+    expect(isSlowRead('/features/f/groups')).toBe(false);
   });  it('reads live job status with cancellation, sends only explicit actions, and encodes review console feature IDs', async () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse({ measuredAt: 1, jobs: [] }));
     const api = createApiClient({ fetchImpl });
@@ -2525,6 +2559,25 @@ describe('analyzeReviewBoardPerspectives (NDJSON stream)', () => {
     await expect(
       client.analyzeReviewBoardPerspectives('f1', () => {}),
     ).rejects.toThrow('nope');
+    const hooks = { onSent: vi.fn(), onResponse: vi.fn() };
+    await expect(
+      client.streamReviewBoardRun('f1', () => {}, undefined, hooks),
+    ).rejects.toThrow('nope');
+    expect(hooks.onSent).toHaveBeenCalledOnce();
+    expect(hooks.onResponse).not.toHaveBeenCalled();
+  });
+
+  it('reports when a stream request is sent and when the server answered', async () => {
+    const order: string[] = [];
+    const fetchImpl: FetchLike = async () => {
+      order.push('fetch');
+      return streamResponse(['{"type":"heartbeat","at":"t"}\n']);
+    };
+    const client = createApiClient({ fetchImpl });
+    const hooks = { onSent: () => order.push('sent'), onResponse: () => order.push('response') };
+    await client.analyzeReviewBoardPerspectives('f1', () => order.push('event'), undefined, hooks);
+    await client.streamReviewBoardRun('f1', () => order.push('event'), undefined, hooks);
+    expect(order).toEqual(['sent', 'fetch', 'response', 'event', 'sent', 'fetch', 'response', 'event']);
   });
 
   it('throws an ApiError when the response has no stream body', async () => {
@@ -2533,6 +2586,24 @@ describe('analyzeReviewBoardPerspectives (NDJSON stream)', () => {
     await expect(
       client.analyzeReviewBoardPerspectives('f1', () => {}),
     ).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('reattaches to the running review with a GET that starts no work', async () => {
+    const calls: Array<[string, RequestInit | undefined]> = [];
+    const fetchImpl: FetchLike = async (input, init) => {
+      calls.push([input, init]);
+      return streamResponse(['{"type":"heartbeat","at":"t"}\n{"type":"done","status":"completed"}\n']);
+    };
+    const client = createApiClient({ fetchImpl });
+    const events: unknown[] = [];
+    const controller = new AbortController();
+    await client.streamReviewBoardRun('f1', (e) => events.push(e), controller.signal);
+    await client.streamReviewBoardRun('f1', () => {});
+    expect(calls[0][0]).toBe('/api/features/f1/review-board/run/stream');
+    expect(calls[0][1]).toEqual({ signal: controller.signal });
+    expect(calls[1][1]).toEqual({});
+    expect(events).toEqual([{ type: 'heartbeat', at: 't' }, { type: 'done', status: 'completed' }]);
+    expect(LONG_REQUEST_METHODS).toContain('streamReviewBoardRun');
   });
 });
 

@@ -47,6 +47,8 @@ function fakeSessions(seed: Session[] = []) {
     listByFeatureAll: (fid) =>
       [...map.values()].filter((s) => s.featureId === fid),
     listAll: () => [...map.values()],
+    listByStatus: (statuses) => [...map.values()].filter((s) => statuses.includes(s.status)),
+    countVisible: () => ({ total: map.size, running: 0 }),
     updatePlacement: () => {},
     delete: () => {},
     deleteByFeature: () => {},

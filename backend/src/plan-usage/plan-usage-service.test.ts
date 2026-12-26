@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createPlanUsageService } from './plan-usage-service.js';
 import type { PlanUsageProbe } from './plan-usage-contract.js';
+import { BackgroundJobBackoffError } from '../background-jobs/background-jobs-service.js';
 
 const PANEL = '2% used 25,000 / 1,000,000 AIC';
 
@@ -247,5 +248,45 @@ describe('plan-usage-service', () => {
     await svc.refresh();
     expect(svc.read().status).toBe('ready');
     expect(svc.read().usage?.usedAic).toBe(25000);
+  });
+
+  it('treats a backoff skip as no attempt, keeping the real error and showing the retry time', async () => {
+    const retryAt = Date.UTC(2026, 0, 1, 12);
+    const { probe } = fakeProbe([
+      new Error('not signed in'),
+      new BackgroundJobBackoffError(retryAt),
+      new BackgroundJobBackoffError(retryAt),
+      PANEL,
+    ]);
+    const c = clock(0);
+    const svc = createPlanUsageService({ probe, now: c.now, ttlMs: 1000, failureThreshold: 2 });
+
+    await svc.refresh();
+    await svc.refresh();
+    await svc.refresh();
+    // Skips do not count towards the threshold, so the single real miss stays "capturing".
+    expect(svc.read().status).toBe('capturing');
+    await settle();
+
+    const failing = createPlanUsageService({
+      probe: fakeProbe([new Error('not signed in'), new BackgroundJobBackoffError(retryAt)]).probe,
+      now: c.now,
+      ttlMs: 1000,
+    });
+    await failing.refresh();
+    await failing.refresh();
+    expect(failing.read()).toEqual({
+      status: 'unavailable',
+      usage: null,
+      error: `not signed in Next retry at ${new Date(retryAt).toISOString()}.`,
+    });
+  });
+
+  it('drops the retry hint once a real attempt runs again', async () => {
+    const { probe } = fakeProbe([new BackgroundJobBackoffError(5), new Error('still broken')]);
+    const svc = createPlanUsageService({ probe, now: clock(0).now, ttlMs: 1000 });
+    await svc.refresh();
+    await svc.refresh();
+    expect(svc.read().error).toBe('still broken');
   });
 });

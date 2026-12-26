@@ -96,7 +96,7 @@ function toNode(acc: Acc): UsageSummaryNode {
 const UNATTRIBUTED = 'unattributed';
 
 /**
- * Pure fold of every feature/group/session usage row into per-feature and
+ * Pure fold of per-node usage rows (aggregated in SQL) into per-feature and
  * per-group totals. Each usage row lands in exactly one node, then totals roll
  * up through an acyclic parent map (group -> group/feature, feature -> group or
  * feature), so nested descendants are counted once. Cyclic or dangling parents
@@ -151,23 +151,12 @@ export function createUsageSummaryService(deps: { reader: UsageSummaryReader }):
         return group !== undefined && group.featureId === featureId ? `g:${group.id}` : `f:${featureId}`;
       };
 
-      const sessionNode = new Map<string, string>();
-      for (const session of reader.sessions()) {
-        sessionNode.set(session.id, nodeFor(session.featureId, session.groupId));
+      for (const row of reader.usage()) addTotals(accFor(nodeFor(row.featureId, row.groupId)), row);
+      for (const row of reader.idleSessions()) {
+        const acc = accFor(nodeFor(row.featureId, row.groupId));
+        acc.sessions += row.sessions;
+        acc.withoutUsage += row.sessions;
       }
-      const withUsage = new Set<string>();
-      for (const row of reader.usage()) {
-        const known = sessionNode.get(row.sessionId);
-        addTotals(accFor(known ?? nodeFor(row.featureId, null)), row);
-        withUsage.add(row.sessionId);
-      }
-      for (const [sessionId, node] of sessionNode) {
-        if (withUsage.has(sessionId)) continue;
-        const acc = accFor(node);
-        acc.sessions += 1;
-        acc.withoutUsage += 1;
-      }
-
       const children = new Map<string, string[]>();
       for (const [id, up] of parent) {
         const key = up ?? UNATTRIBUTED;

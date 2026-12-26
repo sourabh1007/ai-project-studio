@@ -58,11 +58,32 @@ export interface DesktopWindowsBridge {
   onReturn?(cb: (payload: { tab: unknown; label?: string }) => void): () => void;
 }
 
+export interface OsNotificationRequest {
+  id: string;
+  title: string;
+  body: string;
+  critical: boolean;
+  /** The shell skips the notification while its window is focused. */
+  onlyWhenBackground: boolean;
+}
+
+export interface DesktopNotificationsBridge {
+  show?(request: OsNotificationRequest): Promise<{ shown: boolean; reason?: string }>;
+  setBadgeCount?(count: number): void;
+  requestAttention?(request: { critical: boolean }): void;
+  /** A fraction in [0, 1], or null to clear. */
+  setProgress?(value: number | null): void;
+  /** Fires when the user clicks a native notification (the window is already focused). */
+  onActivate?(cb: (payload: { id: string }) => void): () => void;
+}
+
 export interface DesktopBridge {
   ready?(): void;
   onLifecycleState?(callback: (state: 'closing' | 'running') => void): () => void;
+  /** Synchronous: the preload answers from the launch snapshot without IPC. */
   getAppearance?(): { values: Record<string, string>; error: string | null };
-  saveAppearance?(key: string, value: string): { saved: boolean; error: string | null };
+  /** Resolves once the main process has written the value durably (debounced). */
+  saveAppearance?(key: string, value: string): Promise<{ saved: boolean; error: string | null }> | { saved: boolean; error: string | null };
   onAppearanceChanged?(callback: (key: string, value: string) => void): () => void;
   clearHttpCache?(): Promise<{
     status: 'completed' | 'failed' | 'unavailable';
@@ -71,6 +92,10 @@ export interface DesktopBridge {
     error: string | null;
   }>;
   setTheme?(mode: ResolvedTheme): void;
+  /** Native page zoom for this window (0.5–2; the UI offers 0.9–1.5). */
+  setZoomFactor?(factor: number): void;
+  /** View-menu zoom commands; returns an unsubscribe function. */
+  onZoomCommand?(callback: (command: 'in' | 'out' | 'reset') => void): () => void;
   revealFile?(path: string): void;
   openExternal?(url: string): void;
   copyText?(text: string): Promise<ClipboardResult>;
@@ -93,6 +118,7 @@ export interface DesktopBridge {
   backendDiagnostics?(): Promise<unknown>;
   openDocs?(): void;
   attachments?: AttachmentsBridge;
+  notifications?: DesktopNotificationsBridge;
   updates?: DesktopUpdatesBridge;
   windows?: DesktopWindowsBridge;
 }
@@ -106,18 +132,19 @@ export const DESKTOP_BRIDGE_CAPABILITIES = {
   root: [
     'attachments', 'backendDiagnostics', 'chooseDirectory', 'clearClipboard', 'clearHttpCache', 'copyText',
     'forceQuit', 'forceRestart',
-    'getAppearance', 'getVersion',
-    'onAppearanceChanged', 'onBackendUnavailable', 'onLifecycleState',
+    'getAppearance', 'getVersion', 'notifications',
+    'onAppearanceChanged', 'onBackendUnavailable', 'onLifecycleState', 'onZoomCommand',
     'openDocs', 'openExternal', 'readImage', 'readText', 'ready', 'relaunch', 'revealFile',
-    'runClipboardSmoke', 'saveAppearance', 'setTheme', 'updates', 'windows',
+    'runClipboardSmoke', 'saveAppearance', 'setTheme', 'setZoomFactor', 'updates', 'windows',
   ],
   attachments: ['list', 'remove'],
+  notifications: ['onActivate', 'requestAttention', 'setBadgeCount', 'setProgress', 'show'],
   updates: ['check', 'download', 'getState', 'install', 'onEvent'],
   windows: ['onReturn', 'popIn', 'popOut'],
 } as const;
 
 /** The namespaces above that are objects of methods rather than methods. */
-export const DESKTOP_BRIDGE_NAMESPACES = ['attachments', 'updates', 'windows'] as const;
+export const DESKTOP_BRIDGE_NAMESPACES = ['attachments', 'notifications', 'updates', 'windows'] as const;
 
 function bridgeObject(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null
@@ -161,7 +188,7 @@ export function missingDesktopCapabilities(bridge: unknown): string[] {
       continue;
     }
     if (!isNamespace) continue;
-    const members = DESKTOP_BRIDGE_CAPABILITIES[name as 'attachments' | 'updates' | 'windows'];
+    const members = DESKTOP_BRIDGE_CAPABILITIES[name as typeof DESKTOP_BRIDGE_NAMESPACES[number]];
     const namespace = bridgeObject(value) as Record<string, unknown>;
     for (const member of members) {
       if (typeof namespace[member] !== 'function') missing.push(`${name}.${member}`);

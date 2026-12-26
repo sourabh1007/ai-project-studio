@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { progressFill } from '../lib/progress.js';
 import type { PlanUsage, PlanUsageState } from '../lib/types.js';
 import { formatDateTime } from '../lib/format.js';
 import { Modal } from './ui.js';
@@ -71,7 +72,7 @@ function PlanUsageModal({
         </p>
 
         <div className="plan-usage-bar" role="img" aria-label={`${pct}% used`}>
-          <div className="plan-usage-bar-fill" style={{ width: `${pct}%` }} />
+          <div className="plan-usage-bar-fill" style={progressFill(pct)} />
         </div>
 
         <div className="plan-usage-grid">

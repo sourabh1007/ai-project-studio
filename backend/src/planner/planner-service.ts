@@ -21,7 +21,12 @@ interface PlannerServiceDeps {
 }
 
 export interface PlannerService {
-  list(): PlannerTask[];
+  /**
+   * Newest first. A bounded call (any of `from`/`to`/`limit`) returns at most
+   * `config.maxListLimit` rows; an unbounded call returns every task so legacy
+   * callers never silently lose (e.g. old backlog) rows.
+   */
+  list(range?: { from?: string; to?: string; limit?: number }): PlannerTask[];
   create(input: CreatePlannerTaskInput): PlannerTask;
   update(id: string, patch: UpdatePlannerTaskInput): PlannerTask;
   remove(id: string): void;
@@ -136,8 +141,12 @@ export function createPlannerService(deps: PlannerServiceDeps): PlannerService {
   };
 
   return {
-    list() {
-      return deps.repo.list();
+    list(range = {}) {
+      const bounded = range.from !== undefined || range.to !== undefined || range.limit !== undefined;
+      return deps.repo.list({
+        from: range.from ?? null, to: range.to ?? null,
+        limit: bounded ? Math.min(range.limit ?? deps.config.maxListLimit, deps.config.maxListLimit) : null,
+      });
     },
     create(input) {
       const now = deps.clock.isoNow();

@@ -41,6 +41,8 @@ function fakeRepo(initial: Session[]): {
     listByFeatureAll: (featureId) =>
       [...store.values()].filter((s) => s.featureId === featureId),
     listAll: () => [...store.values()],
+    listByStatus: (statuses) => [...store.values()].filter((s) => statuses.includes(s.status)),
+    countVisible: () => ({ total: store.size, running: 0 }),
     updatePlacement: () => {},
     delete: (id) => {
       store.delete(id);
@@ -79,7 +81,10 @@ describe('session-reconciler', () => {
       session({ id: 'gone', status: 'running' }),
     ]);
     const listed = repo.listAll().map((s) => ({ ...s, prompt: 'preview' }));
-    const previewRepo: SessionRepo = { ...repo, listAll: () => listed, get: (id) => (id === 'gone' ? null : repo.get(id)) };
+    const previewRepo: SessionRepo = {
+      ...repo, listAll: () => listed, listByStatus: (statuses) => listed.filter((s) => statuses.includes(s.status)),
+      get: (id) => (id === 'gone' ? null : repo.get(id)),
+    };
     const reconciler = createSessionReconciler({ sessions: previewRepo, clock });
     expect(reconciler.reconcileOrphans()).toBe(1);
     expect(reconciler.hideBackgroundMetaSessions()).toBe(1);
@@ -107,6 +112,13 @@ describe('session-reconciler', () => {
     ]);
     createSessionReconciler({ sessions: repo, clock }).reconcileOrphans();
     expect(repo.get('running')?.endedAt).toBe(existing);
+  });
+
+  it('skips a listed live session that ended before it was re-read', () => {
+    const { repo, saved } = fakeRepo([session({ id: 'raced', status: 'running' })]);
+    const raced: SessionRepo = { ...repo, get: (id) => ({ ...repo.get(id)!, status: 'completed' }) };
+    expect(createSessionReconciler({ sessions: raced, clock }).reconcileOrphans()).toBe(0);
+    expect(saved).toHaveLength(0);
   });
 
   it('leaves terminal sessions untouched', () => {

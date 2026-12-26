@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { progressFill } from '../../lib/progress.js';
 import type { MeasuredConnectionStatus } from '../../hooks/use-connection-status.js';
 import { resourceStatus } from '../../lib/resource-status.js';
 import { OverviewIcon } from '../../components/icons.js';
@@ -36,7 +37,7 @@ export function ResourceStatus({ connection, onManageWorktrees }: {
         onClick={() => setOpen(true)}>
         <span className="resource-status-glyph" aria-hidden="true">
           <OverviewIcon size={15} />
-          <span className="resource-usage-track"><span style={{ width: `${usage}%` }} /></span>
+          <span className="resource-usage-track"><span style={progressFill(usage)} /></span>
         </span>
       </button>
       {open && <ResourcePanel {...monitor} now={measuredNow} connection={connection} onClose={() => setOpen(false)}

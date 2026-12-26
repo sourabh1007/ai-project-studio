@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createPlannerService, type PlannerService } from './planner-service.js';
 import { plannerDefaults } from './config.js';
 import type { PlannerTask } from './planner-contract.js';
@@ -157,6 +157,21 @@ describe('planner service list', () => {
     service.create({ title: 'old', date: '2025-01-01' });
     service.create({ title: 'new', date: '2026-05-05' });
     expect(service.list().map((t) => t.title)).toEqual(['new', 'old']);
+  });
+  it('passes date bounds, clamps bounded calls to the cap and never truncates unbounded ones', () => {
+    const list = vi.fn().mockReturnValue([]);
+    const repo = { ...inMemoryRepo(), list };
+    const { service } = makeService({ repo });
+    service.list();
+    service.list({ from: '2026-01-01', to: '2026-01-31', limit: 10 });
+    service.list({ limit: plannerDefaults.maxListLimit + 1 });
+    service.list({ from: '2026-01-01' });
+    expect(list.mock.calls).toEqual([
+      [{ from: null, to: null, limit: null }],
+      [{ from: '2026-01-01', to: '2026-01-31', limit: 10 }],
+      [{ from: null, to: null, limit: plannerDefaults.maxListLimit }],
+      [{ from: '2026-01-01', to: null, limit: plannerDefaults.maxListLimit }],
+    ]);
   });
 });
 

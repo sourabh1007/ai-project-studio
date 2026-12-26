@@ -1,4 +1,4 @@
-import { startVisibleInterval } from '../../lib/visible-interval.js';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import type { AzureDevOpsStatus } from '../../lib/types.js';
@@ -123,10 +123,10 @@ export function AzureStatusBadge() {
     return () => { active = false; };
   }, [api, orgs, refresh, busy]);
 
+  useVisibleInterval(reload, 30_000);
   useEffect(() => {
-    const stopPolling = startVisibleInterval(reload, 30_000);
     window.addEventListener('focus', reload);
-    return () => { stopPolling(); window.removeEventListener('focus', reload); };
+    return () => { window.removeEventListener('focus', reload); };
   }, [reload]);
 
   const authenticated = Object.values(states).some((state) => state.data?.authenticated);

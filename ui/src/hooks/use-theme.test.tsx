@@ -1,4 +1,4 @@
-import { act, render, renderHook } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Listener = () => void;
@@ -101,7 +101,7 @@ describe('appearance storage', () => {
     expect(storage.readAppearance('cw-theme')).toBeNull();
     const before = result.current.revision;
     act(() => storage.writeAppearance('cw-theme', 'dark'));
-    expect(result.current.error).toBe('Appearance settings could not be saved.');
+    await waitFor(() => expect(result.current.error).toBe('Appearance settings could not be saved.'));
     expect(result.current.revision).toBeGreaterThan(before);
   });
 

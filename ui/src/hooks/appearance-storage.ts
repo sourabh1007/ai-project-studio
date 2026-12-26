@@ -43,16 +43,33 @@ export function readAppearance(key: string): string | null {
   }
 }
 
+const latestWrite = new Map<string, number>();
+let writeCount = 0;
+
 export function writeAppearance(key: string, value: string): void {
   cached.set(key, value);
   try {
     const bridge = desktopBridge();
     if (bridge?.saveAppearance) {
-      const result = bridge.saveAppearance(key, value);
-      if (!result.saved) throw new Error(result.error ?? 'Appearance settings could not be saved.');
-    } else {
-      window.localStorage.setItem(key, value);
+      // The value applies at once; the desktop write is asynchronous and debounced.
+      const write = ++writeCount;
+      latestWrite.set(key, write);
+      const pending = bridge.saveAppearance(key, value);
+      emit();
+      void Promise.resolve(pending)
+        .then(
+          (result) => result.saved ? null : new Error(result.error ?? 'Appearance settings could not be saved.'),
+          (cause: unknown) => cause,
+        )
+        .then((problem) => {
+          // Only the newest write for a key decides whether saving failed.
+          if (latestWrite.get(key) !== write) return;
+          if (problem) failure(problem);
+          else if (error !== null) { error = null; emit(); }
+        });
+      return;
     }
+    window.localStorage.setItem(key, value);
     error = null;
     emit();
   } catch (cause) {

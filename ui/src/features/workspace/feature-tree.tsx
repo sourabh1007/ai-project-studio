@@ -38,6 +38,51 @@ interface DragNode {
 /** Insertion index used when dropping onto a group header (append to end). */
 export const APPEND_INDEX = Number.MAX_SAFE_INTEGER;
 
+/** How one repository's features nest: by parent feature, by folder, and the top level. */
+export interface FeatureTreeIndex {
+  childrenByParent: ReadonlyMap<string, Feature[]>;
+  /** Folder members, already in display order. */
+  membersByGroup: ReadonlyMap<string, Feature[]>;
+  topFeatures: Feature[];
+}
+
+/**
+ * Nests PR-review features under their parent and features placed in a
+ * subcategory folder under that folder. A feature whose parent is missing from
+ * this list falls back to the top level so a dangling parent never hides it.
+ */
+export function buildFeatureTreeIndex(features: readonly Feature[]): FeatureTreeIndex {
+  const featureIds = new Set(features.map((f) => f.id));
+  const childrenByParent = new Map<string, Feature[]>();
+  const membersByGroup = new Map<string, Feature[]>();
+  const topFeatures: Feature[] = [];
+  for (const f of features) {
+    const parentId = f.parentFeatureId ?? null;
+    const nested = Boolean(parentId && featureIds.has(parentId));
+    if (nested) {
+      const siblings = childrenByParent.get(parentId!) ?? [];
+      siblings.push(f);
+      childrenByParent.set(parentId!, siblings);
+    }
+    if (f.parentGroupId) {
+      const members = membersByGroup.get(f.parentGroupId) ?? [];
+      members.push(f);
+      membersByGroup.set(f.parentGroupId, members);
+    } else if (!nested) {
+      topFeatures.push(f);
+    }
+  }
+  for (const members of membersByGroup.values()) {
+    members.sort((l, r) => (l.orderIndex ?? 0) - (r.orderIndex ?? 0) || l.createdAt.localeCompare(r.createdAt));
+  }
+  return { childrenByParent, membersByGroup, topFeatures };
+}
+
+/** The tree index, rebuilt only when the feature list itself changes. */
+export function useFeatureTreeIndex(features: readonly Feature[]): FeatureTreeIndex {
+  return useMemo(() => buildFeatureTreeIndex(features), [features]);
+}
+
 export const ExplorerRevealContext = createContext<{
   nonce: number; repoId: string | null; featureIds: string[]; groupIds: string[]; target: string;
 } | null>(null);

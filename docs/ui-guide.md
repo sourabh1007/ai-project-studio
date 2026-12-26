@@ -30,7 +30,8 @@ keep the UI responsive. User-facing how-tos live in the
 
 `type View = 'workspace' | 'planner' | 'skills' | 'mcp' | 'automations' | 'usage' | 'agents' | 'settings'`.
 The activity dock selects the view; the choice persists (`cw-active-view`),
-and Ctrl+Tab / Ctrl+Shift+Tab cycle `VIEW_ORDER`.
+and Ctrl+Tab / Ctrl+Shift+Tab cycle `VIEW_ORDER`. In the desktop app
+Ctrl/Cmd + = / - / 0 zoom the whole UI (see [Accessibility](#accessibility)).
 
 | View | Component | Notes |
 | --- | --- | --- |
@@ -53,13 +54,20 @@ Shell rules:
   navigation. Add new top-level views to `VIEWS` the same way.
 - **Keep-alive.** Workspace stays mounted after its first visit; the last
   `KEEP_ALIVE_VIEWS` (3) other views stay mounted but `hidden`. Each view is
-  wrapped in `PageVisibility.Provider`; `useAsync` pauses hidden readers and
-  revalidates on return without clearing loaded rows.
+  wrapped in `PageVisibility.Provider` (the view-activity context);
+  `useAsync` pauses hidden readers and revalidates on return without clearing
+  loaded rows, and `useVisibleInterval` pollers stop until the view is shown.
 - **Page snapshots** (`PageCacheProvider`, scoped to the API client) are
   memory-only, max 64 entries, valid for 60 s. They render cached data while a
   fresh request revalidates; never treat them as a source of truth.
-- **Error isolation.** `ErrorBoundary` offers **Reload app** when a lazy chunk
-  fails (development rebuilds keep previous hashed assets: `build.emptyOutDir: false`).
+- **Error isolation.** Each mounted view (and each agent tab, in the workspace
+  and in popouts) renders inside `ViewErrorBoundary`
+  (`components/view-error-boundary.tsx`): a render crash shows **This view hit
+  an error** with **Reload view** (remounts the view) and **Copy details**, and
+  raises an error notification through `notify()`; the shell and other views
+  keep working. A failed lazy chunk offers **Reload app** instead (development
+  rebuilds keep previous hashed assets: `build.emptyOutDir: false`). The root
+  `ErrorBoundary` in `main.tsx` remains the last resort.
 - **Notices** float over the active view (`.ide-notices`): connection banner,
   update banner, operation notices, **Feature deletions** status, Agency update
   popup (Agency only), and **Return to monitoring** when a monitoring surface
@@ -82,10 +90,15 @@ Shell rules:
 | AI model + metasession health dot | `features/status-bar/meta-model-status.tsx`, `hooks/use-metasession-health.ts` (one app-wide 15 s poll) |
 | Plan usage | `components/plan-usage-indicator.tsx`, `hooks/use-plan-usage.ts` |
 | IDE AI credits | `IdeUsageStatus` in `App.tsx` → `hooks/use-ide-usage.ts` (persisted totals refreshed on live signals) |
+| Notifications bell + unread badge | `features/notifications/notifications-host.tsx` → `notification-center.tsx` |
 | Theme mode | `hooks/use-theme.ts` |
 
 Global activity/error text lives only in the status bar; there is no mounted
-top loading strip.
+top loading strip. The bar is 22px tall on a neutral background
+(`--statusbar-bg`/`--statusbar-fg`, never the accent) with 12px items. The
+busy indicator (`ActivityStatus`) is debounced: it appears only after work has
+been pending for 300ms and, once shown, stays at least 600ms, so fast requests
+never flicker it on and off.
 
 ### Monitoring host
 
@@ -133,7 +146,7 @@ Attachable feature agents are described in [agents.md](agents.md). UI side:
   page (`features/review-board-page/`, `features/new-task-page/`,
   `features/bug-bash-page/`) from the injected `ctx` only.
 - `workspace-view.tsx` and `tab-popout.tsx` render `kind: 'agent'` tabs inside
-  `ErrorBoundary` + `Suspense`; an unregistered id shows **Unknown agent**.
+  `ViewErrorBoundary` + `Suspense`; an unregistered id shows **Unknown agent**.
 
 Rules: an agent module never imports app globals; it receives everything via
 `ctx`. Adding an agent = new `agents/<id>/` folder + one entry in
@@ -164,10 +177,20 @@ has frozen the UI (reads timing out behind held sockets).
    in `LONG_REQUEST_METHODS` (AI turns, NDJSON streams, review/new-task/bug-bash
    runs, settings search, prompt improvement) with `inLongRequestLane`, limited
    to `MAX_PARALLEL_META_TURNS` (= 6 − 3 reserved = 3, `lib/meta-concurrency.ts`).
-   Any new long-lived client method must be added to that list. AI fan-out width
+   Any new long-lived client method must be added to that list. Passive
+   reattach/watch streams stay in this lane too (each holds a socket of the
+   6-per-origin budget); streams take `StreamHooks` so idle watchdogs start at
+   `onSent`, never while queued. AI fan-out width
    uses `metaConcurrency(status)` (live warm sessions − 1, capped by the lane).
-4. **Plain GETs go through the read lane.** At most `MAX_PARALLEL_READS` (3)
-   GETs are sent at once; the rest wait in the client lane. The GET timeout
+4. **Plain GETs go through the read lanes.** At most `MAX_PARALLEL_READS` (3)
+   interactive GETs are sent at once; the rest wait in the client lane. Slow
+   status/inspection reads (`isSlowRead` / `SLOW_READ_PATHS` in `lib/api.ts`:
+   provider bootstrap and Agency status (await CLI discovery), system health,
+   GitHub/Azure DevOps auth status, MCP server status/tools, a session's
+   working changes and PR preview (git), metasession usage and repo insights)
+   use a separate slow lane of `MAX_PARALLEL_SLOW_READS` (2), so a burst of them
+   never queues ahead of interactive reads. Add a new slow endpoint to
+   `SLOW_READ_PATHS`. The GET timeout
    (default 20 s, `getTimeoutMs`) **starts at dispatch**, not while queued, so
    it measures the backend. A timed-out plain GET is retried once. Writes are
    not queued in this lane and have no generic timeout.
@@ -175,10 +198,17 @@ has frozen the UI (reads timing out behind held sockets).
    in-flight promise. **Any non-GET request clears the shared map**, so reads
    issued after a write always fetch fresh data. Don't add client-side caches
    that bypass this rule.
-6. **Poll with `startVisibleInterval`.** `lib/visible-interval.ts` skips ticks
-   while the window is hidden and runs once on return if a tick was missed.
-   Use it for every backend poll instead of a raw `setInterval`
-   (`setInterval` is fine for local clocks/animations).
+6. **Poll with `useVisibleInterval`.** `hooks/use-visible-interval.ts` stops a
+   poller while the window is hidden **or** its kept-alive view is hidden
+   (`PageVisibility`, provided per mounted view by `App.tsx`) and, on re-show,
+   ticks once immediately if the last tick is older than the interval. Outside
+   a view (status bar, global hosts) it behaves like `startVisibleInterval`
+   (`lib/visible-interval.ts`, window visibility only), which non-React code
+   may still use. Use them for every backend poll instead of a raw `setInterval`
+   (`setInterval` is fine for local clocks/animations). Every interval — and
+   any server-provided or configured `pollMs` — is clamped to at least 1 s with
+   `clampPollMs` (`lib/poll-interval.ts`); a missing `pollMs` falls back to the
+   caller's default instead of a 0 ms loop.
 7. **Share the provider bootstrap.** Call `loadProviderBootstrap(api)` or
    `useProviderBootstrap()` (`hooks/use-provider-bootstrap.ts`), never
    `api.getProviderBootstrap()` directly. Concurrent callers share one request;
@@ -282,7 +312,12 @@ console requests it via `ide_open_session_changes` — see
 - **Usage badges** come from one workspace snapshot. Measured zero is `0`,
   partial is `>=`, unknown is `n/a` — never show unknown as zero.
 - **Feature deletion** queues bounded background work; success closes the
-  feature's descendant tabs and cancels its queued reviews.
+  feature's descendant tabs and cancels its queued reviews. Each row selects
+  only its own job (`useFeatureDeletionJob`), so another feature's deletion
+  progress does not re-render it.
+- **Tree derivation** is memoized: the Explorer keeps stable per-repository
+  feature lists, and `useFeatureTreeIndex` (`feature-tree.tsx`) rebuilds the
+  parent/folder/top-level index only when that list changes.
 - **PR imports**: the picker hands checkout to a background queue and closes.
   Concurrent imports of the same PR join one backend operation; a lost progress
   connection is *unconfirmed* and **Check again** reconciles instead of
@@ -380,7 +415,7 @@ Mutations are never auto-retried. See [MCP servers](features/mcp-servers.md).
 
 Categories: **Search**, **AI & tools** (Tools & CLIs, Prompts & Commands,
 Metasession, Console control), **Workspace** (Workspace context, including Teams),
-**Appearance**, **Privacy & network** (Network), **System** (System health,
+**Appearance**, **Notifications**, **Privacy & network** (Network), **System** (System health,
 Background jobs), **Advanced** (Configuration — schema-driven module config).
 
 - Schema editors keep dirty namespace drafts across navigation
@@ -401,13 +436,27 @@ Background jobs), **Advanced** (Configuration — schema-driven module config).
   scrolled up), and a prompt box (Ctrl+Enter) that runs a turn on that idle
   session via `api.promptMetaSession` (long-request lane). Status polls every
   1 s while any IDE or agent session is busy.
-- **System**: `health-section.tsx`, `worktrees-section.tsx` (polls every 3 s
-  via `startVisibleInterval`; removals run independently),
+- **System**: `health-section.tsx` (one shared health check per API client:
+  concurrent consumers share the in-flight check and reuse a result younger
+  than 5 s; liveness/system-health timings come from the snapshot's own reads
+  and the other endpoint pings run one at a time, so a refresh sends at most 2
+  requests at once; polls every 15 s via `useVisibleInterval`),
+  `worktrees-section.tsx` (polls every 3 s via `useVisibleInterval`; removals
+  run independently),
   `background-jobs-section.tsx`, `diagnostics-section.tsx`,
   `retained-text-section.tsx`, `retained-images-section.tsx`,
   `features/updates/software-update-section.tsx`.
 - **Workspace → Teams** (`teams-section.tsx`, `lib/saved-teams.ts`): local
   saved teams (≤ 30 teams, ≤ 200 members) used by Open Pull Request → Team.
+- **Notifications** (`features/notifications/notification-settings.tsx`):
+  desktop notifications on/off, only while the app is in the background
+  (default on), per-category in-app toasts and desktop notifications (System is
+  desktop-off by default), quiet hours (local start/end, may wrap midnight; no
+  desktop notifications or taskbar flashing, still recorded), unread badge and
+  taskbar flash/dock bounce toggles, **Send test notification** (ignores the
+  category and background-only toggles and reports where it went) and
+  **Reset to defaults**. Saved immediately to localStorage
+  (`studio.notifications.prefs`, versioned and validated).
 
 ### Accounts and CLI selection
 
@@ -429,30 +478,205 @@ Background jobs), **Advanced** (Configuration — schema-driven module config).
 
 ## Notifications, motion and styling
 
-- **Toasts:** call `notify({ kind, title, message?, action?, critical? })`
-  from `lib/toasts.ts`; rendered by `components/toaster.tsx`. Durations:
-  success 3 s, info 4 s, warning/error 10 s; critical or actionable toasts stay
-  until dismissed. At most 4 visible (`MAX_VISIBLE_TOASTS`), identical toasts
-  merge, placement is bottom-right or top-right (`lib/ui-preferences.ts`).
-  Use toasts for user-initiated failures (HTTP 5xx), clipboard errors and
-  background completions — reads and validation errors stay inline/status bar.
-- **Motion:** tokens in `styles/design-tokens.css`, interaction layer in
-  `styles/motion.css` (loaded after `app.css`). Animate only opacity and
-  transform. OS reduced motion and the app's Reduced/Off settings disable
-  decorative motion; loading indicators keep a calm rotation unless Motion is
-  Off (`hooks/use-motion.ts`).
+- **Notifications:** call `notify(input)` from `lib/toasts.ts`. Every call
+  is recorded in the notification centre (`lib/notification-center.ts`) and
+  routed by `routeNotification` (`lib/notification-preferences.ts`):
+  - **Severity** (`severity`, otherwise inferred): `critical` (`critical: true`)
+    shows a toast that stays until handled, ignoring category toggles;
+    `actionable` (an `action`/`target`, or any error/warning) shows a
+    toast; `info` stays in the centre unless the caller passes `toast: true`
+    (used for user-initiated confirmations such as **Repository added**).
+  - **Category** (`category`): `errors` (default for errors), `ai`,
+    `updates`, `meetings`, `system` (default otherwise). Per-category
+    toggles decide in-app toasts and desktop notifications.
+  - **Actions:** `target` is serializable (`view` + optional `section`,
+    `agent` tab, `session` console) and survives reloads and OS
+    notification clicks; `action.onSelect` is runtime-only. `source` names
+    the origin ("Review Board · PR #12").
+  - **Grouping:** the same `key` and kind within 2 minutes merge into one entry
+    (`count`); `groupTitle(count)` names the group ("3 reviews finished").
+    `record: false` skips the centre and routing (transient progress toasts).
+  - **Desktop:** `actionable`/`critical` notifications (and `info` with
+    `attention`) can become native OS notifications; `critical` or
+    `attention: true` flash the taskbar / bounce the dock — see
+    *Desktop integration*.
+- **Toasts** (`components/toaster.tsx`) are a preview of the centre.
+  Durations: success 3 s, info 4 s, warning/error 10 s; critical toasts and
+  `durationMs: null` stay until dismissed. At most 4 visible
+  (`MAX_VISIBLE_TOASTS`), identical keys merge, placement is bottom-right or
+  top-right (`lib/ui-preferences.ts`). Errors/warnings announce assertively
+  (`role="alert"`), others politely; centre-only entries are announced
+  politely by the centre's hidden `role="status"` region.
+- **Notification centre** (`features/notifications/`): a bell in the status
+  bar with an unread badge (`NotificationsHost` in `App.tsx`) opens a panel
+  with the last 100 entries (newest first): kind icon, title, message, relative
+  time, category, source and a one-click action; filters (All, Errors, AI work,
+  Updates, Meetings, System); mark all read, clear (all or the filtered
+  category) and per-item dismiss. **Ctrl/Cmd+Shift+N** (shortcuts sheet and
+  **Open Notifications** palette command) toggles it; Escape or an outside
+  click closes it; focus is trapped and returns to the bell. History persists
+  in localStorage (`studio.notifications.history`, version 1, every entry
+  validated on read) and follows other app windows via `storage` events.
+- **Wired events** (transitions only, never routine polls):
+  Review Board pass finished/failed (`review-board-run-store.ts`, grouped);
+  New Task plan ready, implementation finished/failed and Bug Bash scenarios
+  ready, run finished/failed (`use-agent-run-notifications.ts`, while the
+  agent tab is mounted); a console entering `awaiting-input` while the app or
+  its tab is not visible (`terminal-view.tsx`, flashes the taskbar); meeting
+  sync import finished/new meetings/failure (`planner-meetings.tsx`, while
+  the Meetings tab polls); update available after a check, downloaded or failed
+  (`update-banner.tsx`); backend connection lost/restored
+  (`NotificationsHost`); metasessions needing action (critical), recovered,
+  degraded and recovered from degraded (`use-metasession-health.ts`). Event
+  mappings are pure functions in `features/notifications/notification-events.ts`.
+- **Deep links:** `requestViewSection(view, section)`
+  (`hooks/use-view-section.ts`) opens a Settings tab or the Task Tracker's
+  Meetings tab, even before the view mounts.
+- **Motion:** see [Design system](#design-system) below.
 - **Appearance:** IDE color schemes via `data-palette`, interface/code/terminal
   fonts (bundled in `styles/fonts.css`), console schemes
   (`lib/terminal-schemes.ts`). In the desktop app appearance is persisted to
-  `appearance.json` in Electron user data via `lib/desktop-bridge.ts`
-  (`getAppearance`/`saveAppearance`); browser-only use keeps origin storage.
+  `appearance.json` in Electron user data via `lib/desktop-bridge.ts`.
+  `getAppearance` is synchronous but IPC-free: the main process passes the saved
+  snapshot to each window as a `--cw-appearance=` launch argument (a reload
+  reuses the tab's `sessionStorage` copy), so `index.html` paints the right
+  theme with no flash; the first read then refreshes asynchronously and replays
+  changes through `onAppearanceChanged`. `saveAppearance` returns a promise:
+  the value applies at once, and the main process writes `appearance.json` /
+  `theme.json` with debounced, atomic (`fs.promises` temp file + rename)
+  writes, flushing a pending write on `will-quit`. Browser-only use keeps
+  origin storage.
 - **Styling rules:** use CSS variables from `design-tokens.css` — don't
   hardcode colors or reference undefined variables (`styles/css-guard.test.ts`
   and `css-contrast.test.ts` enforce this). Reuse shared components/classes
   instead of restyling per feature.
-- **Accessibility:** dialogs trap focus and restore it only to a still-valid
-  owner (`lib/focus-ownership.ts`); tooltips appear on focus and dismiss with
-  Escape; resize handles (`components/pane-resizer.tsx`) are keyboard operable.
+- **Accessibility:** see [Accessibility](#accessibility) below.
+
+## Design system
+
+All tokens live in `styles/design-tokens.css`; `lib/ui-preferences.ts`
+(`deriveCssVariables`) rewrites the type, spacing, radius, control-height and
+motion tokens from the Appearance preferences at runtime.
+
+- **Type scale:** 11/12/13/14/16/20/24px — `--fs-micro` 11 (badges, counts,
+  `kbd`, eyebrows only; semibold), `--fs-meta`/`--fs-secondary` 12,
+  `--fs-body` **13**, `--fs-card-title` 14, `--fs-section` 16,
+  `--fs-page-title` 20, `--fs-display` 24. Text size scales the ramp in whole
+  pixels and keeps the 12px/11px floors. Weights are 400/500/600 only
+  (`--weight-bold` aliases semibold). Feature CSS uses these tokens, never
+  literal `px`/`rem` sizes.
+- **Spacing:** integer scale 4/8/12/16/24/32/48 (`--space-1`…`--space-7`).
+- **Density** (Settings ▸ Appearance): **Comfortable** (default: 32px controls,
+  `--control-height-sm` 28px) or **Compact** (28px/24px controls; each spacing
+  step drops to the next smaller value of the same scale, never fractional).
+  The choice is also reflected as `data-density` on `<html>`. Preferences saved
+  before layout revision 2 (`layoutVersion`) migrate once: the old defaults
+  (Compact density, Sharp radius) and the removed Cozy density become
+  Comfortable/Soft; any other stored choice (e.g. Round) is kept.
+- **Radii:** 6/8/12/999 (`--radius-sm/md/lg/pill`, Corner radius **Soft**,
+  the default); Sharp and Round rescale sm/md/lg. Overlays use `--radius-lg`.
+- **Elevation:** cards are flat (`--surface`, hairline border) and lift with
+  `--elev-1`; popovers and hovered rows use `--elev-2`, dialogs `--elev-3`.
+- **Colour:** both themes meet WCAG AA (text 4.5:1, large text/UI 3:1).
+  Accent-hued text uses `--accent-text` (light `#1d4ed8`, dark `#93c5fd` for
+  the blue preset; other accents derive it in `lib/accent.ts` so it stays AA on
+  a 14% accent tint). Status text uses `--success-text`, `--warning-text`,
+  `--danger-text`; fills carry `--on-fill`/`--on-danger`. Control boundaries
+  (inputs, selects, secondary buttons) use `--border-control` (3:1);
+  decorative dividers keep `--border`. Disabled controls use `--text-disabled`
+  on `--surface-strong` instead of opacity. Charts, graphs and kind badges use
+  the colour-blind-safe `--chart-1`…`--chart-6` (blue, amber, green, violet,
+  sky, rose; brighter variants in dark); Task Tracker kinds use `--kind-*`.
+  IDE colour schemes derive the readable tokens from their own colours.
+  `styles/css-contrast.test.ts` measures every token pair for every theme,
+  appearance and scheme (set `CSS_RATIOS_OUT=<file>` to export the table).
+- **Page template:** dashboard-type views (Usage, Settings, Skills, MCP,
+  Monitors, Agents, Task Tracker) render in `.settings-pane`: a page header
+  (`h1` + description + actions, `.page-header-bar`) outside cards, then
+  content centred at `--page-max-width` (1200px). The workspace stays
+  full-bleed. Settings uses a left vertical category list. KPI rows use
+  `repeat(auto-fit, minmax(…))`. Empty states show an icon, a one-line
+  explanation and a primary action (`EmptyState`).
+- **Motion:** scale `--motion-1`…`--motion-6` = 80/120/160/200/240/320ms;
+  easings `--ease-standard` `cubic-bezier(.2,0,0,1)`, `--ease-enter`
+  `cubic-bezier(.16,1,.3,1)`, `--ease-exit` `cubic-bezier(.4,0,1,1)` (no
+  overshoot; `--ease-out/-smooth/-spring` are aliases). Named roles
+  (`--motion-modal-enter`, `--motion-tooltip`, …) sit on the scale and stay
+  literal so `useAnimatedPresence` can read them. The interaction layer is
+  `styles/motion.css` (loaded after `app.css`). Animate only opacity and
+  transform: the sidebar and history pane snap their widths, progress fills
+  use `progressFill()` (`lib/progress.ts`, `transform: scaleX`), the Settings
+  tab indicator glides with `transform`, and tree children reveal with a
+  160ms opacity/translate (`hooks/use-just-expanded.ts`). Dashboard entrances
+  (≤240ms, short stagger) play only while a view is on its first load
+  (`.view-transition.is-fresh`, 1.5s after first show in `App.tsx`);
+  keep-alive re-shows and data refreshes never replay them. Decorative glows
+  and pulses run a finite number of times; only true live indicators loop,
+  and stop under reduced motion. Full-window scrims are solid
+  (`--backdrop-dim`), never `backdrop-filter`. Theme switches cross-fade
+  (`lib/theme-transition.ts`: View Transitions API under full motion, a short
+  colour fade otherwise, instant with Motion Off). **Reduced motion** (OS
+  setting or the app's Reduced) keeps fades only, capped at 120ms (exits
+  included, via `useAnimatedPresence`/`playExitGhost`); **Off** removes all
+  motion. Loading indicators keep a calm rotation unless Motion is Off
+  (`hooks/use-motion.ts`).
+- **Usage first load:** a skeleton reserves the KPI row and period chart at
+  their final size, so arriving data causes no layout shift (CLS ≈ 0.003,
+  previously 0.37).
+
+## Accessibility
+
+- **Text size.** Body text is **13px**; readable text is at least **12px**. Use the type tokens in
+  `styles/design-tokens.css` (`--fs-page-title` … `--fs-body`,
+  `--fs-secondary`, `--fs-meta` = 12px) instead of literal `px`/`rem`
+  sizes. `--fs-micro` (11px) is only for true micro-labels — badges, pills,
+  counts, `kbd` hints and uppercase eyebrow labels — and those rules use
+  semibold weight. `<small>` never drops below `--fs-meta`. Settings ▸
+  Appearance ▸ **Text size** scales the ramp (`deriveCssVariables` in
+  `lib/ui-preferences.ts`) but keeps the 12px/11px floors.
+- **UI zoom.** Settings ▸ Appearance ▸ **UI zoom** (90–150% in 10% steps,
+  default 100%) is the `uiZoom` UI preference, validated by
+  `normalizeUiPreferences` and persisted with the other appearance
+  preferences. `useApplyUiPreferences` applies it as native Electron page
+  zoom through `window.desktop.setZoomFactor` (preload `webFrame`), so
+  `px`-based CSS, charts and the terminal scale together without per-rule
+  changes. **Ctrl/Cmd + =** (or **+**), **Ctrl/Cmd + -** and **Ctrl/Cmd + 0**
+  zoom in/out/reset (`matchZoomShortcut` in `lib/keyboard-shortcuts.ts`,
+  handled first in `App.tsx` and listed in the shortcuts sheet). The desktop
+  **View** menu's Zoom In/Zoom Out/Actual Size send the same commands to the
+  renderer (`ui:zoom`) instead of using Electron zoom roles, so the menu, the
+  keys and the setting never disagree. Outside the desktop shell the setting is
+  disabled and the browser keeps its own zoom keys.
+- **Focus ring.** Every interactive element shows `--focus-outline` (2px
+  solid `--focus-color`, the accent) offset by `--focus-offset` on
+  `:focus-visible` (global rule in `design-tokens.css`, covering buttons,
+  links, form fields, `[tabindex]` and button/tab/treeitem/option/menu roles).
+  Use `box-shadow: var(--focus-ring)` only where an outline would be clipped.
+  Don't add `outline: none` to a focusable element unless the same element (or
+  its wrapper via `:has(:focus-visible)`) draws an equivalent ring. The status
+  bar's focus ring uses the bar's own foreground colour.
+- **Dialogs.** `Modal`/`ConfirmDialog`, the command palette, shortcuts sheet
+  and Network Activity Center trap Tab and restore focus only to a still-valid
+  opener (`attachDialogFocusOwnership` in `lib/focus-ownership.ts`).
+  Tooltips appear on focus and dismiss with Escape; resize handles
+  (`components/pane-resizer.tsx`) are keyboard operable.
+- **Landmarks.** The first tab stop is a **Skip to main content** link that
+  focuses `<main id="main-content">` (labelled with the current view). The
+  activity dock is `nav` **Primary**, the Explorer panel is a complementary
+  region **Explorer**, and the status bar is a `footer` labelled **Status
+  bar**. Each view has exactly one `h1` (visually hidden where the design has
+  no visible page title); don't nest another `main` inside a view. Navigating
+  to another view moves focus to its `h1` (`app/view-focus.ts`: the heading
+  gets `tabindex="-1"` and the `view-heading` class, which shows no ring for
+  this programmatic focus), unless the view already focused something itself
+  or a dialog is open; a view without a heading falls back to `main`. Dock
+  tooltips open to the right of the icons.
+- **Live regions.** Announce state changes, not streams: use `role="status"`
+  (polite) for progress and status summaries and `role="alert"` for errors
+  (`ErrorText`). Never put a live region on rapidly streaming text — the
+  metasession console output is `role="log" aria-live="off"` and its status
+  line announces instead. Progress bars pair with a `role="status"` summary
+  (Review Board "Reviewing N of M perspectives", analysis stage headline).
 
 ## Desktop integration
 
@@ -467,7 +691,12 @@ side. When a hung backend blocks that, **Force restart**
 shows the confirmation) is offered in Settings ▸ System & health (danger
 button, also in the embedded card), on the connection banner while the backend
 is down or stopped, and as the **Force Restart App** palette command — all
-hidden outside the desktop shell. See [development.md](development.md) and
+hidden outside the desktop shell. Notifications use
+`window.desktop.notifications` through `lib/notification-os.ts`: native
+notifications while the window is unfocused/minimized (per settings), clicking
+one restores the window and opens the entry's target (or the centre); the
+unread count becomes the dock/taskbar badge; update downloads drive the taskbar
+progress bar. All of it is a no-op in a browser. See [development.md](development.md) and
 [desktop-regression.md](desktop-regression.md).
 
 ## Testing

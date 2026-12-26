@@ -69,6 +69,7 @@ function memoryRepo(seed: PrReview[]): PrReviewRepo & { rows: Map<string, PrRevi
     rows,
     get: (id) => rows.get(id) ?? null,
     listAll: () => [...rows.values()],
+    listReviewBoardPending: () => [],
     findFeatureByPull: () => null,
     save: (r) => {
       rows.set(r.featureId, r);
@@ -90,7 +91,12 @@ describe('pr-review-reconciler', () => {
         businessRequirements: '', evidence: '', warnings: [] }, headSha: null,
       graphGeneratedAt: current.changeGraph.generatedAt, startedAt: NOW, failures: {} };
     const repo = memoryRepo([current]);
-    expect(createPrReviewReconciler({ reviews: repo, clock: fixedClock(NOW) }).reconcileOrphans()).toBe(1);
+    const interrupted: string[] = [];
+    expect(createPrReviewReconciler({ reviews: repo, clock: fixedClock(NOW),
+      onRunInterrupted: (featureId) => interrupted.push(featureId) }).reconcileOrphans()).toBe(1);
+    expect(interrupted).toEqual(['f1']);
+    const again = memoryRepo([{ ...current }]);
+    expect(createPrReviewReconciler({ reviews: again, clock: fixedClock(NOW) }).reconcileOrphans()).toBe(1);
     expect(repo.get('f1')).toMatchObject({ reviewBoardPending: false,
       reviewBoardRun: { status: 'interrupted', finishedAt: NOW } });
   });

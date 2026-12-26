@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../app/api-context.js';
+import { useVisibleInterval } from './use-visible-interval.js';
 import type { UsageSummary } from '../lib/types.js';
 
 const REFRESH_MS = 1_000;
@@ -11,6 +12,7 @@ export function useUsageSummary(revision: string | number) {
   const latestRevision = useRef(revision);
   latestRevision.current = revision;
   const refresh = useRef<(() => void) | null>(null);
+  const poll = useRef<(() => void) | null>(null);
   const [data, setData] = useState<UsageSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,19 +57,20 @@ export function useUsageSummary(revision: string | number) {
     const visible = () => {
       if (document.visibilityState !== 'hidden') retry();
     };
-    const timer = setInterval(() => { void load(); }, REFRESH_MS);
+    poll.current = () => { void load(); };
     document.addEventListener('visibilitychange', visible);
     window.addEventListener('online', retry);
     void load();
     return () => {
       disposed = true;
       controller?.abort();
-      clearInterval(timer);
       document.removeEventListener('visibilitychange', visible);
       window.removeEventListener('online', retry);
       refresh.current = null;
     };
   }, [api]);
+  // Paused while the Explorer's view is hidden; re-show catches up a missed revision.
+  useVisibleInterval(() => poll.current!(), REFRESH_MS);
 
   return { data, error, loading, retry: () => refresh.current?.() };
 }

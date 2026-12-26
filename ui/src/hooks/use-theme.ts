@@ -8,6 +8,7 @@ import {
   type ThemeMode,
 } from '../lib/theme.js';
 import { desktopBridge } from '../lib/desktop-bridge.js';
+import { applyThemeWithTransition } from '../lib/theme-transition.js';
 import { readAppearance, writeAppearance, useAppearanceRevision } from './appearance-storage.js';
 
 export type { ThemeMode, ResolvedTheme } from '../lib/theme.js';
@@ -57,7 +58,7 @@ export function useTheme(): {
   );
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
+    applyThemeWithTransition(document.documentElement, theme);
     desktopBridge()?.setTheme?.(theme);
   }, [mode, theme]);
 

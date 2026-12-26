@@ -45,7 +45,7 @@ export function MetasessionConsole({
   const ready = info.state === 'idle' && !info.retiring;
   const canSend = ready && !sending && draft.trim().length > 0;
 
-  const streamed = `${live?.activity?.length ?? 0}:${live?.response.length ?? 0}:${exchange?.reply?.length ?? 0}`;
+  const streamed = `${live?.activity?.length ?? 0}:${live?.responseChars ?? live?.response.length ?? 0}:${exchange?.reply?.length ?? 0}`;
   useLayoutEffect(() => {
     const screen = screenRef.current;
     if (screen && followRef.current) screen.scrollTop = screen.scrollHeight;
@@ -76,6 +76,9 @@ export function MetasessionConsole({
   const status = live
     ? `Running · ${formatDuration(Math.max(0, now - live.startedAt))}`
     : info.retiring ? 'Retiring' : IDLE_STATUS[info.state];
+  // The server sends a bounded prompt preview and reply tail with their full lengths.
+  const promptChars = live?.promptChars ?? live?.prompt.length ?? 0;
+  const responseChars = live?.responseChars ?? live?.response.length ?? 0;
 
   return (
     <section className="metasession-console" aria-label="Metasession console">
@@ -88,6 +91,7 @@ export function MetasessionConsole({
         ref={screenRef}
         className="metasession-console-screen"
         role="log"
+        aria-live="off"
         aria-label="Console output"
         onScroll={(event) => {
           const el = event.currentTarget;
@@ -101,7 +105,12 @@ export function MetasessionConsole({
               {live.label ?? purposeLabel(live.purpose)}
             </div>
             <details className="metasession-console-prompt">
-              <summary>Prompt sent ({live.prompt.length.toLocaleString()} chars)</summary>
+              <summary>Prompt sent ({promptChars.toLocaleString()} chars)</summary>
+              {promptChars > live.prompt.length && (
+                <p className="metasession-console-empty">
+                  Showing the first {live.prompt.length.toLocaleString()} characters.
+                </p>
+              )}
               <pre>{live.prompt}</pre>
             </details>
             {(live.activity ?? []).map((line, index) => (
@@ -112,7 +121,14 @@ export function MetasessionConsole({
                 <Spinner /> Waiting for the assistant to respond…
               </p>
             ) : (
-              <pre className="metasession-console-reply">{live.response}</pre>
+              <>
+                {responseChars > live.response.length && (
+                  <p className="metasession-console-empty">
+                    Showing the last {live.response.length.toLocaleString()} of {responseChars.toLocaleString()} characters.
+                  </p>
+                )}
+                <pre className="metasession-console-reply">{live.response}</pre>
+              </>
             )}
           </>
         ) : exchange ? (

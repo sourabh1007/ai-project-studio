@@ -47,10 +47,7 @@ export function useAnimatedPresence(
       return;
     }
     if (!retained) return;
-    const raw = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-    // Production CSS optimizers can rewrite milliseconds to fractional seconds.
-    const duration = motion === 'full'
-      ? (Number.parseFloat(raw) || 0) * (raw.endsWith('ms') ? 1 : 1000) : 0;
+    const duration = exitDurationMs(token, motion);
     const finish = () => {
       setRetained(false);
       callback.current?.();
@@ -71,17 +68,26 @@ function motionDurationMs(token: MotionExitToken): number {
   return (Number.parseFloat(raw) || 0) * (raw.endsWith('ms') ? 1 : 1000);
 }
 
+/** Reduced motion keeps exits as short fades (at most 120ms); Off removes them. */
+export const REDUCED_MOTION_MAX_MS = 120;
+
+function exitDurationMs(token: MotionExitToken, motion: Motion): number {
+  if (motion === 'off') return 0;
+  const duration = motionDurationMs(token);
+  return motion === 'reduced' ? Math.min(duration, REDUCED_MOTION_MAX_MS) : duration;
+}
+
 /**
  * Plays a surface's exit after React has already unmounted it: an inert,
  * non-interactive snapshot replaces it, transitions to `.is-exiting`, then
  * removes itself. Lets every dialog animate out even when its caller closes it
- * by unmounting. Skipped without full motion and for live media (iframes and
- * video would reload in a clone).
+ * by unmounting. Reduced motion plays a short fade; skipped with motion Off and
+ * for live media (iframes and video would reload in a clone).
  */
 export function playExitGhost(node: HTMLElement | null, token: MotionExitToken, motion: Motion): void {
-  if (!node?.isConnected || motion !== 'full' ||
+  if (!node?.isConnected || motion === 'off' ||
     node.querySelector('iframe, video, webview')) return;
-  const duration = motionDurationMs(token);
+  const duration = exitDurationMs(token, motion);
   if (duration <= 0) return;
   const ghost = node.cloneNode(true) as HTMLElement;
   ghost.setAttribute('aria-hidden', 'true');

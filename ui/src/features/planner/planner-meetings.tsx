@@ -5,11 +5,13 @@ import {
   ActivityIcon, AiIcon, CalendarIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CommentIcon, InfoIcon, RefreshIcon, TagIcon,
 } from '../../components/icons.js';
 import { Kpi, TrendChart, UsageBarRow, UsageSection, UsageStackedColumns } from '../usage/usage-charts.js';
-import { startVisibleInterval } from '../../lib/visible-interval.js';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { todayIso } from '../../lib/planner-dates.js';
 import { formatMinutes, formatTalk, measureTitle, meetingTime, meetingWindow, type MeetingPeriod } from '../../lib/meetings.js';
 import type { MeetingHighlight, MeetingMeasure, MeetingStats, MeetingView, MeetingsStatus } from '../../lib/types.js';
 import './planner-meetings.css';
+import { meetingSyncNotification } from '../notifications/notification-events.js';
+import { useTransitionNotification } from '../notifications/use-transition-notification.js';
 
 const PERIODS: { id: MeetingPeriod; label: string }[] = [{ id: 'week', label: 'Week' }, { id: 'month', label: 'Month' }, { id: 'year', label: 'Year' }];
 const PHASES: Record<MeetingsStatus['phase'], string> = {
@@ -36,10 +38,11 @@ export function PlannerMeetings({ onOpenTask }: { onOpenTask: (date: string) => 
     setStatus(next);
     setStatusError(null);
   }, () => setStatusError('Meeting tracking status is unavailable.')), [api]);
+  useTransitionNotification(status, meetingSyncNotification);
   useEffect(() => { void refreshStatus(); }, [refreshStatus]);
   const syncing = Boolean(status?.enabled && status.available && (status.running || status.importing || status.syncRequested));
   // Poll only while a pass or the import is in progress and the window is visible.
-  useEffect(() => syncing ? startVisibleInterval(() => void refreshStatus(), 5000) : undefined, [syncing, refreshStatus]);
+  useVisibleInterval(() => void refreshStatus(), syncing ? 5000 : null);
 
   const progress = status?.progress;
   // Every progress counter is part of the revision: finished probes add transcripts, talk time and topics
@@ -219,14 +222,14 @@ function MeetingKpis({ stats }: { stats: MeetingStats }) {
     <section className="dash-kpis usage-kpis meetings-kpis" aria-label="Meeting totals">
       <Kpi value={total(totals.attendedMinutes) / 60} format={hours} label="Hours attended" accent="var(--accent)"
         detail={splitDetail(totals.attendedMinutes, formatMinutes)} trend={trend((bucket) => total(bucket.attendedMinutes))} />
-      <Kpi value={totals.meetingsAttended} format={count} label="Meetings attended" accent="#0ea5e9"
+      <Kpi value={totals.meetingsAttended} format={count} label="Meetings attended" accent="var(--chart-5)"
         detail={`${totals.meetingsUnknown} invited, unconfirmed`} trend={trend((bucket) => bucket.meetings)} />
-      <Kpi value={total(totals.talkSeconds)} format={(value) => formatTalk(value!)} label="Talk time" accent="#22c55e"
+      <Kpi value={total(totals.talkSeconds)} format={(value) => formatTalk(value!)} label="Talk time" accent="var(--chart-3)"
         detail={splitDetail(totals.talkSeconds, formatTalk)} trend={trend((bucket) => total(bucket.talkSeconds))} />
       <Kpi value={totals.talkShare === null ? null : totals.talkShare * 100} format={(value) => value === null ? '—' : `${Math.round(value)}%`}
-        label="Talk share" accent="#f59e0b"
+        label="Talk share" accent="var(--chart-2)"
         detail={totals.talkShareMeetings ? `Measured in ${totals.talkShareMeetings} transcripts` : 'Needs a transcript'} />
-      <Kpi value={totals.meetingsOrganized} format={count} label="Meetings organized" accent="#8b5cf6" detail="Attended, as organizer" />
+      <Kpi value={totals.meetingsOrganized} format={count} label="Meetings organized" accent="var(--chart-4)" detail="Attended, as organizer" />
     </section>
   );
 }

@@ -9,30 +9,52 @@
   --font-sans: 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Code', 'Consolas', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace;
 
-  /* Desktop typography; explicit appearance preferences can scale this ramp. */
-  --fs-page-title: 18px;
-  --lh-page-title: 24px;
-  --fs-section: 14px;
-  --lh-section: 20px;
-  --fs-card-title: 13px;
-  --lh-card-title: 18px;
-  --fs-body: 12px;
-  --lh-body: 16px;
+  /* Desktop typography; explicit appearance preferences can scale this ramp.
+     Readable text never goes below 12px (--fs-meta is the smallest readable
+     step). --fs-micro (11px) is reserved for true micro-labels — badges,
+     pills, counts, kbd hints and uppercase eyebrow labels — which must also
+     use semibold weight. Use these tokens instead of literal px sizes. */
+  /* Type scale 11/12/13/14/16/20/24 with a 13px body. */
+  --fs-display: 24px;
+  --lh-display: 32px;
+  --fs-page-title: 20px;
+  --lh-page-title: 28px;
+  --fs-section: 16px;
+  --lh-section: 22px;
+  --fs-card-title: 14px;
+  --lh-card-title: 20px;
+  --fs-body: 13px;
+  --lh-body: 18px;
   --fs-secondary: 12px;
   --lh-secondary: 16px;
-  --fs-meta: 11px;
-  --lh-meta: 14px;
+  --fs-meta: 12px;
+  --lh-meta: 16px;
+  --fs-micro: 11px;
+  --lh-micro: 14px;
 
+  /* Three weights only; --weight-bold aliases semibold for legacy rules. */
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
-  --weight-bold: 700;
+  --weight-bold: var(--weight-semibold);
 
-  /* Compact, enterprise-grade radii. */
-  --radius-sm: 3px;
-  --radius-md: 4px;
-  --radius-lg: 4px;
+  /* Radii 6/8/12/999 (the corner-radius preference rescales sm/md/lg). */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
   --radius-pill: 999px;
+
+  /* Elevation: flat cards lift with a soft shadow instead of heavy borders. */
+  --elev-1: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.08);
+  --elev-2: 0 2px 4px rgba(15, 23, 42, 0.06), 0 6px 16px -4px rgba(15, 23, 42, 0.14);
+  --elev-3: 0 4px 8px rgba(15, 23, 42, 0.08), 0 16px 36px -8px rgba(15, 23, 42, 0.22);
+
+  /* Shared page template for dashboard-type views. */
+  --page-max-width: 1200px;
+  /* Toggle-switch thumb: white on every track colour in both themes. */
+  --switch-thumb: #ffffff;
+  --preview-canvas: #ffffff;
+  --page-gutter: var(--space-5);
 
   /* Legacy names used by older feature CSS; they alias canonical tokens so
      theme, appearance and radius preferences still apply to them. */
@@ -42,10 +64,16 @@
   --radius: var(--radius-md);
   --radius-2: var(--radius-md);
 
-  /* Shared keyboard-focus ring for controls whose border cannot carry focus. */
-  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  /* Shared keyboard-focus indicator. Every interactive element shows
+     --focus-outline on :focus-visible (offset by --focus-offset); --focus-ring
+     is the matching box-shadow for controls whose outline would be clipped. */
+  --focus-color: var(--accent);
+  --focus-outline: 2px solid var(--focus-color);
+  --focus-offset: 2px;
+  --focus-ring: 0 0 0 2px var(--focus-color);
 
-  /* 8px spacing grid. XS=4 SM=8 MD=16 LG=24 XL=32 XXL=48. */
+  /* Integer spacing scale 4/8/12/16/24/32/48. Compact density swaps in the
+     next-smaller step (lib/ui-preferences.ts); values never go fractional. */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -60,9 +88,9 @@
   --tree-indent: 14px;
   --tree-font: var(--fs-secondary);
 
-  /* Standard control sizing — dense desktop controls. */
-  --control-height: 28px;
-  --control-height-sm: 24px;
+  /* Control sizing: 32px comfortable (default), 28px compact. */
+  --control-height: 32px;
+  --control-height-sm: 28px;
 
   /* Minimal, enterprise shadows (subtle depth, no glassy bloom). A crisp
      theme-aware hairline ring is layered under the dialog drop shadow so
@@ -82,56 +110,51 @@
   --scrollbar-thumb: color-mix(in srgb, var(--border-strong) 62%, transparent);
   --scrollbar-thumb-hover: color-mix(in srgb, var(--accent) 60%, var(--border-strong));
 
-  /* Fast, professional motion. Fast = hover/press; med = panels/dialogs;
-     slow = large enters. Premium spring-like easing (a soft overshoot-free
-     ease-out) shared by all transitions; `--ease-out` is exposed for keyframes.
-     The appearance preferences override these live per user choice. */
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  /* Modern CSS linear() easings that a cubic-bezier cannot express. `--ease-smooth`
-     is a silky, overshoot-free decelerate with a long settle tail for large enters
-     (dialogs, view switches); `--ease-spring` adds a single soft ~3% overshoot for
-     pop/rise accents. Browsers without linear() fall back to the declared keyword. */
-  --ease-smooth: linear(
-    0, 0.1 2%, 0.2 4.1%, 0.38 7%, 0.52 10%, 0.66 14%, 0.78 19%, 0.86 24%,
-    0.92 30%, 0.955 36%, 0.978 43%, 0.99 52%, 0.997 65%, 1
-  );
-  --ease-spring: linear(
-    0, 0.007, 0.029 2.7%, 0.115 6.4%, 0.526 19%, 0.68, 0.804, 0.894 32.6%,
-    0.95, 0.989, 1.015 46%, 1.028 52%, 1.03 56%, 1.026 61%, 1.013 71%,
-    1.003 82%, 1
-  );
-  --transition-fast: 140ms var(--ease-out);
-  --transition-med: 240ms var(--ease-smooth);
-  --transition-slow: 420ms var(--ease-smooth);
-  --motion-panel-duration: 220ms;
-  --motion-overlay-duration: 200ms;
-
-  /* Interaction motion system (see styles/motion.css). Entrances decelerate
-     naturally; exits are shorter and accelerate away. Durations are literal so
-     useAnimatedPresence can read them; the motion preference and
-     prefers-reduced-motion collapse them. */
+  /* Motion scale. Durations: 80/120/160/200/240/320ms. Easings: standard for
+     state changes, enter (decelerate) for things arriving, exit (accelerate)
+     for things leaving. No overshoot anywhere. Durations stay literal so
+     useAnimatedPresence can read them. Reduced motion (OS or app setting)
+     keeps only fades capped at --motion-2. */
+  --motion-1: 80ms;
+  --motion-2: 120ms;
+  --motion-3: 160ms;
+  --motion-4: 200ms;
+  --motion-5: 240ms;
+  --motion-6: 320ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --motion-modal-enter: 250ms;
-  --motion-modal-exit: 200ms;
-  --motion-popup-enter: 180ms;
-  --motion-popup-exit: 150ms;
+  /* Legacy easing names alias the three curves above (no overshoot). */
+  --ease-out: var(--ease-enter);
+  --ease-smooth: var(--ease-enter);
+  --ease-spring: var(--ease-enter);
+  --transition-fast: 120ms var(--ease-standard);
+  --transition-med: 200ms var(--ease-standard);
+  --transition-slow: 320ms var(--ease-standard);
+  --motion-panel-duration: 200ms;
+  --motion-overlay-duration: 200ms;
+
+  /* Named roles on the scale (see styles/motion.css). */
+  --motion-modal-enter: 240ms;
+  --motion-modal-exit: 160ms;
+  --motion-popup-enter: 160ms;
+  --motion-popup-exit: 120ms;
   --motion-dropdown: 160ms;
   --motion-tooltip: 120ms;
-  --motion-toast-enter: 250ms;
+  --motion-toast-enter: 240ms;
   --motion-toast-exit: 200ms;
-  --motion-press: 120ms;
-  --motion-hover: 150ms;
-  --motion-side-panel: 250ms;
-  /* Usage charts: lines/areas wipe in; bars grow from their start edge. */
-  --motion-chart-reveal: 900ms;
-  --motion-bar-grow: 600ms;
+  --motion-press: 80ms;
+  --motion-hover: 120ms;
+  --motion-side-panel: 240ms;
+  /* Dashboard entrances stay at or under 240ms; chart wipes use the top step. */
+  --motion-chart-reveal: 320ms;
+  --motion-bar-grow: 240ms;
+  --motion-theme: 200ms;
 
   /* Floating surfaces (dialogs, menus, toasts) are a step rounder than dense
      controls and follow the corner-radius preference. */
-  --radius-overlay: calc(var(--radius-lg) + 4px);
-  --radius-popover: calc(var(--radius-md) + 2px);
+  --radius-overlay: var(--radius-lg);
+  --radius-popover: var(--radius-md);
   --shadow-popover: 0 0 0 1px color-mix(in srgb, var(--border-strong) 35%, transparent),
     0 4px 12px -2px rgba(0, 0, 0, 0.16), 0 12px 28px -8px rgba(0, 0, 0, 0.22);
   --backdrop-dim: rgba(8, 12, 22, 0.42);
@@ -161,6 +184,37 @@
   --warning: #a34906;
   --danger: #b91c1c;
 
+  /* Readable foregrounds (WCAG AA 4.5:1 on surfaces and on 20% tints of their
+     own hue). --accent-text follows the chosen accent at runtime. */
+  --accent-text: #1d4ed8;
+  --success-text: #065f46;
+  --warning-text: #8a3c05;
+  --danger-text: #991b1b;
+  --text-disabled: #767a80;
+  /* Control boundaries (inputs, selects, secondary buttons) need 3:1. */
+  --border-control: #8a8d91;
+  /* Text drawn on a saturated chart/identity fill, and on --danger. */
+  --on-fill: #ffffff;
+  --on-danger: #ffffff;
+
+  /* Colour-blind-safe categorical palette (blue, amber, green, violet, sky,
+     rose) for charts, graphs and kind badges. */
+  --chart-1: #2563eb;
+  --chart-2: #b45309;
+  --chart-3: #15803d;
+  --chart-4: #7c3aed;
+  --chart-5: #0369a1;
+  --chart-6: #be123c;
+
+  /* Task Tracker kinds: fills carry --on-fill text; -text variants are AA
+     on a 14-16% tint of their fill. */
+  --kind-review: #7c3aed;
+  --kind-agent: #2563eb;
+  --kind-session: #15803d;
+  --kind-review-text: #6d28d9;
+  --kind-agent-text: #1d4ed8;
+  --kind-session-text: #166534;
+
   /* Solid IDE panel surfaces (VS Code-style, high contrast) */
   --panel-titlebar: #e8e8ec;
   --panel-activitybar: #e8e8ec;
@@ -169,8 +223,8 @@
   --panel: #ffffff;
   --panel-inset: #ededf0;
   --panel-hover: #e7e8eb;
-  --statusbar-bg: #005a9e;
-  --statusbar-fg: #ffffff;
+  --statusbar-bg: #e8e8ec;
+  --statusbar-fg: #3b3f45;
   --item-hover: #e7e8eb;
   --item-active: #dedfe3;
   --activity-fg: #52565c;
@@ -213,6 +267,33 @@
   --warning: #fbbf24;
   --danger: #f87171;
 
+  --accent-text: #93c5fd;
+  --success-text: #6ee7b7;
+  --warning-text: #fcd34d;
+  --danger-text: #fca5a5;
+  --text-disabled: #8b9096;
+  --border-control: #6b7078;
+  --on-fill: #0b1020;
+  --on-danger: #1f0a0a;
+
+  --chart-1: #60a5fa;
+  --chart-2: #fbbf24;
+  --chart-3: #4ade80;
+  --chart-4: #c4b5fd;
+  --chart-5: #38bdf8;
+  --chart-6: #fb7185;
+
+  --kind-review: #c4b5fd;
+  --kind-agent: #60a5fa;
+  --kind-session: #4ade80;
+  --kind-review-text: #c4b5fd;
+  --kind-agent-text: #93c5fd;
+  --kind-session-text: #86efac;
+
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.24);
+  --elev-2: 0 2px 4px rgba(0, 0, 0, 0.28), 0 8px 18px -6px rgba(0, 0, 0, 0.45);
+  --elev-3: 0 4px 10px rgba(0, 0, 0, 0.32), 0 18px 40px -10px rgba(0, 0, 0, 0.55);
+
   /* Solid IDE panel surfaces (VS Code-style, high contrast) */
   --panel-titlebar: #2d2d30;
   --panel-activitybar: #2d2d30;
@@ -221,8 +302,8 @@
   --panel: #252526;
   --panel-inset: #202022;
   --panel-hover: #333337;
-  --statusbar-bg: #004578;
-  --statusbar-fg: #ffffff;
+  --statusbar-bg: #2d2d30;
+  --statusbar-fg: #d4d7dc;
   --item-hover: #333337;
   --item-active: #3d3f43;
   --activity-fg: #b6bac0;
@@ -332,8 +413,8 @@
   --panel: #141922;
   --panel-inset: #0f141d;
   --panel-hover: #1c2330;
-  --statusbar-bg: #10243a;
-  --statusbar-fg: #dfeaf7;
+  --statusbar-bg: #10141c;
+  --statusbar-fg: #c3ccda;
   --item-hover: #1c2330;
   --item-active: #243043;
   --activity-fg: #aab4c4;
@@ -366,8 +447,8 @@
   --panel: #ffffff;
   --panel-inset: #e8ecf3;
   --panel-hover: #e1e6ef;
-  --statusbar-bg: #103a66;
-  --statusbar-fg: #ffffff;
+  --statusbar-bg: #e4e8f0;
+  --statusbar-fg: #3d4552;
   --item-hover: #e4e9f1;
   --item-active: #d9e0ea;
   --activity-fg: #4c5563;
@@ -797,6 +878,24 @@
 }
 
 /*
+ * Derived readable tokens for appearances and IDE colour schemes. The default
+ * light/dark blocks carry hand-tuned hex values; every other look derives the
+ * control border and status text from its own already-AA-checked colours.
+ */
+[data-appearance='clarity'],
+[data-appearance='futuristic'] {
+  --border-control: var(--border-strong);
+}
+
+[data-palette]:not([data-palette='default']) {
+  --border-control: color-mix(in srgb, var(--border-strong) 70%, var(--text));
+  --success-text: color-mix(in srgb, var(--success) 70%, var(--text));
+  --warning-text: color-mix(in srgb, var(--warning) 70%, var(--text));
+  --danger-text: color-mix(in srgb, var(--danger) 70%, var(--text));
+  --text-disabled: color-mix(in srgb, var(--text-muted) 78%, var(--panel));
+}
+
+/*
  * Translucency is reserved for floating surfaces only. Under the futuristic
  * appearance, the command palette and modal dialogs gain a subtle frosted
  * backdrop and lifted depth; the terminal and code/editor panels deliberately
@@ -827,6 +926,12 @@ body,
   margin: 0;
 }
 
+/* The shell owns scrolling; a stray overflow must never scroll the window and
+   push the status bar out of view (seen at 125% zoom). */
+body {
+  overflow: hidden;
+}
+
 body {
   font-family: var(--font-sans);
   font-size: var(--fs-body);
@@ -835,6 +940,11 @@ body {
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+}
+
+/* The UA `smaller` keyword would drop <small> below the 12px readable floor. */
+small {
+  font-size: max(var(--fs-meta), 0.85em);
 }
 
 /* ── Professional scrollbars ─────────────────────────────────────────────
@@ -905,9 +1015,20 @@ select:focus-visible,
 summary:focus-visible,
 a:focus-visible,
 [tabindex]:focus-visible,
-[role='menuitem']:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+[contenteditable='true']:focus-visible,
+[role='button']:focus-visible,
+[role='link']:focus-visible,
+[role='tab']:focus-visible,
+[role='treeitem']:focus-visible,
+[role='option']:focus-visible,
+[role='switch']:focus-visible,
+[role='checkbox']:focus-visible,
+[role='radio']:focus-visible,
+[role='menuitem']:focus-visible,
+[role='menuitemcheckbox']:focus-visible,
+[role='menuitemradio']:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-offset);
 }
 
 @media (forced-colors: active) {
@@ -932,9 +1053,18 @@ a:focus-visible,
   scroll-behavior: auto;
 }
 
+/* Reduced motion (app setting or OS): fades only, at most --motion-2. Movement
+   (transform/size) snaps; keyframe animations stop. Off removes all motion. */
 :root[data-motion='reduced'] *,
 :root[data-motion='reduced'] *::before,
-:root[data-motion='reduced'] *::after,
+:root[data-motion='reduced'] *::after {
+  transition-property: opacity, color, background-color, border-color, fill, stroke !important;
+  transition-duration: min(var(--motion-2), 120ms) !important;
+  transition-delay: 0ms !important;
+  animation: none !important;
+  scroll-behavior: auto !important;
+}
+
 :root[data-motion='off'] *,
 :root[data-motion='off'] *::before,
 :root[data-motion='off'] *::after {
@@ -952,9 +1082,50 @@ a:focus-visible,
   *,
   *::before,
   *::after {
-    transition-duration: 0.01ms !important;
+    transition-property: opacity, color, background-color, border-color, fill, stroke !important;
+    transition-duration: 120ms !important;
     transition-delay: 0ms !important;
     animation: none !important;
     scroll-behavior: auto !important;
   }
+
+  :root[data-motion='off'] *,
+  :root[data-motion='off'] *::before,
+  :root[data-motion='off'] *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Theme switch cross-fade. Chromium's View Transitions API cross-fades the
+   whole page (lib/theme-transition.ts); the class fallback fades colours. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--motion-theme);
+  animation-timing-function: var(--ease-standard);
+}
+
+:root.is-theme-switching *,
+:root.is-theme-switching *::before,
+:root.is-theme-switching *::after {
+  transition: background-color var(--motion-theme) var(--ease-standard),
+    border-color var(--motion-theme) var(--ease-standard),
+    color var(--motion-theme) var(--ease-standard),
+    fill var(--motion-theme) var(--ease-standard) !important;
+}
+
+:root[data-motion='reduced'].is-theme-switching * {
+  transition-duration: 120ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root.is-theme-switching * {
+    transition-duration: 120ms !important;
+  }
+}
+
+/* Programmatic focus on a view heading (navigation) shows no ring; keyboard
+   focus elsewhere keeps the global :focus-visible outline. */
+.view-heading:focus,
+.view-heading:focus-visible {
+  outline: none;
 }

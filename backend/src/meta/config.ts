@@ -81,6 +81,17 @@ export const metaConfigSchema = z.object({
      * shared reserve, so {@link size} is a ceiling rather than a guarantee.
      */
     sessionMemoryMb: z.number().int().min(64).max(8192).optional(),
+    /**
+     * Longest an ordinary IDE/agent request waits for a warm session when none
+     * is idle before it runs cold instead (only when nothing was dispatched).
+     * 0 disables the separate bound. Warm-only reviews never fall back.
+     */
+    maxWarmWaitMs: z.number().int().min(0).max(3_600_000).optional(),
+    /**
+     * Longest any request waits in the warm queue. Execution time (`timeoutMs`)
+     * is budgeted separately from when a session is leased.
+     */
+    maxQueueWaitMs: z.number().int().min(1_000).max(3_600_000).optional(),
   }),
   /**
    * Self-healing for the warm pool (meta/meta-recovery.ts). When sessions fail
@@ -145,6 +156,10 @@ export const metaDefaults: MetaConfig = {
     reservedSize: 2,
     // A warm Copilot CLI with its Node runtime typically settles at 250–400 MB.
     sessionMemoryMb: 400,
+    // Ordinary work waits up to 30 s for a busy or booting worker, then runs cold.
+    maxWarmWaitMs: 30_000,
+    // Warm-only reviews may queue up to 10 minutes; their run time starts at dispatch.
+    maxQueueWaitMs: 600_000,
   },
   recovery: {
     credentialSource: 'auto',

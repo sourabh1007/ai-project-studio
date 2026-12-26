@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { Button, ErrorText, Modal } from '../../components/ui.js';
 import { AiIcon, AutomationIcon, ClockIcon, PauseIcon, PlayIcon } from '../../components/icons.js';
 import type { PlannerTrackingJob, PlannerTrackingResult, PlannerTrackingStatus } from '../../lib/types.js';
@@ -13,6 +14,7 @@ export function PlannerTrackingControl({ onUpdated }: { onUpdated: () => void })
   const [saving, setSaving] = useState(false);
   const mounted = useRef(false);
   const version = useRef(0);
+  const refreshRef = useRef<(() => Promise<void>) | null>(null);
   const control = useRef<HTMLDetailsElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const positionPopover = useCallback(() => {
@@ -82,15 +84,15 @@ export function PlannerTrackingControl({ onUpdated }: { onUpdated: () => void })
       } finally { running = false; }
     };
     void refresh();
-    const timer = setInterval(() => void refresh(), 15000);
+    refreshRef.current = refresh;
     document.addEventListener('visibilitychange', refresh);
     return () => {
       active = false;
       mounted.current = false;
-      clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [api, onUpdated]);
+  useVisibleInterval(() => void refreshRef.current!(), 15000);
   return (
     <details ref={control} className="planner-tracking-control" onToggle={positionPopover}>
       <summary role="button" aria-label={label} data-state={state}

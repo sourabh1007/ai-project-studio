@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Bell,
   BookOpen,
   Bold,
   Bot,
@@ -202,6 +203,7 @@ export const MoonIcon = makeIcon(Moon);
 
 // Section / settings icons.
 export const InfoIcon = makeIcon(Info);
+export const BellIcon = makeIcon(Bell);
 export const WorkspaceContextIcon = makeIcon(Layers);
 export const ConfigIcon = makeIcon(SlidersHorizontal);
 export const AdvancedIcon = makeIcon(Wrench);

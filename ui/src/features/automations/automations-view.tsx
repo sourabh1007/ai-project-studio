@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { progressFill } from '../../lib/progress.js';
 import { useApi } from '../../app/api-context.js';
 import { Insights, ExecutionTimeline } from '../monitoring/insights.js';
 import { OperationInsights } from '../meta-operations/operation-insights.js';
@@ -218,8 +219,8 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
   ];
 
   return (
-    <Card>
-      <div className="page-header">
+    <>
+      <div className="page-header page-header-bar">
         <div className="page-header-main">
           <IconBadge
             icon={<AutomationIcon size={24} />}
@@ -228,7 +229,7 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
             glow
           />
           <div>
-            <h2 className="page-title">Monitors</h2>
+            <h1 className="page-title">Monitors</h1>
             <p className="page-subtitle">
               Background monitors that watch a check on an interval and run an
               action when a condition matches. Short monitors fire once; long
@@ -247,6 +248,7 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
           Refresh
         </button>
       </div>
+    <Card>
 
       <ErrorText error={actionError ?? error} />
       {error && <p role="status">Monitors could not be loaded. The list is unknown, not empty. Refresh to try again.</p>}
@@ -307,6 +309,7 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
         </section>
       )}
     </Card>
+    </>
   );
 }
 
@@ -489,7 +492,7 @@ function AutomationCard({
           <div
             className="automation-progressbar-fill"
             data-motion={monitorMotion(automation.status)}
-            style={{ width: `${percent}%` }}
+            style={progressFill(percent)}
           />
         </div>
       )}

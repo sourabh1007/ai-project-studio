@@ -35,6 +35,21 @@ describe('NetworkCenter', () => {
     expect(within(bootstrap).queryByText('Configurable')).not.toBeInTheDocument();
   });
 
+  it('traps Tab inside the dialog and restores focus to its opener on close', () => {
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    opener.focus();
+    const view = render(<NetworkCenter open onClose={vi.fn()} />);
+    const dialog = screen.getByRole('dialog', { name: 'Network Activity Center' });
+    expect(dialog).toHaveFocus();
+    const focusables = dialog.querySelectorAll<HTMLElement>('button, input, select');
+    focusables[focusables.length - 1].focus();
+    fireEvent.keyDown(dialog, { key: 'Tab' });
+    expect(focusables[0]).toHaveFocus();
+    view.rerender(<NetworkCenter open={false} onClose={vi.fn()} />);
+    expect(opener).toHaveFocus();
+    opener.remove();
+  });
   it('filters by search, category, sensitivity and authentication, with an empty state', () => {
     renderCenter();
     const categoryGroup = screen.getByRole('group', { name: 'Category' });

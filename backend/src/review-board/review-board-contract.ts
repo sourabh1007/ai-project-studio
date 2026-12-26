@@ -295,6 +295,8 @@ export interface PerspectiveAnalysis {
   assessment?: 'concerns' | 'no-concerns' | 'insufficient-evidence' | 'not-applicable';
   attemptId?: string;
   runId?: string;
+  /** Warm metasession or a one-off cold CLI process, when the runner reported it. */
+  transport?: ReviewTransport;
   requestedModel?: string;
   resolvedModel?: string | null;
   perspectiveId: string;
@@ -354,9 +356,51 @@ export type ReviewBoardEventMap = {
  * real limiter becomes the pool, not the browser's per-origin connection cap.
  */
 export type ReviewBoardPerspectiveEvent =
-  | { type: 'analyzing'; perspectiveId: string }
+  | { type: 'analyzing'; perspectiveId: string; transport?: ReviewTransport }
   | { type: 'analyzed'; analysis: PerspectiveAnalysis }
-  | { type: 'failed'; perspectiveId: string; error: string };
+  | { type: 'failed'; perspectiveId: string; error: string; failureClass?: ReviewFailureClass }
+  /** A transient failure is being retried automatically before the lens is reported incomplete. */
+  | { type: 'retrying'; perspectiveId: string; attempt: number; error: string; failureClass: ReviewFailureClass; transport?: ReviewTransport }
+  | { type: 'phase'; phase: 'preparing' | 'reviewing' }
+  | ({ type: 'capacity' } & ReviewCapacityState)
+  /** Written by the stream route while the socket is idle so clients can detect a dead connection. */
+  | { type: 'heartbeat'; at: string }
+  /** The run ended; `status` is the persisted run status (absent for legacy runs without a manifest). */
+  | { type: 'done'; status?: import('./review-run-contract.js').ReviewRun['status'] };
+
+/**
+ * Why a perspective could not be analysed. `connection` is reserved for the
+ * client (a lost stream); the backend reports the other four.
+ */
+export type ReviewFailureClass = 'connection' | 'capacity' | 'timeout' | 'provider' | 'ai';
+
+/** Which metasession transport produced (or is producing) a perspective. */
+export type ReviewTransport = 'warm' | 'cold';
+
+/** Warm-metasession availability a run reports while it waits to dispatch lenses. */
+export interface ReviewCapacityState {
+  state: 'waiting' | 'ready' | 'cold-fallback' | 'unavailable';
+  /** Booted agent-lane sessions (idle or busy). */
+  ready: number;
+  /** Agent-lane sessions still starting. */
+  starting: number;
+  /** Sessions the agent lane is sized for. */
+  target: number;
+  /** Why sessions are not ready (capacity limit, recovery, startup), when known. */
+  reason?: string;
+  waitedMs: number;
+}
+
+/** Live warm-capacity reading and pool reservation used by review runs. */
+export interface ReviewCapacityPort {
+  status(): { ready: number; starting: number; target: number; reason?: string; unavailable?: string };
+  /**
+   * Ask the agent lane for at least `width` sessions and keep idle retirement
+   * from shrinking it below that until the returned release runs or `untilMs`
+   * (epoch ms) passes.
+   */
+  reserve(width: number, untilMs: number): () => void;
+}
 
 /** Sink the server-side fan-out writes each per-perspective event to. */
 export interface ReviewBoardStreamSink {
@@ -405,6 +449,18 @@ export interface ReviewBoardService {
     sink: ReviewBoardStreamSink,
     signal?: AbortSignal,
   ): Promise<void>;
+  /**
+   * Reattach to the feature's active run without starting work: replays the
+   * latest per-perspective state, then tails live events until the run ends or
+   * `signal` aborts. Returns false (emitting nothing) when no run is active.
+   */
+  attach?(featureId: string, sink: ReviewBoardStreamSink, signal?: AbortSignal): Promise<boolean>;
+  /**
+   * Resume an `interrupted` run in the background, re-running only perspectives
+   * without a saved analysis. Refuses (and records why) when the PR head or
+   * pinned target changed since the run was prepared.
+   */
+  resume?(featureId: string): Promise<'resumed' | 'blocked' | 'skipped'>;
   /**
    * Ask the context-aware review agent a question. `perspectiveId` scopes the
    * conversation to one lens (or is null for the whole board). `context` carries

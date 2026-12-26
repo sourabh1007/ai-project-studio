@@ -28,6 +28,7 @@ import { desktopBridge } from '../../lib/desktop-bridge.js';
 import { isStringList, publishScreen, subscribeWorkspaceActions, takeWorkspaceActions, withCodeGraphSession } from '../../lib/ide-commands.js';
 import { isPoppableTab, type PoppableTab } from './tab-popout.js';
 import { ErrorBoundary } from '../../components/error-boundary.js';
+import { ViewErrorBoundary } from '../../components/view-error-boundary.js';
 import { ViewSkeleton } from '../../components/view-skeleton.js';
 import { Explorer } from './explorer.js';
 import { BrandedLoader } from '../../components/loading.js';
@@ -1020,7 +1021,7 @@ export function WorkspaceView({
       }
       const AgentComponent = agentModule.component;
       return (
-        <ErrorBoundary label={agentModule.title}>
+        <ViewErrorBoundary label={agentModule.title}>
           <AutomationBoundary>
           <Suspense fallback={<ViewSkeleton label={agentModule.title} />}>
             <AgentComponent
@@ -1039,7 +1040,7 @@ export function WorkspaceView({
             />
           </Suspense>
           </AutomationBoundary>
-        </ErrorBoundary>
+        </ViewErrorBoundary>
       );
     }
     if (tab.kind === 'repo') {
@@ -1111,6 +1112,7 @@ export function WorkspaceView({
           : undefined
       }
     >
+      <h1 className="sr-only">Workspace</h1>
       {restoring && <div className="workspace-loading-overlay">
         <BrandedLoader title="Loading Explorer" detail={restoreProgress.detail}
           progress={restoreProgress} />

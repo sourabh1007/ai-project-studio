@@ -49,7 +49,7 @@ export function StageProgress({ stages }: { stages: readonly ProgressStage[] }) 
         ))}
       </ol>
       <div className="stage-progress-meta">
-        <span className="stage-progress-headline">{summary.headline}</span>
+        <span className="stage-progress-headline" role="status">{summary.headline}</span>
         <span className="stage-progress-count">{summary.percent}%</span>
       </div>
     </div>

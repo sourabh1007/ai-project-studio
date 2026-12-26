@@ -28,10 +28,11 @@ function task(partial: Partial<PlannerTask>): PlannerTask {
 function makeRunner(options: {
   tasks?: PlannerTask[];
   run?: ReturnType<typeof vi.fn>;
+  list?: ReturnType<typeof vi.fn>;
 }) {
   const run = options.run ?? vi.fn(async () => 'A concise summary.');
   const runner = createPlannerSummaryRunner({
-    planner: { list: () => options.tasks ?? [] },
+    planner: { list: options.list ?? (() => options.tasks ?? []) },
     meta: { run },
     clock: { isoNow: () => '2026-02-11T00:00:00.000Z' } as never,
     config: plannerSummaryDefaults,
@@ -40,6 +41,19 @@ function makeRunner(options: {
 }
 
 describe('createPlannerSummaryRunner', () => {
+  it('lists only the scope\'s date range so the planner list cap never truncates it', async () => {
+    const list = vi.fn(() => []);
+    const { runner } = makeRunner({ list });
+    await runner.summarize({ scope: 'day', date: '2026-02-10', prompt: '' });
+    await runner.summarize({ scope: 'month', date: '2026-02-10', prompt: '' });
+    await runner.summarize({ scope: 'year', date: '2026-02-10', prompt: '' });
+    expect(list.mock.calls).toEqual([
+      [{ from: '2026-02-10', to: '2026-02-10' }],
+      [{ from: '2026-02-01', to: '2026-02-31' }],
+      [{ from: '2026-01-01', to: '2026-12-31' }],
+    ]);
+  });
+
   it('attributes the run to the synthetic host feature id and returns the summary', async () => {
     const { runner, run } = makeRunner({
       tasks: [task({ title: 'Do work' })],

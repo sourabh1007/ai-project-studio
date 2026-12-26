@@ -196,10 +196,20 @@ export interface MetaSessionLiveTurn {
   agentId?: string;
   /** Human-readable description of the in-flight work, when the caller set one. */
   label?: string;
-  /** The full inline prompt the IDE sent for this turn (the IDE → AI side). */
+  /**
+   * A preview (at most {@link MAX_LIVE_PROMPT_CHARS} characters) of the inline
+   * prompt the IDE sent for this turn; {@link promptChars} is the full length.
+   */
   prompt: string;
-  /** Assistant text streamed back so far; grows as the turn runs (AI → IDE). */
+  /** Full length of the prompt the turn was sent, in characters. */
+  promptChars: number;
+  /**
+   * The most recent assistant text streamed back so far (the last
+   * {@link MAX_LIVE_RESPONSE_CHARS} characters); {@link responseChars} counts it all.
+   */
   response: string;
+  /** Total assistant characters streamed so far. */
+  responseChars: number;
   /** Tool-call and thinking lines streamed so far (most recent last, bounded). */
   activity?: string[];
   /** Epoch ms the turn began running. */
@@ -279,6 +289,39 @@ export interface MetaSessionPoolStats {
   capacityLimit?: GrowthRefusal & { since: number };
 }
 
+/** Minimal per-session state for capacity decisions (no histories or live turns). */
+export interface MetaSessionBrief {
+  id: string;
+  state: MetaSessionState;
+  startedAt: number;
+  lastActiveAt: number | null;
+  retiring?: boolean;
+}
+
+/**
+ * Cheap capacity counts for hot paths (routing, growth checks, idle release).
+ * Unlike {@link MetaSessionPoolStats} it copies no histories or live turns.
+ */
+export interface MetaSessionPoolCounts {
+  size: number;
+  /** Sessions with a process (including warming and retiring ones). */
+  live: number;
+  idle: number;
+  busy: number;
+  /** Active sessions still booting. */
+  warming: number;
+  /** Sessions quarantined until their process exits. */
+  retiring: number;
+  waiting: number;
+  waitingForCapacity: boolean;
+  capacityLimit?: GrowthRefusal & { since: number };
+  bootFailure?: MetaSessionBootFailure;
+  generation: number;
+  held: boolean;
+  lane: MetaPoolLane;
+  sessions: MetaSessionBrief[];
+}
+
 interface Waiter {
   resolve: (lease: PooledClientLease) => void;
   reject: (error: Error) => void;
@@ -315,6 +358,28 @@ interface SessionRecord {
   generation: number;
   /** Stops the running turn through its own signal (manual stop). */
   abortTurn: (() => void) | null;
+  /** Reached its turn limit while another replacement was warming; recycled next. */
+  recycleDue: boolean;
+}
+
+/** Longest prompt preview kept for the in-flight turn. */
+export const MAX_LIVE_PROMPT_CHARS = 2000;
+
+/** Longest streamed-response tail kept for the in-flight turn. */
+export const MAX_LIVE_RESPONSE_CHARS = 16_000;
+
+/** Largest fraction a session's turn limit is moved so sessions don't all recycle together. */
+const TURN_LIMIT_JITTER = 0.25;
+
+/**
+ * Deterministic per-session turn limit: the configured limit moved by up to
+ * ±{@link TURN_LIMIT_JITTER} based on the session's creation order, so sessions
+ * created together age out at different times.
+ */
+export function sessionTurnLimit(limit: number, seq: number): number {
+  if (limit <= 0) return 0;
+  const offset = ((seq * 5) % 9) - 4; // -4..4
+  return Math.max(1, Math.round(limit * (1 + (TURN_LIMIT_JITTER * offset) / 4)));
 }
 
 /** Live tool/activity lines kept for the in-flight turn of one session. */
@@ -452,7 +517,10 @@ export class MetaSessionPool {
         }),
       );
     }
-    const ready = this.held && !options.bypassHold ? undefined : this.idle.shift();
+    // Most recently used first: surplus sessions stay untouched long enough
+    // to count as idle and be released, instead of every session being kept
+    // warm by round-robin leasing.
+    const ready = this.held && !options.bypassHold ? undefined : this.idle.pop();
     if (ready) {
       return Promise.resolve(this.markBusy(ready));
     }
@@ -471,7 +539,7 @@ export class MetaSessionPool {
         if (index !== -1) this.waiters.splice(index, 1);
         if (signal && waiter.onAbort) signal.removeEventListener('abort', waiter.onAbort);
         waiter.reject(new ProcessAdmissionError('closed'));
-      });
+      }, this.lane);
       if (signal) {
         waiter.onAbort = () => {
           const index = this.waiters.indexOf(waiter);
@@ -592,6 +660,7 @@ export class MetaSessionPool {
         ? setTimeout(() => controller.abort(), Math.max(0, deadlineAt - this.now()))
         : null;
     acquireTimer?.unref?.();
+    const queuedAt = this.now();
     let lease: PooledClientLease;
     try {
       request.onExecutionPhase?.('admission');
@@ -605,6 +674,7 @@ export class MetaSessionPool {
           timeoutMs: request.timeoutMs,
           termination: 'not-started',
           cause: error,
+          waitedMs: this.now() - queuedAt,
         });
       }
       throw error;
@@ -630,6 +700,7 @@ export class MetaSessionPool {
         kind: 'timed_out',
         timeoutMs: request.timeoutMs,
         termination: 'not-started',
+        waitedMs: this.now() - queuedAt,
       });
     }
     // A freshly leased client is always checked in, so its record exists (the
@@ -642,10 +713,14 @@ export class MetaSessionPool {
       purpose: context?.purpose ?? 'general',
       ...(context?.agentId ? { agentId: context.agentId } : {}),
       ...(context?.label ? { label: context.label } : {}),
-      prompt: request.prompt,
+      prompt: preview(request.prompt, MAX_LIVE_PROMPT_CHARS),
+      promptChars: request.prompt.length,
       response: '',
+      responseChars: 0,
       startedAt: this.now(),
     };
+    // The live view keeps only the tail; history keeps a bounded head preview.
+    let responseHead = '';
     record.live = live;
     // A manual stop aborts the turn through its own signal, so it ends like a
     // cancellation (not a CLI failure) and never opens a recovery incident.
@@ -656,7 +731,12 @@ export class MetaSessionPool {
       ...request,
       signal: turnSignal,
       onActivity: (text: string): void => {
-        live.response += text;
+        live.responseChars += text.length;
+        const tail = live.response + text;
+        live.response = tail.length > MAX_LIVE_RESPONSE_CHARS ? tail.slice(-MAX_LIVE_RESPONSE_CHARS) : tail;
+        if (responseHead.length <= MAX_TURN_RESPONSE_CHARS) {
+          responseHead = (responseHead + text).slice(0, MAX_TURN_RESPONSE_CHARS + 1);
+        }
         request.onActivity?.(text);
       },
       // Tool calls and thinking lines, kept per session so its console can show them.
@@ -686,7 +766,7 @@ export class MetaSessionPool {
         ...observed,
         deadlineAt: turnDeadlineAt,
       });
-      const result = await this.awaitTurn(turn, client, observed, turnDeadlineAt).catch((error: unknown) => {
+      const result = await this.awaitTurn(turn, client, observed, turnDeadlineAt, live.startedAt - queuedAt).catch((error: unknown) => {
         failure = error;
         throw error;
       });
@@ -707,7 +787,7 @@ export class MetaSessionPool {
       record.inputTokens += inputTokens;
       record.outputTokens += outputTokens;
       const promptPreview = preview(request.prompt, MAX_TURN_PROMPT_CHARS);
-      const responsePreview = preview(live.response, MAX_TURN_RESPONSE_CHARS);
+      const responsePreview = preview(responseHead, MAX_TURN_RESPONSE_CHARS);
       record.history.push({
         at,
         purpose: context?.purpose ?? 'general',
@@ -753,15 +833,30 @@ export class MetaSessionPool {
       }
       // Stopped before the turn reached the CLI: still replace the session as asked.
       if (stop.signal.aborted && record.active) this.deactivate(client, true);
-      const turnLimit = this.config.maxTurnsPerSession ?? 0;
+      const turnLimit = sessionTurnLimit(this.config.maxTurnsPerSession ?? 0, record.seq);
       if (responded && turnLimit > 0 && record.served >= turnLimit && record.active) {
-        this.lastRetirement = { sessionId: record.id, reason: `Served ${record.served} turns; replaced with a fresh session.`, at: this.now() };
-        this.deactivate(client, true);
-        this.ensureTargetSize();
+        // One age-based replacement at a time: while another session is booting,
+        // keep serving and recycle once that replacement is warm.
+        if (this.bootsInFlight > 0) record.recycleDue = true;
+        else this.recycleAged(client, record);
       }
       this.release(lease);
       physical?.released(responded || refusedBeforePrompt);
     }
+  }
+
+  private recycleAged(client: PooledClient, record: SessionRecord): void {
+    record.recycleDue = false;
+    this.lastRetirement = { sessionId: record.id, reason: `Served ${record.served} turns; replaced with a fresh session.`, at: this.now() };
+    this.deactivate(client, true);
+    this.ensureTargetSize();
+  }
+
+  /** Recycles one idle session whose turn limit was deferred, once no replacement is booting. */
+  private recycleNextDue(): void {
+    if (this.bootsInFlight > 0) return;
+    const client = this.idle.find((candidate) => this.records.get(candidate)!.recycleDue);
+    if (client) this.recycleAged(client, this.records.get(client)!);
   }
 
   /**
@@ -831,7 +926,7 @@ export class MetaSessionPool {
     while (this.idle.length > 0 && this.waiters.length > 0) {
       const waiter = this.waiters.shift()!;
       if (waiter.signal && waiter.onAbort) waiter.signal.removeEventListener('abort', waiter.onAbort);
-      waiter.resolve(this.markBusy(this.idle.shift()!));
+      waiter.resolve(this.markBusy(this.idle.pop()!));
     }
   }
 
@@ -991,6 +1086,41 @@ export class MetaSessionPool {
     return !this.closed && this.idle.length > 0;
   }
 
+  /** Cheap capacity counts for routing and growth checks; copies no histories. */
+  counts(): MetaSessionPoolCounts {
+    let busy = 0;
+    let warming = 0;
+    let retiring = 0;
+    const sessions: MetaSessionBrief[] = [];
+    for (const record of this.records.values()) {
+      if (!record.active) retiring += 1;
+      if (record.state === 'busy') busy += 1;
+      else if (record.active && record.state === 'warming') warming += 1;
+      sessions.push({
+        id: record.id, state: record.state, startedAt: record.startedAt, lastActiveAt: record.lastActiveAt,
+        ...(record.active ? {} : { retiring: true }),
+      });
+    }
+    const belowTarget = this.capacityCount() < this.targetSize;
+    return {
+      size: this.targetSize,
+      live: this.records.size,
+      idle: this.idle.length,
+      busy,
+      warming,
+      retiring,
+      waiting: this.waiters.length,
+      waitingForCapacity: belowTarget && this.config.processAdmission !== undefined
+        && !this.config.processAdmission.canAcquireWarm(),
+      ...(this.capacityLimit && belowTarget ? { capacityLimit: this.capacityLimit } : {}),
+      ...(this.bootFailure ? { bootFailure: this.bootFailure } : {}),
+      generation: this.generation,
+      held: this.held,
+      lane: this.lane,
+      sessions,
+    };
+  }
+
   /** Live snapshot of the pool's warm capacity for status surfaces. */
   stats(): MetaSessionPoolStats {
     const sessions = [...this.records.values()]
@@ -1077,6 +1207,7 @@ export class MetaSessionPool {
         failures: 0,
         generation,
         abortTurn: null,
+        recycleDue: false,
       };
       this.records.set(client, record);
       client.onExit(() => this.handleExit(client!));
@@ -1123,6 +1254,7 @@ export class MetaSessionPool {
     this.bootFailure = null;
     this.nextBootAt = 0;
     this.settle(warmed, record!);
+    this.recycleNextDue();
     if (options.continueAfterSuccess) {
       this.ensureTargetSize();
     }
@@ -1344,7 +1476,9 @@ export class MetaSessionPool {
     client: PooledClient,
     request: AcpTurnRequest,
     deadlineAt: number | undefined,
+    waitedMs: number,
   ): Promise<AcpTurnResult> {
+    const dispatchedAt = this.now();
     return new Promise<AcpTurnResult>((resolve, reject) => {
       let settled = false;
       let stopRequested = false;
@@ -1367,6 +1501,7 @@ export class MetaSessionPool {
               kind: stopKind,
               timeoutMs: request.timeoutMs,
               termination: confirmed ? 'confirmed' : 'unconfirmed',
+              ...(stopKind === 'timed_out' ? { waitedMs, ranMs: this.now() - dispatchedAt } : {}),
             }),
           );
         });

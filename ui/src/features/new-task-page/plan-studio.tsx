@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useApi } from '../../app/api-context.js';
 import { TerminalView } from '../../components/terminal-view.js';
 import { MermaidDiagram } from '../../components/mermaid-diagram.js';
@@ -121,6 +122,7 @@ export function PlanStudio({ feature, attachmentId, autoStart, disabled, onAdopt
   }, [autoStart, sessionId, disabled, startConsole]);
 
   // Real-time preview: poll the console's recent text (cheap, no AI).
+  const consolePollRef = useRef<(() => Promise<void>) | null>(null);
   useEffect(() => {
     if (!sessionId || consoleEnded) return;
     let controller: AbortController | null = null;
@@ -139,12 +141,12 @@ export function PlanStudio({ feature, attachmentId, autoStart, disabled, onAdopt
       }
     };
     void poll();
-    const timer = window.setInterval(() => void poll(), POLL_MS);
+    consolePollRef.current = poll;
     return () => {
       controller?.abort();
-      window.clearInterval(timer);
     };
   }, [api, feature.id, attachmentId, sessionId, consoleEnded]);
+  useVisibleInterval(() => void consolePollRef.current!(), sessionId && !consoleEnded ? POLL_MS : null);
 
   const runLivePlan = useCallback(async () => {
     const controller = new AbortController();

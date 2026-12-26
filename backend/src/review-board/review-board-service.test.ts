@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { createClock } from '../kernel/clock.js';
 import type { MetaRequest, MetaRunResult } from '../meta/meta-runner.js';
 import { MetaAbortError } from '../meta/meta-runner.js';
+import { ValidationError } from '../kernel/error-types.js';
+import type { ReviewBoardPerspectiveEvent } from './review-board-contract.js';
 import { MetaSessionsUnavailableError } from '../meta/meta-recovery.js';
 import { metaFanOutCapacity } from '../meta/warm-route-policy.js';
 import type { PrReview } from '../pr-review/pr-review-contract.js';
@@ -616,7 +618,7 @@ describe('immutable review runs', () => {
     const { deps, service, current } = harness();
     const board = await service.configure!('f9', { model: 'named', businessContext: 'Keys must be bounded.' });
     expect(board.run).toMatchObject({ status: 'prepared', model: 'named', providerId: 'copilot' });
-    const events: unknown[] = [];
+    const events: { type: string; status?: string }[] = [];
     await service.analyzeAll('f9', { emit: (event) => events.push(event) });
     const calls = vi.mocked(deps.ai.runDetailed).mock.calls.map(([request]) => request);
     expect(calls.at(-1)?.label).toBe('Review board · final-decision');
@@ -626,7 +628,9 @@ describe('immutable review runs', () => {
     expect(current().reviewBoardRun?.status).toBe('completed');
     expect(service.get('f9').analyses?.business.assessment).toBe('no-concerns');
     expect(service.get('f9').analyses?.security.resolvedModel).toBeNull();
-    expect(events.length).toBe(calls.length * 2);
+    expect(events.filter((event) => ['analyzing', 'analyzed'].includes(event.type)).length).toBe(calls.length * 2);
+    expect(events.map((event) => event.type).filter((type) => type === 'phase')).toHaveLength(2);
+    expect(events.at(-1)).toEqual({ type: 'done', status: 'completed' });
     await service.configure!('f9', {});
     expect(service.get('f9').analyses).toEqual({});
     expect(current().reviewBoardHistory).toHaveLength(1);
@@ -767,6 +771,392 @@ describe('immutable review runs', () => {
     expect(service.get('f9').problem).toBe('short');
     current().description = null;
     expect(service.get('f9').problem).toContain('problem has not been explained yet');
+  });
+  describe('server-owned review runs', () => {
+    type Event = ReviewBoardPerspectiveEvent;
+    function deferred<T = void>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((done) => { resolve = done; });
+      return { promise, resolve };
+    }
+    const untilAborted = (request: MetaRequest) => new Promise<MetaRunResult>((_resolve, reject) => {
+      if (request.signal!.aborted) reject(request.signal!.reason);
+      request.signal!.addEventListener('abort', () => reject(request.signal!.reason));
+    });
+    const strictConfig = (coldFallback: Partial<typeof reviewBoardDefaults.coldFallback> = {}) => ({
+      ...reviewBoardDefaults, lensRetryBackoffMs: 0,
+      coldFallback: { ...reviewBoardDefaults.coldFallback, ...coldFallback },
+    });
+    const capacity = (statuses: Array<ReturnType<NonNullable<ReviewBoardServiceDeps['capacity']>['status']>>) => {
+      const release = vi.fn();
+      let index = 0;
+      return {
+        release,
+        port: {
+          status: vi.fn(() => statuses[Math.min(index++, statuses.length - 1)]),
+          reserve: vi.fn(() => release),
+        },
+      };
+    };
+
+    it('keeps preparing and running after the starting stream disconnects', async () => {
+      const { service, deps, current } = harness();
+      const collected = deferred();
+      const original = deps.context!.collect;
+      let preparationSignal: AbortSignal | undefined;
+      deps.context!.collect = vi.fn(async (input, options, signal) => {
+        preparationSignal = signal;
+        await collected.promise;
+        return original(input, options, signal);
+      });
+      const controller = new AbortController();
+      const events: Event[] = [];
+      const observed = service.analyzeAll('f9', { emit: (event) => events.push(event) }, controller.signal);
+      controller.abort();
+      await observed;
+      collected.resolve();
+      const tail: Event[] = [];
+      await expect(service.attach!('f9', { emit: (event) => tail.push(event) })).resolves.toBe(true);
+      expect(preparationSignal!.aborted).toBe(false);
+      expect(events).toEqual([{ type: 'phase', phase: 'preparing' }]);
+      expect(current().reviewBoardRun?.status).toBe('completed');
+      expect(tail.at(-1)).toEqual({ type: 'done', status: 'completed' });
+      const silent = vi.fn();
+      await service.analyzeAll('f9', { emit: silent }, controller.signal);
+      await service.attach!('f9', { emit: vi.fn() });
+      expect(silent).not.toHaveBeenCalled();
+    });
+
+    it('replays the current state to a reattached stream, tails it, and reports when nothing is running', async () => {
+      const { service, deps } = harness({ config: { ...reviewBoardDefaults, maxConcurrentReviews: 1 } });
+      await service.configure!('f9', {});
+      const gate = deferred();
+      let calls = 0;
+      deps.ai.runDetailed = vi.fn(async () => {
+        calls += 1;
+        if (calls > 1) await gate.promise;
+        return { text: cleanReview, sessionId: 's', transport: 'warm-acp' as const };
+      });
+      const run = service.analyzeAll('f9', { emit: vi.fn() });
+      await vi.waitFor(() => expect(calls).toBe(2));
+      const replay: Event[] = [];
+      const detached = new AbortController();
+      const second: Event[] = [];
+      const attached = service.attach!('f9', { emit: (event) => replay.push(event) });
+      const early = service.attach!('f9', { emit: (event) => second.push(event) }, detached.signal);
+      detached.abort();
+      await expect(early).resolves.toBe(true);
+      expect(replay[0]).toEqual({ type: 'phase', phase: 'reviewing' });
+      const analyzed = replay.filter((event) => event.type === 'analyzed');
+      expect(analyzed).toHaveLength(1);
+      expect(analyzed[0].type === 'analyzed' && analyzed[0].analysis.transport).toBe('warm');
+      expect(replay.filter((event) => event.type === 'analyzing')).toHaveLength(1);
+      gate.resolve();
+      await expect(attached).resolves.toBe(true);
+      await run;
+      expect(replay.at(-1)).toEqual({ type: 'done', status: 'completed' });
+      expect(second.some((event) => event.type === 'done')).toBe(false);
+      const idle: Event[] = [];
+      await expect(service.attach!('f9', { emit: (event) => idle.push(event) })).resolves.toBe(false);
+      expect(idle).toEqual([{ type: 'done', status: 'completed' }]);
+    });
+
+    it('ends observers with a cancelled run when preparation is cancelled', async () => {
+      const { service, deps, current } = harness();
+      deps.context!.collect = vi.fn((_input, _options, signal) => new Promise<never>((_resolve, reject) => {
+        if (signal!.aborted) reject(new Error('aborted'));
+        signal!.addEventListener('abort', () => reject(new Error('aborted')));
+      }));
+      const events: Event[] = [];
+      const run = service.analyzeAll('f9', { emit: (event) => events.push(event) });
+      service.cancel!('f9');
+      await run;
+      expect(events.at(-1)).toEqual({ type: 'done', status: undefined });
+      expect(current().reviewBoardRun).toBeUndefined();
+    });
+
+    it('resumes an interrupted run in the background, keeping completed analyses', async () => {
+      const { service, deps, current, set } = harness();
+      await service.configure!('f9', {});
+      deps.currentRevisions = async () => ({ headSha: 'cafe1234babe', baseSha: 'base', targetBranch: 'main' });
+      await service.analyzePerspective('f9', 'security');
+      set({ ...current(), reviewBoardRun: { ...current().reviewBoardRun!, status: 'interrupted', resumeBlocked: 'old' } });
+      vi.mocked(deps.ai.runDetailed).mockClear();
+      await expect(service.resume!('f9')).resolves.toBe('resumed');
+      await expect(service.resume!('f9')).resolves.toBe('skipped');
+      await service.attach!('f9', { emit: vi.fn() });
+      const labels = vi.mocked(deps.ai.runDetailed).mock.calls.map(([request]) => request.label);
+      expect(labels).not.toContain('Review board · security');
+      expect(labels.at(-1)).toBe('Review board · final-decision');
+      expect(current().reviewBoardRun).toMatchObject({ status: 'completed' });
+      expect(current().reviewBoardRun!.resumeBlocked).toBeUndefined();
+      await expect(service.resume!('f9')).resolves.toBe('skipped');
+    });
+
+    it('does not resume (and records why) when the PR head or pinned target changed', async () => {
+      let live = { headSha: 'cafe1234babe', baseSha: 'moved', targetBranch: 'main' };
+      const { service, deps, current, set } = harness({ currentRevisions: async () => live });
+      deps.context!.collect = vi.fn(async () => ({ fingerprint: 'c', skills: [], businessRequirements: '', evidence: '',
+        warnings: [], baseSha: 'moved' }));
+      await service.configure!('f9', {});
+      set({ ...current(), reviewBoardRun: { ...current().reviewBoardRun!, status: 'interrupted', context: { ...current().reviewBoardRun!.context, baseSha: 'pinned' } } });
+      await expect(service.resume!('f9')).resolves.toBe('blocked');
+      expect(current().reviewBoardRun!.resumeBlocked).toContain('changed since this review started');
+      live = { headSha: 'newer', baseSha: 'pinned', targetBranch: 'main' };
+      await expect(service.analyzeAll('f9', { emit: vi.fn() })).rejects.toThrow('Start a new review');
+      expect(deps.ai.runDetailed).not.toHaveBeenCalled();
+      set({ ...current(), changeGraph: { ...current().changeGraph, status: 'generating' } });
+      await expect(service.resume!('f9')).resolves.toBe('skipped');
+    });
+
+    it('retries an interrupted run manually when the evidence is unchanged, or when revisions are unavailable', async () => {
+      const { service, deps, current, set } = harness();
+      await service.configure!('f9', {});
+      deps.currentRevisions = async () => ({ headSha: 'cafe1234babe', baseSha: 'x', targetBranch: 'main' });
+      set({ ...current(), reviewBoardRun: { ...current().reviewBoardRun!, status: 'interrupted' } });
+      await service.analyzeAll('f9', { emit: vi.fn() });
+      expect(current().reviewBoardRun!.status).toBe('completed');
+      deps.currentRevisions = undefined;
+      set({ ...current(), reviewBoardRun: { ...current().reviewBoardRun!, status: 'interrupted' } });
+      vi.mocked(deps.ai.runDetailed).mockClear();
+      await service.analyzeAll('f9', { emit: vi.fn() });
+      expect(deps.ai.runDetailed).not.toHaveBeenCalled();
+    });
+
+    it('reserves the run width while preparing and releases it when the run ends', async () => {
+      const { port, release } = capacity([{ ready: 2, starting: 0, target: 4 }]);
+      const { service } = harness({ capacity: port });
+      await service.analyzeAll('f9', { emit: vi.fn() });
+      const expected = service.get('f9').run!.perspectiveIds.length;
+      expect(port.reserve).toHaveBeenCalledWith(expected, Date.parse('2026-02-02T00:00:00.000Z') + reviewBoardDefaults.reviewTimeoutMs);
+      expect(release).toHaveBeenCalledOnce();
+      await service.analyzeAll('f9', { emit: vi.fn() });
+      expect(port.reserve).toHaveBeenLastCalledWith(expected, expect.any(Number));
+      expect(port.status).not.toHaveBeenCalled();
+    });
+
+    it('waits for a warm session with visible capacity state before dispatching', async () => {
+      const { port } = capacity([
+        { ready: 0, starting: 2, target: 4, reason: 'The metasession pool is starting.' },
+        { ready: 0, starting: 2, target: 4, reason: 'The metasession pool is starting.' },
+        { ready: 0, starting: 1, target: 4 },
+        { ready: 1, starting: 1, target: 4 },
+      ]);
+      const wait = vi.fn(async () => {});
+      const { service, deps } = harness({ capacity: port, wait, requireWarm: () => true, liveMetaSessions: () => 1,
+        config: strictConfig({ enabled: false }) });
+      const events: Event[] = [];
+      deps.ai.runDetailed = vi.fn(async (request: MetaRequest) => {
+        request.onStart?.('warm');
+        return { text: cleanReview, sessionId: 'warm' };
+      });
+      await service.analyzeAll('f9', { emit: (event) => events.push(event) });
+      expect(events.filter((event) => event.type === 'capacity').map((event) => event.type === 'capacity' && event.state))
+        .toEqual(['waiting', 'waiting', 'ready']);
+      expect(events.find((event) => event.type === 'capacity')).toMatchObject({ starting: 2, target: 4, reason: 'The metasession pool is starting.' });
+      expect(wait).toHaveBeenCalledTimes(3);
+      expect(vi.mocked(deps.ai.runDetailed).mock.calls.every(([request]) => request.requireWarm && !request.forceCold)).toBe(true);
+    });
+
+    it.each([[undefined, ''], ['Low memory.', ' (Low memory.)']])('fails every perspective with a capacity reason (%s) when no session comes up and cold fallback is off', async (reason, suffix) => {
+      let now = Date.parse('2026-02-02T00:00:00.000Z');
+      const { port } = capacity([{ ready: 0, starting: 0, target: 4, ...(reason ? { reason } : {}) }]);
+      const { service, deps, current } = harness({ capacity: port, requireWarm: () => true,
+        config: { ...strictConfig({ enabled: false }), capacityWaitMs: 5_000 },
+        clock: createClock(() => now), wait: async () => { now += 2_000; } });
+      const events: Event[] = [];
+      await service.analyzeAll('f9', { emit: (event) => events.push(event) });
+      expect(deps.ai.runDetailed).not.toHaveBeenCalled();
+      expect(events.find((event) => event.type === 'capacity' && event.state === 'unavailable')).toBeDefined();
+      const run = current().reviewBoardRun!;
+      expect(run.status).toBe('failed');
+      expect(Object.values(run.failureClasses!).every((value) => value === 'capacity')).toBe(true);
+      expect(run.failures.security).toBe(`No warm metasession became ready within 6s${suffix}. Check Metasessions in the status bar, then retry the review.`);
+    });
+
+    it('stops waiting for capacity when the run is cancelled', async () => {
+      const { port } = capacity([{ ready: 0, starting: 1, target: 4 }]);
+      let cancel!: () => void;
+      const { service, deps, current } = harness({ capacity: port, requireWarm: () => true,
+        wait: async () => { cancel(); } });
+      cancel = () => service.cancel!('f9');
+      await service.analyzeAll('f9', { emit: vi.fn() });
+      expect(deps.ai.runDetailed).not.toHaveBeenCalled();
+      expect(current().reviewBoardRun!.status).toBe('cancelled');
+    });
+
+    it('stops at once when the run is cancelled while reading capacity', async () => {
+      let cancel!: () => void;
+      const port = { reserve: vi.fn(() => () => undefined), status: vi.fn(() => { cancel(); return { ready: 0, starting: 1, target: 2 }; }) };
+      const { service, deps, current } = harness({ capacity: port, requireWarm: () => true });
+      cancel = () => service.cancel!('f9');
+      await service.configure!('f9', {});
+      await service.analyzeAll('f9', { emit: vi.fn() });
+      expect(port.status).toHaveBeenCalledOnce();
+      expect(deps.ai.runDetailed).not.toHaveBeenCalled();
+      expect(current().reviewBoardRun!.status).toBe('cancelled');
+    });
+
+    it('runs perspectives tool-free on cold processes, bounded, when warm sessions are unavailable', async () => {
+      const { port } = capacity([{ ready: 0, starting: 0, target: 4, unavailable: 'Warm metasessions are unavailable.', reason: 'x' }]);
+      let active = 0;
+      let peak = 0;
+      const { service, deps, current } = harness({ capacity: port, requireWarm: () => true, liveMetaSessions: () => 4,
+        config: strictConfig({ maxConcurrent: 1 }), wait: async () => {} });
+      const events: Event[] = [];
+      deps.ai.runDetailed = vi.fn(async (request: MetaRequest) => {
+        if (request.requireWarm) return untilAborted(request);
+        active += 1; peak = Math.max(peak, active);
+        request.onStart?.('cold');
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        active -= 1;
+        return { text: cleanReview, sessionId: 'cold', transport: 'session' as const };
+      });
+      await service.analyzeAll('f9', { emit: (event) => events.push(event) });
+      const cold = vi.mocked(deps.ai.runDetailed).mock.calls.map(([request]) => request).filter((request) => !request.requireWarm);
+      expect(cold.length).toBe(current().reviewBoardRun!.perspectiveIds.length);
+      expect(cold.every((request) => request.forceCold && request.noTools && !request.toolsOptional)).toBe(true);
+      expect(peak).toBe(1);
+      expect(events).toContainEqual(expect.objectContaining({ type: 'capacity', state: 'cold-fallback', reason: 'Warm metasessions are unavailable.' }));
+      expect(events).toContainEqual({ type: 'analyzing', perspectiveId: 'security', transport: 'cold' });
+      expect(service.get('f9').analyses!.security.transport).toBe('cold');
+      expect(current().reviewBoardRun!.status).toBe('completed');
+    });
+
+    it('falls back cold only for a lens that was not dispatched in time, keeping warm results', async () => {
+      const timers: Array<{ ms: number; resolve: () => void }> = [];
+      const { service, deps, current } = harness({ requireWarm: () => true, liveMetaSessions: () => 1,
+        config: strictConfig({ afterMs: 50 }),
+        wait: (ms) => new Promise<void>((resolve) => { timers.push({ ms, resolve }); }) });
+      await service.configure!('f9', {});
+      const warmGate = deferred();
+      let dispatchedLabel: string | undefined;
+      deps.ai.runDetailed = vi.fn(async (request: MetaRequest) => {
+        if (request.forceCold) return { text: cleanReview, sessionId: 'cold', transport: 'session' as const };
+        if ((dispatchedLabel ??= request.label) === request.label && request.label !== 'Review board · final-decision') {
+          request.onStart?.('warm');
+          await warmGate.promise;
+          return { text: cleanReview, sessionId: 'warm', transport: 'warm-acp' as const };
+        }
+        return untilAborted(request);
+      });
+      const run = service.analyzeAll('f9', { emit: vi.fn() });
+      await vi.waitFor(() => expect(timers.length).toBeGreaterThan(1));
+      for (const timer of timers.splice(0)) timer.resolve();
+      await vi.waitFor(() => expect(vi.mocked(deps.ai.runDetailed).mock.calls.some(([request]) => request.forceCold)).toBe(true));
+      warmGate.resolve();
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        for (const timer of timers.splice(0)) timer.resolve();
+        if (current().reviewBoardRun!.status === 'completed') break;
+      }
+      await run;
+      const analyses = Object.values(service.get('f9').analyses!);
+      const warmLens = dispatchedLabel!.replace('Review board · ', '');
+      expect(analyses.filter((analysis) => analysis.transport === 'warm').map((analysis) => analysis.perspectiveId)).toEqual([warmLens]);
+      expect(analyses.filter((analysis) => analysis.transport === 'cold')).toHaveLength(analyses.length - 1);
+      expect(timers.every((timer) => timer.ms === 50)).toBe(true);
+    });
+
+    it('reports a cold fallback that also fails, and aborts warm waits when the run is cancelled', async () => {
+      const { port } = capacity([{ ready: 0, starting: 0, target: 4, unavailable: 'Warm metasessions are unavailable.' }]);
+      const { service, deps, current } = harness({ capacity: port, requireWarm: () => true, liveMetaSessions: () => 20,
+        config: strictConfig(), wait: async () => {} });
+      deps.ai.runDetailed = vi.fn(async (request: MetaRequest) => {
+        if (request.requireWarm) return untilAborted(request);
+        throw new Error('Authentication required');
+      });
+      const events: Event[] = [];
+      await service.analyzeAll('f9', { emit: (event) => events.push(event) });
+      expect(events).toContainEqual(expect.objectContaining({ type: 'failed', perspectiveId: 'security', failureClass: 'provider' }));
+      expect(current().reviewBoardRun!.status).toBe('failed');
+
+      const strict = harness({ requireWarm: () => true, liveMetaSessions: () => 20, config: strictConfig() });
+      strict.deps.ai.runDetailed = vi.fn((request: MetaRequest) => untilAborted(request));
+      await strict.service.configure!('f9', {});
+      const running = strict.service.analyzeAll('f9', { emit: vi.fn() });
+      await vi.waitFor(() => expect(strict.deps.ai.runDetailed).toHaveBeenCalled());
+      strict.service.cancel!('f9');
+      await running;
+      expect(strict.current().reviewBoardRun!.status).toBe('cancelled');
+    });
+
+    it('starts an interrupted run only once when resumes race', async () => {
+      const { service, deps, current, set } = harness();
+      await service.configure!('f9', {});
+      deps.currentRevisions = async () => ({ headSha: 'cafe1234babe', baseSha: 'x', targetBranch: 'main' });
+      set({ ...current(), reviewBoardRun: { ...current().reviewBoardRun!, status: 'interrupted' } });
+      await expect(Promise.all([service.resume!('f9'), service.resume!('f9')])).resolves.toEqual(['resumed', 'skipped']);
+      await service.attach!('f9', { emit: vi.fn() });
+      expect(current().reviewBoardRun!.status).toBe('completed');
+    });
+
+    it('keeps a warm result that landed as the lens gave up on it', async () => {
+      const { service, deps, current } = harness({ requireWarm: () => true, liveMetaSessions: () => 20,
+        config: strictConfig(), wait: async () => {} });
+      await service.configure!('f9', {});
+      await service.analyzeAll('f9', { emit: vi.fn() });
+      expect(current().reviewBoardRun!.status).toBe('completed');
+      vi.mocked(deps.ai.runDetailed).mockClear();
+      const events: Event[] = [];
+      await service.analyzeAll('f9', { emit: (event) => events.push(event) });
+      expect(deps.ai.runDetailed).not.toHaveBeenCalled();
+      expect(events.some((event) => event.type === 'analyzing' && event.transport === 'cold')).toBe(false);
+    });
+
+    it('retries transient capacity failures, then reports the perspective as a capacity failure', async () => {
+      const { service, deps, current } = harness({ requireWarm: () => true, config: strictConfig({ enabled: false }) });
+      await service.configure!('f9', {});
+      deps.ai.runDetailed = vi.fn(async () => {
+        throw new ValidationError('The warm pool is unavailable. Check CLI authentication.');
+      });
+      const events: Event[] = [];
+      await service.analyzeAll('f9', { emit: (event) => events.push(event) });
+      const lenses = current().reviewBoardRun!.perspectiveIds.length;
+      expect(deps.ai.runDetailed).toHaveBeenCalledTimes(lenses * 3);
+      expect(events.filter((event) => event.type === 'retrying' && event.perspectiveId === 'security')
+        .map((event) => event.type === 'retrying' && [event.attempt, event.failureClass, event.transport])).toEqual([[2, 'capacity', undefined], [3, 'capacity', undefined]]);
+      expect(events).toContainEqual(expect.objectContaining({ type: 'failed', perspectiveId: 'security', failureClass: 'capacity' }));
+      expect(deps.sleep).toHaveBeenCalledWith(0);
+    });
+
+    it('switches a lens to the cold path after a capacity failure when cold fallback is on', async () => {
+      const { service, deps } = harness({ requireWarm: () => true, config: strictConfig() });
+      await service.configure!('f9', {});
+      deps.ai.runDetailed = vi.fn(async (request: MetaRequest) => {
+        if (request.requireWarm) throw new ValidationError('The warm pool is unavailable.');
+        return { text: cleanReview, sessionId: 'cold' };
+      });
+      const events: Event[] = [];
+      await service.analyzeAll('f9', { emit: (event) => events.push(event) });
+      expect(events).toContainEqual(expect.objectContaining({ type: 'retrying', perspectiveId: 'security', transport: 'cold' }));
+      expect(service.get('f9').analyses!.security.transport).toBeUndefined();
+      expect(service.get('f9').run!.status).toBe('completed');
+    });
+
+    it('does not retry a dispatched turn that failed with a non-transient AI error', async () => {
+      const { service, deps, current } = harness({ requireWarm: () => true,
+        config: { ...strictConfig({ enabled: false }), transientRetryAttempts: 0 } });
+      await service.configure!('f9', {});
+      deps.ai.runDetailed = vi.fn(async (request: MetaRequest) => {
+        request.onStart?.('warm');
+        return { text: '{}', sessionId: 'warm' };
+      });
+      const events: Event[] = [];
+      await service.analyzeAll('f9', { emit: (event) => events.push(event) });
+      expect(events.some((event) => event.type === 'retrying')).toBe(false);
+      expect(deps.ai.runDetailed).toHaveBeenCalledTimes(current().reviewBoardRun!.perspectiveIds.length);
+      expect(current().reviewBoardRun!.failureClasses!.security).toBe('ai');
+    });
+
+    it('clears a recorded failure class once the perspective succeeds', async () => {
+      const { service, current, set } = harness();
+      await service.configure!('f9', {});
+      set({ ...current(), reviewBoardRun: { ...current().reviewBoardRun!, status: 'failed',
+        failures: { security: 'Provider timed out' }, failureClasses: { security: 'timeout' } } });
+      await service.analyzePerspective('f9', 'security');
+      expect(current().reviewBoardRun!.failureClasses).toEqual({});
+    });
   });
 });
 
@@ -1834,7 +2224,7 @@ describe('createReviewBoardService.analyzeAll', () => {
         return { text: cleanReview, sessionId: 's1' };
       }),
     };
-    const liveMetaSessions = vi.fn(() => metaFanOutCapacity(transport, live, target));
+    const liveMetaSessions = vi.fn(() => metaFanOutCapacity(transport, { sessions: live, target: live, limited: false }, target));
     const service = createReviewBoardService(
       baseDeps({ ai, inlinePrompts: true, liveMetaSessions }),
     );

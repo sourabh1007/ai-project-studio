@@ -85,6 +85,12 @@ describe('createAcpMetaRunner', () => {
     await runner.runDetailed({ featureId: 'f', prompt: 'p', model: 'named', requireWarm: true, deadlineAt: 100 });
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ model: 'named', hardDeadlineAt: 100 }), expect.anything());
   });
+  it('bounds the lease wait by the queue deadline and every turn by the absolute deadline', async () => {
+    const run = vi.fn(async () => result('ok'));
+    const runner = createAcpMetaRunner(deps({ run }));
+    await runner.runDetailed({ featureId: 'f', prompt: 'p', queueDeadlineAt: 30, deadlineAt: 130 });
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ deadlineAt: 30, hardDeadlineAt: 130 }), expect.anything());
+  });
   it.each([false, true])('keeps one warm observer through capacity, bootstrap and settlement (failure=%s)', async (fail) => {
     const phase = vi.fn();
     const beginAttempt = vi.fn(() => phase);

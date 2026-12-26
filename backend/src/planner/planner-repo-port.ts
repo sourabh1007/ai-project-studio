@@ -4,8 +4,11 @@ import type { PlannerTask } from './planner-contract.js';
 export interface PlannerRepo {
   create(task: PlannerTask): void;
   get(id: string): PlannerTask | null;
-  /** All tasks, newest date first then most recently created. */
-  list(): PlannerTask[];
+  /**
+   * Tasks newest date first then most recently created, optionally bounded to
+   * an inclusive `YYYY-MM-DD` date range and a row limit (indexed on date).
+   */
+  list(range?: { from?: string | null; to?: string | null; limit?: number | null }): PlannerTask[];
   update(task: PlannerTask): void;
   delete(id: string): void;
   /**

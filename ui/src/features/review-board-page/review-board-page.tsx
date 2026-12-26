@@ -1,4 +1,5 @@
 import { MetasessionHealthBanner } from '../settings/metasession-health.js';
+import { progressFill } from '../../lib/progress.js';
 import { useEffect, useMemo, useRef, useState, useCallback, useSyncExternalStore } from 'react';
 import { ReviewDuration } from './review-duration.js';
 import { ReviewContextSummary } from './review-context-summary.js';
@@ -16,7 +17,7 @@ import { aggregateAgentUsage } from '../../lib/agent-usage.js';
 import { AgentUsageValue } from '../../components/feature-agent-usage.js';
 import { reviewBoardActivityLines } from '../../lib/stream.js';
 import { parseFindingDetail } from '../../lib/finding-detail.js';
-import { analysisFailureCause } from '../../lib/analysis-failure.js';
+import { describeReviewCapacity, describeReviewFailure, summarizeReviewFailures } from '../../lib/review-failure.js';
 import {
   reviewBoardRunStore,
   type PerspectiveProgress,
@@ -60,6 +61,7 @@ import {
   WarningIcon,
 } from '../../components/icons.js';
 import { ReviewIconButton } from './review-icon-button.js';
+import { useReviewBoardDerived } from './review-board-derive.js';
 import type {
   ChangeGraphStep,
   CheckStatus,
@@ -422,6 +424,7 @@ export function ReviewBoardPage({
       configureReviewBoard: api.configureReviewBoard,
       analyzeReviewBoardPerspective: api.analyzeReviewBoardPerspective,
       analyzeReviewBoardPerspectives: api.analyzeReviewBoardPerspectives,
+      streamReviewBoardRun: api.streamReviewBoardRun,
       getPrReview: api.getPrReview,
       retryPrReviewStep: api.retryPrReviewStep,
       settleReviewBoardQueue: api.settleReviewBoardQueue,
@@ -767,7 +770,11 @@ export function ReviewBoardPage({
       attempt: 0,
     };
 
-  const progressValues = Object.values(progress);
+  // One memoized pass over perspectives, analyses and progress per change.
+  const {
+    perspectiveIds, totalPerspectives, finishedCount, activeCount, reviewingCount, failedProgress,
+    progressBusy, perspectivesComplete, runAnalysesCurrent, runAnalysesSufficient,
+  } = useReviewBoardDerived(board, progress);
   // Live per-perspective activity streamed from the backend over SSE — shows,
   // in real time, exactly what the AI reviewer is doing for the selected lens.
   const live = useUsageStream();
@@ -776,34 +783,16 @@ export function ReviewBoardPage({
     ? reviewBoardActivityLines(live, featureId, selectedId)
     : [];
   const analyzing =
-    state.running || prep.active || board?.run?.status === 'running' ||
-    progressValues.some(
-      (p) =>
-        p.status === 'analyzing' ||
-        p.status === 'pending' ||
-        p.status === 'retrying',
-    );
+    state.running || prep.active || board?.run?.status === 'running' || progressBusy;
   // Perspectives the reviewer has actually picked up — done, skipped, errored,
   // or currently in flight. Excludes those still queued as `pending` so the
   // "Reviewing N of M" progress reflects real activity (with parallel runs more
   // than one is in flight at once), not just the completed count.
-  const reviewingCount = progressValues.filter(
-    (p) => p.status !== 'pending',
-  ).length;
-  const failedCount = progressValues.filter(
-    (p) => p.status === 'error',
-  ).length;
-  const failureCause = analysisFailureCause(
-    progressValues.filter((p) => p.status === 'error').map((p) => p.error),
-  );
-  const totalPerspectives = board?.perspectives.length ?? 0;
-  const finishedCount = board?.perspectives.filter((p) =>
-    ['done', 'skipped', 'error'].includes(progress[p.id]?.status ?? '')).length ?? 0;
-  const activeCount = board?.perspectives.filter((p) =>
-    ['analyzing', 'retrying'].includes(progress[p.id]?.status ?? '')).length ?? 0;
+  const failedCount = failedProgress.length;
+  const failureGroups = useMemo(() => summarizeReviewFailures(failedProgress), [failedProgress]);
+  const capacityNotice = describeReviewCapacity(state.capacity);
   const finishedPercent = totalPerspectives ? finishedCount / totalPerspectives * 100 : 0;
 
-  const perspectiveIds = board?.perspectives.map((p) => p.id) ?? [];
   const reviewedN = reviewedCount(signoff, perspectiveIds);
   const missingBusinessContext = Boolean(board?.run?.perspectiveIds.includes('business') &&
     !board.run.context.businessRequirements.trim() &&
@@ -811,9 +800,7 @@ export function ReviewBoardPage({
   const incompleteBusinessMatrix = Boolean(board?.run?.perspectiveIds.includes('business') &&
     board.businessMatrix?.some((row) => row.assessment === 'ambiguous' || row.assessment === 'not-assessed'));
   const canSignoff = canCertifySignoff(signoff) && (!board?.run ||
-    (!missingBusinessContext && !incompleteBusinessMatrix && board.run.status === 'completed' && board.run.perspectiveIds.every((id) =>
-      board.analyses?.[id]?.runId === board.run?.id &&
-      board.analyses?.[id]?.assessment !== 'insufficient-evidence')));
+    (!missingBusinessContext && !incompleteBusinessMatrix && board.run.status === 'completed' && runAnalysesSufficient));
   const signoffNotice = signoffNoticeText(signoff);
 
   // Roll-up counts that reflect the reviewer's live resolve/ignore decisions —
@@ -849,12 +836,8 @@ export function ReviewBoardPage({
   }, [board?.uniqueFindings, board?.run?.id, liveContext.publications, state.publications]);
   const allReviewed = allPerspectivesReviewed(signoff, perspectiveIds);
   const reviewComplete = Boolean(board && analyzed && !analyzing && !state.queued && !missingBusinessContext && !incompleteBusinessMatrix &&
-    perspectiveIds.length > 0 && board.perspectives.every((perspective) =>
-      (progress[perspective.id]?.status === 'done' || board.analyses?.[perspective.id]?.assessment === 'not-applicable') &&
-      perspective.status !== 'not-started' &&
-      board.analyses?.[perspective.id]?.assessment !== 'insufficient-evidence') &&
-    (!board.run || (board.run.status === 'completed' && board.run.perspectiveIds.every((id) =>
-      board.analyses?.[id]?.runId === board.run?.id))));
+    perspectivesComplete &&
+    (!board.run || (board.run.status === 'completed' && runAnalysesCurrent)));
   const approved = approvedTarget?.featureId === featureId &&
     approvedTarget.headSha === board?.pull.headSha &&
     approvedTarget.runId === board?.run?.id &&
@@ -952,10 +935,13 @@ export function ReviewBoardPage({
   if (!board) return null;
   const commitUrl = board.pull.headSha ? reviewCommitUrl(board.pull.url, board.pull.headSha) : null;
 
-  const needsLatestEvidence = Boolean(prep.error && /remote head|target changed|review evidence changed/i.test(prep.error));
+  // An interrupted run whose PR head or pinned target moved cannot resume; it needs a fresh review.
+  const resumeBlocked = board.run?.status === 'interrupted' ? board.run.resumeBlocked : undefined;
+  const needsLatestEvidence = Boolean(resumeBlocked) ||
+    Boolean(prep.error && /remote head|target changed|review evidence changed/i.test(prep.error));
   const reviewFailed = failedCount > 0 && !analyzing;
   const pendingPublications = liveContext.publications.some((record) => record.status !== 'posted');
-  const statusErrors = [...new Set([prep.error, error, actionError].filter((message): message is string => Boolean(message)))];
+  const statusErrors = [...new Set([prep.error, error, actionError, resumeBlocked].filter((message): message is string => Boolean(message)))];
   const statusError = statusErrors[0];
   const needsAttention = statusError || reviewFailed ||
     liveContext.publicationsError || pendingPublications;
@@ -1118,7 +1104,15 @@ export function ReviewBoardPage({
           {reviewFailed && <div className="rb-status-item">
             <strong>Incomplete perspectives</strong>
             <p>{`${failedCount} perspective${failedCount === 1 ? '' : 's'} couldn't be analysed. No completed result was received; this is not a clean review.`}</p>
-            {failureCause && <details className="rb-status-details"><summary>Technical details</summary><ErrorText error={failureCause} /></details>}
+            <ul className="rb-failure-classes">
+              {failureGroups.map((group) => <li key={group.failureClass}>
+                <strong>{`${group.title} (${group.count})`}</strong> <span>{group.action}</span>
+              </li>)}
+            </ul>
+            {failureGroups.some((group) => group.details.length > 0) && <details className="rb-status-details">
+              <summary>Technical details</summary>
+              {failureGroups.flatMap((group) => group.details).map((detail) => <ErrorText key={detail} error={detail} />)}
+            </details>}
           </div>}
           {(liveContext.publicationsError || pendingPublications) && <div className="rb-status-item">
             <strong>PR comment status</strong>
@@ -1161,11 +1155,23 @@ export function ReviewBoardPage({
         />
       )}
 
+      {state.reconnecting && (
+        <div className="rb-analyzing rb-reconnecting" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <span>{`Reconnecting to the review… (attempt ${state.reconnecting.attempt}). The review keeps running on the backend; no perspective has failed.`}</span>
+        </div>
+      )}
+      {capacityNotice && (
+        <div className="rb-analyzing rb-capacity" role="status">
+          <ClockIcon size={14} aria-hidden="true" />
+          <span>{capacityNotice}</span>
+        </div>
+      )}
       {analyzing && !prep.active && !bannerHidden && (
         <div className="rb-analyzing rb-analyzing-live" role="status">
           <div className="rb-analysis-heading">
             <span className="spinner" aria-hidden="true" />
-            <span>
+            <span role="status">
               Reviewing {reviewingCount} of {totalPerspectives} perspectives.
             </span>
             <button
@@ -1185,7 +1191,7 @@ export function ReviewBoardPage({
           <div className="rb-analysis-track" role="progressbar" aria-label="Review progress"
             aria-valuemin={0} aria-valuemax={totalPerspectives || 1} aria-valuenow={finishedCount}
             aria-valuetext={`${finishedCount} of ${totalPerspectives} checks finished; ${activeCount} active`}>
-            <span className="rb-analysis-fill" style={{ width: `${finishedPercent}%` }} />
+            <span className="rb-analysis-fill" style={progressFill(finishedPercent)} />
             <span className="rb-analysis-activity" aria-hidden="true" style={{ left: `${finishedPercent}%` }} />
           </div>
         </div>
@@ -1419,7 +1425,7 @@ export function ReviewBoardPage({
           })}
         </nav>
 
-        <main className="rb-canvas">
+        <section className="rb-canvas" aria-label="Review detail">
           <div className="rb-panel-bar">
             <span className="rb-panel-bar-title">Detail</span>
             <FocusToggle
@@ -1640,13 +1646,19 @@ export function ReviewBoardPage({
                     'This perspective was judged not applicable to the change.'}
                 </div>
               )}
-              {selectedProgress.status === 'error' && (
-                <div className="rb-banner rb-banner-err" role="alert">
-                  <strong>Analysis failed.</strong>{' '}
-                  No completed result was received. Use the review retry above.
-                  {selectedProgress.error && <details><summary>Perspective failure details</summary>
-                    <ErrorText error={selectedProgress.error} /></details>}
-                </div>
+              {selectedProgress.status === 'error' && (() => {
+                const failure = describeReviewFailure(selectedProgress.error, selectedProgress.failureClass);
+                return <div className="rb-banner rb-banner-err" role="alert">
+                  <strong>{`${failure.title}.`}</strong>{' '}
+                  {failure.action}
+                  {failure.details.length > 0 && <details><summary>Perspective failure details</summary>
+                    <ErrorText error={failure.details[0]} /></details>}
+                </div>;
+              })()}
+              {selectedProgress.transport === 'cold' && (
+                <p className="rb-transport-note" role="note">
+                  Ran on a one-off CLI process because no warm metasession was free in time.
+                </p>
               )}
               {selectedProgress.status === 'pending' && (
                 <div className="rb-banner rb-banner-queued" role="status">
@@ -1813,7 +1825,7 @@ export function ReviewBoardPage({
               )}
             </section>
           )}
-        </main>
+        </section>
 
         <ExplainModel board={board} onOpenCodeReview={openEvidence} />
       </div>

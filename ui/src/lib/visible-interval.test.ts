@@ -37,10 +37,12 @@ describe('startVisibleInterval', () => {
     expect(doc.listeners.size).toBe(0);
   });
 
-  it('uses the real document by default', () => {
+  it('uses the real document by default and clamps intervals to the minimum', () => {
     vi.useFakeTimers();
     const tick = vi.fn();
     const stop = startVisibleInterval(tick, 500);
+    vi.advanceTimersByTime(500);
+    expect(tick).not.toHaveBeenCalled();
     vi.advanceTimersByTime(500);
     expect(tick).toHaveBeenCalledOnce();
     stop();

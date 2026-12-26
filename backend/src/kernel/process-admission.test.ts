@@ -58,6 +58,29 @@ describe('shared headless process admission', () => {
     expect(budget.stats().queued).toBe(0);
   });
 
+  it('keeps a share of the wait queue for IDE work that agent waiters cannot take', () => {
+    const budget = createProcessAdmission({ maxProcesses: 2, maxWarmProcesses: 1, maxQueued: 4, ideQueueReserve: 2 });
+    const closed = vi.fn();
+    const agent = [budget.reserveQueue(closed, 'agent'), budget.reserveQueue(closed, 'agent')];
+    expect(() => budget.reserveQueue(() => {}, 'agent')).toThrow(expect.objectContaining({ reason: 'queue-full' }));
+    const ide = [budget.reserveQueue(() => {}, 'ide'), budget.reserveQueue(() => {})];
+    expect(() => budget.reserveQueue(() => {}, 'ide')).toThrow(expect.objectContaining({ reason: 'queue-full' }));
+    agent[0].release();
+    ide[0].release();
+    const again = budget.reserveQueue(() => {}, 'agent');
+    expect(budget.stats().queued).toBe(3);
+    // The default reserve never leaves agent work without a slot of its own.
+    const tiny = createProcessAdmission({ maxProcesses: 2, maxWarmProcesses: 1, maxQueued: 2 });
+    tiny.reserveQueue(() => {}, 'agent');
+    expect(() => tiny.reserveQueue(() => {}, 'agent')).toThrow(expect.objectContaining({ reason: 'queue-full' }));
+    tiny.reserveQueue(() => {}, 'ide');
+    tiny.close();
+    budget.close();
+    expect(closed).toHaveBeenCalledTimes(1);
+    again.release();
+    expect(budget.stats().queued).toBe(0);
+  });
+
   it('keeps queue identities distinct and ignores a late abort after native admission', async () => {
     const budget = createProcessAdmission(config);
     const callback = vi.fn();

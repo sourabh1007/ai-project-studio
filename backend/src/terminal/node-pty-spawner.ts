@@ -12,10 +12,13 @@ import { resolveExecutable } from './executable-resolver.js';
  * terminal module's logic stays testable against the {@link PtyProcess} port.
  * Excluded from coverage like other IO/native adapters.
  */
-export function createNodePtySpawner(): PtySpawner {
+export function createNodePtySpawner(deps: {
+  /** Cached (prewarmed) existence probe so a spawn never runs a cold PATH scan. */
+  fileExists?: (candidate: string) => boolean;
+} = {}): PtySpawner {
   return {
     spawn(request: PtySpawnRequest): PtyProcess {
-      const file = resolveExecutable(request.command);
+      const file = resolveExecutable(request.command, { fileExists: deps.fileExists });
       const proc = pty.spawn(file, request.args, {
         name: 'xterm-color',
         cols: request.cols,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useApi } from '../../app/api-context.js';
 import { Spinner } from '../../components/loading.js';
 import { CodeBlockIcon, FolderIcon, PopOutIcon, PreviewIcon, RefreshIcon } from '../../components/icons.js';
@@ -63,10 +64,7 @@ export function SessionFileView({ session, path, mode, liveSignal = 0, onModeCha
 }) {
   const api = useApi();
   const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => setTick((value) => value + 1), FILE_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, []);
+  useVisibleInterval(() => setTick((value) => value + 1), FILE_REFRESH_MS);
   const revision = tick + liveSignal;
   const kind = previewKind(path);
   const shown: FileTabMode = kind && mode !== 'source' ? 'preview' : 'source';

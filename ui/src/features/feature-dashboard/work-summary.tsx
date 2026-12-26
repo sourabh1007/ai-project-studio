@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { formatDateTime, statusLabel } from '../../lib/format.js';
@@ -100,14 +101,11 @@ export function FeatureWorkSummaryPanel({ featureId }: { featureId: string }) {
   );
   const autoRefreshMs = 10_000;
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (!loading) {
-        reload();
-      }
-    }, autoRefreshMs);
-    return () => window.clearInterval(timer);
-  }, [autoRefreshMs, loading, reload]);
+  useVisibleInterval(() => {
+    if (!loading) {
+      reload();
+    }
+  }, autoRefreshMs);
 
   return (
     <section className="work-summary">

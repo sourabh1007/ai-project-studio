@@ -21,6 +21,7 @@ describe('persisted import review queue', () => {
     ]);
     const repo: PrReviewRepo = {
       get: (id) => entries.get(id) ?? null, listAll: () => [...entries.values()],
+      listReviewBoardPending: () => [...entries.values()].filter((item) => item.reviewBoardPending === true).map((item) => item.featureId),
       save: (item) => { entries.set(item.featureId, item); }, delete: vi.fn(),
       findFeatureByPull: vi.fn(),
     };

@@ -4,11 +4,14 @@ import type {
   UsageSummaryFeatureRow,
   UsageSummaryGroupRow,
   UsageSummaryReader,
-  UsageSummarySessionRow,
   UsageSummaryUsageRow,
 } from './usage-summary-contract.js';
 
-function use(sessionId: string, featureId: string, o: Partial<UsageSummaryUsageRow> = {}): UsageSummaryUsageRow {
+/** Per-session usage as recorded; `run` folds it into the per-node rows the SQL reader returns. */
+type UsageFixture = Omit<UsageSummaryUsageRow, 'groupId'> & { sessionId: string };
+interface SessionFixture { id: string; featureId: string; groupId: string | null }
+
+function use(sessionId: string, featureId: string, o: Partial<UsageFixture> = {}): UsageFixture {
   return {
     sessionId, featureId, sessions: 1, inputTokens: 10, outputTokens: 5, reasoningOutputTokens: 1,
     cost: 1, credits: 1, nanoAiu: 100, ...o,
@@ -18,20 +21,26 @@ const feat = (id: string, parentFeatureId: string | null = null, parentGroupId: 
   ({ id, parentFeatureId, parentGroupId });
 const grp = (id: string, featureId: string, parentGroupId: string | null = null): UsageSummaryGroupRow =>
   ({ id, featureId, parentGroupId });
-const ses = (id: string, featureId: string, groupId: string | null = null): UsageSummarySessionRow =>
+const ses = (id: string, featureId: string, groupId: string | null = null): SessionFixture =>
   ({ id, featureId, groupId });
 
 function run(data: {
   features?: UsageSummaryFeatureRow[]; groups?: UsageSummaryGroupRow[];
-  sessions?: UsageSummarySessionRow[]; usage?: UsageSummaryUsageRow[];
+  sessions?: SessionFixture[]; usage?: UsageFixture[];
 }) {
+  const sessions = data.sessions ?? [];
+  const usage = data.usage ?? [];
+  const byId = new Map(sessions.map((session) => [session.id, session]));
   const reader: UsageSummaryReader = {
     features: () => data.features ?? [], groups: () => data.groups ?? [],
-    sessions: () => data.sessions ?? [], usage: () => data.usage ?? [],
+    usage: () => usage.map(({ sessionId, ...row }) => ({
+      ...row, featureId: byId.get(sessionId)?.featureId ?? row.featureId, groupId: byId.get(sessionId)?.groupId ?? null,
+    })),
+    idleSessions: () => sessions.filter((session) => !usage.some((row) => row.sessionId === session.id))
+      .map((session) => ({ featureId: session.featureId, groupId: session.groupId, sessions: 1 })),
   };
   return createUsageSummaryService({ reader }).summary();
 }
-
 describe('usage summary service', () => {
   it('is empty with no data', () => {
     expect(run({})).toEqual({ features: {}, unattributed: null });

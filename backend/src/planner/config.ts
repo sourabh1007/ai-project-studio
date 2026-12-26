@@ -12,6 +12,8 @@ export const plannerConfigSchema = z.object({
   maxPrUrlLength: z.number().int().positive(),
   /** Default priority applied when a task is created without one. */
   defaultPriority: z.enum(['p0', 'p1', 'p2', 'p3']),
+  /** Hard cap (and default) on tasks returned by one list request, newest first. */
+  maxListLimit: z.number().int().min(100).max(50_000),
 });
 
 export type PlannerConfig = z.infer<typeof plannerConfigSchema>;
@@ -21,4 +23,5 @@ export const plannerDefaults: PlannerConfig = {
   maxNotesLength: 10_000,
   maxPrUrlLength: 2_000,
   defaultPriority: 'p2',
+  maxListLimit: 5_000,
 };

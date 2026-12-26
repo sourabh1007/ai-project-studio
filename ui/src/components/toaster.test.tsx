@@ -17,7 +17,7 @@ const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 describe('Toaster', () => {
   it('shows a toast and removes it after its duration', () => {
     render(<Toaster />);
-    act(() => { notify({ kind: 'success', title: 'Saved', message: 'Settings updated' }); });
+    act(() => { notify({ kind: 'success', toast: true, title: 'Saved', message: 'Settings updated' }); });
     const toast = screen.getByRole('status');
     expect(toast).toHaveTextContent('Saved');
     expect(toast).toHaveTextContent('Settings updated');
@@ -31,7 +31,7 @@ describe('Toaster', () => {
 
   it('pauses while hovered and resumes with the remaining time', () => {
     render(<Toaster />);
-    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    act(() => { notify({ kind: 'info', toast: true, title: 'Heads up' }); });
     advance(3000);
     const toast = screen.getByRole('status');
     fireEvent.mouseEnter(toast);
@@ -79,25 +79,25 @@ describe('Toaster', () => {
     expect(screen.queryByText('Saving failed')).not.toBeInTheDocument();
   });
 
-  it('dismisses critical errors on their own after 10 seconds and runs actions once', () => {
+  it('keeps critical errors until handled and runs actions once', () => {
     render(<Toaster />);
     const onSelect = vi.fn();
     act(() => {
       notify({ kind: 'error', title: 'Clone failed', critical: true });
-      notify({ kind: 'info', title: 'Update ready', action: { label: 'Restart', onSelect } });
+      notify({ kind: 'info', toast: true, title: 'Update ready', action: { label: 'Restart', onSelect } });
     });
     fireEvent.click(screen.getByRole('button', { name: 'Restart' }));
     expect(onSelect).toHaveBeenCalledOnce();
     expect(screen.queryByText('Update ready')).not.toBeInTheDocument();
-    advance(9999);
-    expect(screen.getByText('Clone failed')).toBeInTheDocument();
-    advance(1);
+    advance(60_000);
+    expect(screen.getByText('Clone failed').closest('.toast')?.querySelector('.toast-progress')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
     expect(screen.queryByText('Clone failed')).not.toBeInTheDocument();
   });
 
   it('keeps an explicit progress toast until it is dismissed', () => {
     render(<Toaster />);
-    act(() => { notify({ kind: 'info', title: 'Cloning acme/app…', durationMs: null }); });
+    act(() => { notify({ kind: 'info', toast: true, title: 'Cloning acme/app…', durationMs: null }); });
     expect(screen.getByText('Cloning acme/app…').closest('.toast')?.querySelector('.toast-progress')).toBeNull();
     advance(60_000);
     expect(screen.getByText('Cloning acme/app…')).toBeInTheDocument();
@@ -109,7 +109,7 @@ describe('Toaster', () => {
 describe('Toaster dismissal', () => {
   it('dismisses a toast with its close button', () => {
     render(<Toaster />);
-    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    act(() => { notify({ kind: 'info', toast: true, title: 'Heads up' }); });
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
     advance(1_000);
     expect(screen.queryByText('Heads up')).not.toBeInTheDocument();
@@ -126,14 +126,14 @@ describe('Toaster positioning', () => {
   it('keeps the region click-through and hides the bar without toasts', () => {
     render(<Toaster />);
     expect(screen.queryByRole('group', { name: 'Notification controls' })).not.toBeInTheDocument();
-    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    act(() => { notify({ kind: 'info', toast: true, title: 'Heads up' }); });
     expect(screen.getByRole('group', { name: 'Notification controls' })).toHaveTextContent('1 notifications');
     expect(region().style.transform).toBe('');
   });
 
   it('drags the stack within the viewport and persists the position', () => {
     const { unmount } = render(<Toaster />);
-    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    act(() => { notify({ kind: 'info', toast: true, title: 'Heads up' }); });
     placeAt(700, 600);
     const handle = screen.getByRole('button', { name: 'Move notifications' });
     fireEvent.pointerDown(handle, { button: 2, clientX: 750, clientY: 610 });
@@ -159,7 +159,7 @@ describe('Toaster positioning', () => {
 
   it('stops an active drag when unmounted or cancelled', () => {
     const { unmount } = render(<Toaster />);
-    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    act(() => { notify({ kind: 'info', toast: true, title: 'Heads up' }); });
     const handle = screen.getByRole('button', { name: 'Move notifications' });
     fireEvent.pointerDown(handle, { button: 0, clientX: 10, clientY: 10 });
     fireEvent.pointerCancel(window);
@@ -171,7 +171,7 @@ describe('Toaster positioning', () => {
 
   it('moves with arrow keys and resets with Home or the reset button', () => {
     render(<Toaster />);
-    act(() => { notify({ kind: 'info', title: 'Heads up' }); });
+    act(() => { notify({ kind: 'info', toast: true, title: 'Heads up' }); });
     placeAt(500, 400);
     const handle = screen.getByRole('button', { name: 'Move notifications' });
     expect(screen.queryByRole('button', { name: 'Reset notification position' })).not.toBeInTheDocument();
@@ -228,7 +228,7 @@ describe('Toaster positioning', () => {
 
   it('collapses the stack, keeping timers and persisting the choice', () => {
     const { unmount } = render(<Toaster />);
-    act(() => { notify({ kind: 'success', title: 'Saved' }); });
+    act(() => { notify({ kind: 'success', toast: true, title: 'Saved' }); });
     fireEvent.click(screen.getByRole('button', { name: 'Collapse notifications' }));
     expect(region()).toHaveClass('is-collapsed');
     expect(document.querySelector('.toaster-list')).toHaveAttribute('inert');
@@ -241,7 +241,7 @@ describe('Toaster positioning', () => {
     expect(region()).toHaveClass('is-collapsed');
     advance(3000);
     expect(screen.queryByText('Saved')).not.toBeInTheDocument();
-    act(() => { notify({ kind: 'info', title: 'Again' }); });
+    act(() => { notify({ kind: 'info', toast: true, title: 'Again' }); });
     fireEvent.click(screen.getByRole('button', { name: 'Expand notifications' }));
     expect(region()).not.toHaveClass('is-collapsed');
     expect(document.querySelector('.toaster-list')).not.toHaveAttribute('inert');

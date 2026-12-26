@@ -562,7 +562,7 @@ function ProvisionForm({
         localPath: path,
         mode,
       });
-      notify({ kind: 'success', title: 'Repository added', message: `${added.name} · ${added.localPath}` });
+      notify({ kind: 'success', title: 'Repository added', message: `${added.name} · ${added.localPath}`, toast: true });
       onAdded(added);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

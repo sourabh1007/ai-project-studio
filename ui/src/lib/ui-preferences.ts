@@ -48,7 +48,11 @@ export {
  */
 export type Appearance = 'desktop' | 'clarity' | 'futuristic';
 export type TextSize = 'small' | 'default' | 'large' | 'x-large';
-export type Density = 'compact' | 'cozy' | 'comfortable';
+/** App-wide UI zoom steps (percent), smallest to largest. */
+export const UI_ZOOM_STEPS = [90, 100, 110, 120, 130, 140, 150] as const;
+export type UiZoom = (typeof UI_ZOOM_STEPS)[number];
+export type UiZoomCommand = 'in' | 'out' | 'reset';
+export type Density = 'comfortable' | 'compact';
 export type Radius = 'sharp' | 'soft' | 'round';
 export type Motion = 'full' | 'reduced' | 'off';
 /** Screen corner where notifications stack. */
@@ -107,6 +111,8 @@ export interface UiPreferences {
   palette: IdePalette;
   accent: AccentValue;
   textSize: TextSize;
+  /** App-wide page zoom in percent (desktop shell); one of `UI_ZOOM_STEPS`. */
+  uiZoom: UiZoom;
   density: Density;
   radius: Radius;
   motion: Motion;
@@ -129,6 +135,12 @@ export interface UiPreferences {
   plannerAutosuggest: boolean;
   /** Planner quick-add: tidy the title (trim/capitalize) when adding. */
   plannerAutoformat: boolean;
+  /**
+   * Design-system revision the density/radius were chosen under. Before
+   * revision 2 the defaults were compact/sharp (and 'cozy' existed); those
+   * values migrate once to comfortable/soft, other stored choices are kept.
+   */
+  layoutVersion: 2;
 }
 
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
@@ -136,8 +148,9 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   palette: 'default',
   accent: 'blue',
   textSize: 'default',
-  density: 'compact',
-  radius: 'sharp',
+  uiZoom: 100,
+  density: 'comfortable',
+  radius: 'soft',
   motion: 'full',
   toastPlacement: 'bottom-right',
   font: 'system',
@@ -152,6 +165,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   plannerAutocorrect: true,
   plannerAutosuggest: true,
   plannerAutoformat: true,
+  layoutVersion: 2,
 };
 
 export const APPEARANCES: readonly Appearance[] = ['desktop', 'clarity', 'futuristic'];
@@ -161,7 +175,7 @@ export const TEXT_SIZES: readonly TextSize[] = [
   'large',
   'x-large',
 ];
-export const DENSITIES: readonly Density[] = ['compact', 'cozy', 'comfortable'];
+export const DENSITIES: readonly Density[] = ['comfortable', 'compact'];
 export const RADII: readonly Radius[] = ['sharp', 'soft', 'round'];
 export const MOTIONS: readonly Motion[] = ['full', 'reduced', 'off'];
 export const TOAST_PLACEMENTS: readonly ToastPlacement[] = ['bottom-right', 'top-right'];
@@ -196,21 +210,37 @@ export const TERMINAL_LINE_HEIGHTS: readonly TerminalLineHeight[] = [
   'relaxed',
 ];
 
-/** Base type ramp (px). Multiplied by the text-size factor. */
+/** Base type ramp (px): 11/12/13/14/16/20/24 with a 13px body. Multiplied by the text-size factor. */
 const BASE_TYPE = {
-  '--fs-page-title': 18,
-  '--lh-page-title': 24,
-  '--fs-section': 14,
-  '--lh-section': 20,
-  '--fs-card-title': 13,
-  '--lh-card-title': 18,
-  '--fs-body': 12,
-  '--lh-body': 16,
+  '--fs-display': 24,
+  '--lh-display': 32,
+  '--fs-page-title': 20,
+  '--lh-page-title': 28,
+  '--fs-section': 16,
+  '--lh-section': 22,
+  '--fs-card-title': 14,
+  '--lh-card-title': 20,
+  '--fs-body': 13,
+  '--lh-body': 18,
   '--fs-secondary': 12,
   '--lh-secondary': 16,
-  '--fs-meta': 11,
-  '--lh-meta': 14,
+  '--fs-meta': 12,
+  '--lh-meta': 16,
+  '--fs-micro': 11,
+  '--lh-micro': 14,
 } as const;
+
+/** Text-size floor (px): readable text never drops below 12px, micro-labels below 11px. */
+const TYPE_FLOOR: Partial<Record<keyof typeof BASE_TYPE, number>> = {
+  '--fs-body': 12,
+  '--fs-secondary': 12,
+  '--fs-meta': 12,
+  '--lh-meta': 16,
+  '--lh-body': 16,
+  '--lh-secondary': 16,
+  '--fs-micro': 11,
+  '--lh-micro': 14,
+};
 
 const TEXT_FACTOR: Record<TextSize, number> = {
   small: 0.92,
@@ -219,33 +249,25 @@ const TEXT_FACTOR: Record<TextSize, number> = {
   'x-large': 1.2,
 };
 
-/** Base 8px spacing ramp (px). Multiplied by the density factor. */
-const BASE_SPACE = {
-  '--space-1': 4,
-  '--space-2': 8,
-  '--space-3': 12,
-  '--space-4': 16,
-  '--space-5': 24,
-  '--space-6': 32,
-  '--space-7': 48,
-} as const;
-
-const DENSITY_FACTOR: Record<Density, number> = {
-  compact: 0.82,
-  cozy: 1,
-  comfortable: 1.18,
+/**
+ * Integer spacing scale (px) per density. Compact steps down to the next
+ * smaller value of the same 4/8/12/16/24/32/48 scale, so spacing is never
+ * fractional.
+ */
+const SPACE_SCALE: Record<Density, Record<'--space-1' | '--space-2' | '--space-3' | '--space-4' | '--space-5' | '--space-6' | '--space-7', number>> = {
+  comfortable: { '--space-1': 4, '--space-2': 8, '--space-3': 12, '--space-4': 16, '--space-5': 24, '--space-6': 32, '--space-7': 48 },
+  compact: { '--space-1': 4, '--space-2': 8, '--space-3': 8, '--space-4': 12, '--space-5': 16, '--space-6': 24, '--space-7': 32 },
 };
 
 const CONTROL_HEIGHT: Record<Density, { base: number; sm: number }> = {
+  comfortable: { base: 32, sm: 28 },
   compact: { base: 28, sm: 24 },
-  cozy: { base: 32, sm: 28 },
-  comfortable: { base: 38, sm: 32 },
 };
 
 const RADIUS_MAP: Record<Radius, { sm: number; md: number; lg: number }> = {
-  sharp: { sm: 2, md: 3, lg: 4 },
-  soft: { sm: 4, md: 8, lg: 10 },
-  round: { sm: 8, md: 14, lg: 20 },
+  sharp: { sm: 2, md: 4, lg: 6 },
+  soft: { sm: 6, md: 8, lg: 12 },
+  round: { sm: 8, md: 12, lg: 16 },
 };
 
 const FONT_STACK: Record<FontChoice, string> = {
@@ -308,7 +330,7 @@ const TERMINAL_FONT_SCALE: Partial<Record<TerminalFont, number>> = {
 const UI_WEIGHT: Record<FontWeight, [number, number, number]> = {
   light: [300, 500, 600],
   regular: [400, 500, 600],
-  medium: [500, 600, 700],
+  medium: [500, 600, 600],
   bold: [600, 700, 800],
 };
 
@@ -358,15 +380,15 @@ const MOTION_MAP: Record<
   { fast: string; med: string; slow: string; ease: string }
 > = {
   full: {
-    fast: '140ms cubic-bezier(0.22, 1, 0.36, 1)',
-    med: '240ms cubic-bezier(0.22, 1, 0.36, 1)',
-    slow: '420ms cubic-bezier(0.22, 1, 0.36, 1)',
-    ease: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    fast: '120ms cubic-bezier(0.2, 0, 0, 1)',
+    med: '200ms cubic-bezier(0.2, 0, 0, 1)',
+    slow: '320ms cubic-bezier(0.2, 0, 0, 1)',
+    ease: 'cubic-bezier(0.16, 1, 0.3, 1)',
   },
   reduced: {
-    fast: '90ms ease-out',
+    fast: '80ms ease-out',
     med: '120ms ease-out',
-    slow: '160ms ease-out',
+    slow: '120ms ease-out',
     ease: 'ease-out',
   },
   off: {
@@ -377,9 +399,6 @@ const MOTION_MAP: Record<
   },
 };
 
-function round(value: number): number {
-  return Math.round(value * 100) / 100;
-}
 
 /** True for a `#rrggbb` hex color string. */
 export function isHexColor(value: unknown): value is string {
@@ -397,6 +416,18 @@ function pickBool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
+/** True for one of the supported `UI_ZOOM_STEPS` values. */
+export function isUiZoom(value: unknown): value is UiZoom {
+  return (UI_ZOOM_STEPS as readonly unknown[]).includes(value);
+}
+
+/** The zoom after a zoom-in/out/reset command, clamped to the supported steps. */
+export function stepUiZoom(current: UiZoom, command: UiZoomCommand): UiZoom {
+  if (command === 'reset') return DEFAULT_UI_PREFERENCES.uiZoom;
+  const index = UI_ZOOM_STEPS.indexOf(current) + (command === 'in' ? 1 : -1);
+  return UI_ZOOM_STEPS[Math.min(UI_ZOOM_STEPS.length - 1, Math.max(0, index))];
+}
+
 /** A type guard for a persisted, possibly-partial preferences object. */
 export function normalizeUiPreferences(value: unknown): UiPreferences {
   const raw = (typeof value === 'object' && value !== null ? value : {}) as Record<
@@ -408,6 +439,12 @@ export function normalizeUiPreferences(value: unknown): UiPreferences {
     allowed: readonly T[],
     fallback: T,
   ): T => (isOneOf(allowed)(v) ? v : fallback);
+  // Before layout revision 2 the defaults were compact/sharp and 'cozy'
+  // existed; only those migrate (to comfortable/soft). Any other valid stored
+  // choice is an explicit preference and is kept.
+  const legacy = raw.layoutVersion !== 2;
+  const density = legacy && (raw.density === 'compact' || raw.density === 'cozy') ? undefined : raw.density;
+  const radius = legacy && raw.radius === 'sharp' ? undefined : raw.radius;
   return {
     appearance: pick(
       raw.appearance,
@@ -418,8 +455,9 @@ export function normalizeUiPreferences(value: unknown): UiPreferences {
     accent:
       parseAccentValue(raw.accent) ?? DEFAULT_UI_PREFERENCES.accent,
     textSize: pick(raw.textSize, TEXT_SIZES, DEFAULT_UI_PREFERENCES.textSize),
-    density: pick(raw.density, DENSITIES, DEFAULT_UI_PREFERENCES.density),
-    radius: pick(raw.radius, RADII, DEFAULT_UI_PREFERENCES.radius),
+    uiZoom: isUiZoom(raw.uiZoom) ? raw.uiZoom : DEFAULT_UI_PREFERENCES.uiZoom,
+    density: pick(density, DENSITIES, DEFAULT_UI_PREFERENCES.density),
+    radius: pick(radius, RADII, DEFAULT_UI_PREFERENCES.radius),
     motion: pick(raw.motion, MOTIONS, DEFAULT_UI_PREFERENCES.motion),
     toastPlacement: pick(raw.toastPlacement, TOAST_PLACEMENTS, DEFAULT_UI_PREFERENCES.toastPlacement),
     font: pick(raw.font, FONTS, DEFAULT_UI_PREFERENCES.font),
@@ -463,6 +501,7 @@ export function normalizeUiPreferences(value: unknown): UiPreferences {
       raw.plannerAutoformat,
       DEFAULT_UI_PREFERENCES.plannerAutoformat,
     ),
+    layoutVersion: 2,
   };
 }
 
@@ -515,17 +554,18 @@ export function deriveCssVariables(
   const accent = resolveAccent(prefs.accent, theme);
   vars['--accent'] = accent.color;
   vars['--accent-contrast'] = accent.contrast;
+  vars['--accent-text'] = accent.text;
 
-  // Type ramp.
+  // Type ramp (whole pixels only).
   const tf = TEXT_FACTOR[prefs.textSize];
   for (const [name, base] of Object.entries(BASE_TYPE)) {
-    vars[name] = `${round(base * tf)}px`;
+    const floor = TYPE_FLOOR[name as keyof typeof BASE_TYPE] ?? 0;
+    vars[name] = `${Math.max(floor, Math.round(base * tf))}px`;
   }
 
   // Spacing + control sizing.
-  const df = DENSITY_FACTOR[prefs.density];
-  for (const [name, base] of Object.entries(BASE_SPACE)) {
-    vars[name] = `${round(base * df)}px`;
+  for (const [name, value] of Object.entries(SPACE_SCALE[prefs.density])) {
+    vars[name] = `${value}px`;
   }
   const ch = CONTROL_HEIGHT[prefs.density];
   vars['--control-height'] = `${ch.base}px`;

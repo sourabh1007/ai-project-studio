@@ -41,7 +41,7 @@ export interface CloneTrackerDeps {
  */
 export function trackRepoClone(job: RepoCloneJob, deps: CloneTrackerDeps): void {
   const progress = deps.notify({
-    kind: 'info', title: `Cloning ${job.name}…`, durationMs: null, key: `clone:${job.id}`,
+    kind: 'info', title: `Cloning ${job.name}…`, durationMs: null, key: `clone:${job.id}`, record: false,
     message: `Into ${job.localPath}. You can keep working; you'll be told when it's ready.`,
   });
   let failures = 0;
@@ -73,7 +73,7 @@ export function trackRepoClone(job: RepoCloneJob, deps: CloneTrackerDeps): void 
         message: current.error ?? 'git clone failed.' });
       return;
     }
-    deps.notify({ kind: 'success', title: `${job.name} is ready`, message: `Cloned into ${job.localPath}.` });
+    deps.notify({ kind: 'success', title: `${job.name} is ready`, message: `Cloned into ${job.localPath}.`, toast: true });
     if (current.repository) deps.onAdded(current.repository);
   };
   deps.schedule(() => void poll(), CLONE_POLL_MS);

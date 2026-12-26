@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useApi } from '../../app/api-context.js';
 import { HistoryChart, type HistoryPoint } from '../monitoring/insights.js';
 import { useAsync } from '../../hooks/use-async.js';
@@ -1133,11 +1134,7 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
         live.sessions.some((s) => s.state === 'warming' || s.state === 'busy')),
   ) || Boolean(status.data?.reserved?.sessions.some((s) => s.state === 'busy'));
 
-  useEffect(() => {
-    const intervalMs = converging ? CONVERGING_POLL_MS : POLL_MS;
-    const timer = setInterval(status.reload, intervalMs);
-    return () => clearInterval(timer);
-  }, [status.reload, converging]);
+  useVisibleInterval(status.reload, converging ? CONVERGING_POLL_MS : POLL_MS);
 
   async function save() {
     setError(null);

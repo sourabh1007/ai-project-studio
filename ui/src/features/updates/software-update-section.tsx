@@ -1,4 +1,5 @@
 import { Button, Card } from '../../components/ui.js';
+import { progressFill } from '../../lib/progress.js';
 import { useAppUpdates } from '../../hooks/use-app-updates.js';
 
 /**
@@ -75,7 +76,7 @@ export function SoftwareUpdateSection({ embedded }: { embedded?: boolean } = {})
           >
             <div
               className="update-banner-progress-fill"
-              style={{ width: `${ui.progressPercent}%` }}
+              style={progressFill(ui.progressPercent)}
             />
           </div>
           {ui.detail && <p className="page-subtitle">{ui.detail}</p>}

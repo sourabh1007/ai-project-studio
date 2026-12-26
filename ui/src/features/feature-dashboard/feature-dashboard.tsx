@@ -51,20 +51,19 @@ import { useLiveSelector } from '../../lib/live-store.js';
 import { SharedContextPanel } from '../shared-context/shared-context-panel.js';
 import { useMotion } from '../../hooks/use-motion.js';
 
+/** Colour-blind-safe chart tokens (design-tokens.css), themed per light/dark. */
 const PALETTE = [
-  '#818cf8',
-  '#22d3ee',
-  '#34d399',
-  '#fbbf24',
-  '#f472b6',
-  '#f87171',
-  '#a78bfa',
-  '#4ade80',
+  'var(--chart-1)',
+  'var(--chart-5)',
+  'var(--chart-3)',
+  'var(--chart-2)',
+  'var(--chart-6)',
+  'var(--chart-4)',
 ];
-const TOKEN_IN = '#22d3ee';
-const TOKEN_OUT = '#818cf8';
-const AIC_COLOR = '#818cf8';
-const TIME_COLOR = '#34d399';
+const TOKEN_IN = 'var(--chart-5)';
+const TOKEN_OUT = 'var(--chart-4)';
+const AIC_COLOR = 'var(--chart-1)';
+const TIME_COLOR = 'var(--chart-3)';
 
 const numberFmt = new Intl.NumberFormat('en-US');
 const snapshotFmt = new Intl.DateTimeFormat('en-US', {
@@ -840,13 +839,13 @@ function Charts({
                   stroke="var(--text-faint)"
                   tickLine={false}
                   axisLine={false}
-                  fontSize={11}
+                  fontSize={12}
                 />
                 <YAxis
                   stroke="var(--text-faint)"
                   tickLine={false}
                   axisLine={false}
-                  fontSize={11}
+                  fontSize={12}
                   width={40}
                 />
                 <Tooltip
@@ -909,13 +908,13 @@ function Charts({
                   stroke="var(--text-faint)"
                   tickLine={false}
                   axisLine={false}
-                  fontSize={11}
+                  fontSize={12}
                 />
                 <YAxis
                   stroke="var(--text-faint)"
                   tickLine={false}
                   axisLine={false}
-                  fontSize={11}
+                  fontSize={12}
                   width={40}
                 />
                 <Tooltip

@@ -54,25 +54,36 @@ describe('usage summary repo (db integration)', () => {
     expect(reader.features().map((f) => f.id).sort()).toEqual(['child', 'root']);
     expect(reader.features().find((f) => f.id === 'child')?.parentFeatureId).toBe('root');
     expect(reader.groups()).toEqual([{ id: 'g1', featureId: 'root', parentGroupId: null }]);
-    expect(reader.sessions().find((s) => s.id === 'live')).toMatchObject({ featureId: 'root', groupId: 'g1' });
-
+    // Pre-aggregated per tree node: the group, the feature root (incl. deleted
+    // and meta sessions) and the child feature. 'other' kinds are excluded.
     const rows = reader.usage();
-    const byId = Object.fromEntries(rows.map((r) => [r.sessionId, r]));
-    expect(rows).toHaveLength(5); // live(merged), zero, warm1, warm2, gone — 'other' kind excluded
-    expect(byId['skip-other-kind']).toBeUndefined();
-    expect(byId.live).toMatchObject({ sessions: 1, inputTokens: 30, credits: null, knownCredits: 5, unavailableCharges: 1 });
-    expect(byId.zero).toMatchObject({ credits: 0, inputTokens: 0 });
-    expect(byId.zero.unavailableCharges).toBeUndefined();
-    expect(byId.warm1).toMatchObject({ credits: 2, inputTokens: 5 });
-    expect(byId.warm2).toMatchObject({ credits: null, inputTokens: 0, unavailableCharges: 1 });
-    expect(byId.gone).toMatchObject({ credits: 3 });
-
+    const node = (featureId: string, groupId: string | null) =>
+      rows.find((row) => row.featureId === featureId && row.groupId === groupId)!;
+    expect(rows).toHaveLength(3);
+    expect(node('root', 'g1')).toMatchObject({ sessions: 1, inputTokens: 30, credits: null, knownCredits: 5, unavailableCharges: 1 });
+    expect(node('root', null)).toMatchObject({ sessions: 3, inputTokens: 15, credits: null, knownCredits: 5, unavailableCharges: 1 });
+    expect(node('child', null)).toMatchObject({ sessions: 1, credits: 0, inputTokens: 0 });
+    expect(node('child', null).unavailableCharges).toBeUndefined();
+    expect(reader.idleSessions()).toEqual([{ featureId: 'root', groupId: null, sessions: 2 }]);
     const summary = createUsageSummaryService({ reader }).summary();
     expect(summary.features.root.groups.g1.totals.sessions).toBe(1);
     expect(summary.features.root.totals.sessions).toBe(7); // live, gone, warm1, warm2, 2 usage-less sessions, child's zero session
     expect(summary.features.root.sessionsWithoutUsage).toBe(2);
     expect(summary.features.child.state).toBe('complete');
     expect(summary.features.root.state).toBe('partial');
+    db.close();
+  });
+  it('finds usage-less sessions through per-session indexes instead of scanning usage history', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT feature_id, group_id, COUNT(*) FROM sessions AS session
+      WHERE NOT EXISTS (SELECT 1 FROM usage_events AS event WHERE event.session_id = session.id
+          AND event.feature_id IS NOT NULL AND event.kind IN ('dev'))
+        AND NOT EXISTS (SELECT 1 FROM meta_usage_records AS meta WHERE meta.session_id = session.id)
+        AND NOT EXISTS (SELECT 1 FROM retained_usage AS retained WHERE retained.session_id = session.id)
+      GROUP BY feature_id, group_id`).all().map((row) => String((row as { detail: string }).detail)).join('\n');
+    expect(plan).toMatch(/SEARCH event USING .*INDEX/);
+    expect(plan).toContain('idx_retained_usage_session_id');
+    expect(plan).not.toMatch(/SCAN (event|meta|retained)\b/);
     db.close();
   });
 });

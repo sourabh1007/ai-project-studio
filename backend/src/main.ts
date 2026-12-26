@@ -21,7 +21,7 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 
 import { createClock } from './kernel/clock.js';
-import { createBackgroundJobs } from './background-jobs/background-jobs-service.js';
+import { BackgroundJobBackoffError, createBackgroundJobs } from './background-jobs/background-jobs-service.js';
 import { createResourceOptimizer } from './background-jobs/resource-optimizer.js';
 import { BACKGROUND_JOBS_NAMESPACE, backgroundJobsConfigSchema, backgroundJobsDefaults, type BackgroundJobsConfig } from './background-jobs/config.js';
 import { createIdGenerator } from './kernel/id-generator.js';
@@ -229,6 +229,7 @@ import { createCliUsageTailer } from './usage/cli-usage-tailer.js';
 import { createMcpLogCapture } from './mcp-usage/mcp-log-capture.js';
 import { createCliMcpLogReader } from './provider/cli-store/cli-mcp-log-reader.js';
 import { createMcpLogOwners } from './persistence/mcp-log-owners.js';
+import { createMcpLogCheckpointRepo } from './persistence/mcp-log-checkpoint-repo.js';
 import { MCP_USAGE_NAMESPACE, mcpUsageConfigSchema, mcpUsageDefaults, type McpUsageConfig } from './mcp-usage/config.js';
 import { createSessionModelResolver } from './usage/session-model-resolver.js';
 
@@ -474,7 +475,7 @@ import { createAgencyMcpBuiltinRuntime } from './mcp/agency-mcp-builtin-runtime.
 import { createAgencyMcpOptions } from './mcp/agency-mcp-options.js';
 import { createStudioMcpHealth, reconcileStudioMcpRegistrations } from './mcp/studio-mcp-health.js';
 import { createMcpConfigWrites } from './mcp/mcp-config-writes.js';
-import { resolveExecutable } from './terminal/executable-resolver.js';
+import { executableCandidates, resolveExecutable } from './terminal/executable-resolver.js';
 import { createCachedExists, createTtlMemo } from './kernel/cached-exists.js';
 import { registerIdeControlTools, registerStudioMcpTools } from './automation/mcp/studio-mcp-tools.js';
 import type { McpToolEntry } from './mcp/mcp-contract.js';
@@ -638,9 +639,9 @@ import { createReviewContextDiscovery } from './review-board/review-context-disc
 import { createGitReviewContextSource } from './review-board/review-context-git.js';
 import { createReviewContextCommandRunner } from './review-board/review-context-process-adapter.js';
 import { createReviewBoardQueue } from './review-board/review-board-queue.js';
+import { streamReviewBoard } from './review-board/review-board-stream.js';
 import type {
   ReviewBoardEventMap,
-  ReviewBoardStreamSink,
 } from './review-board/review-board-contract.js';
 import { createAgentRegistry } from './agents/agent-registry.js';
 import { createAgentService } from './agents/agent-service.js';
@@ -1009,6 +1010,10 @@ async function main(): Promise<void> {
     now: () => Date.now(), maxJobs: jobsConfig.maxJobs,
     schedule: (callback, ms) => { const timer = setTimeout(callback, ms); timer.unref(); return () => clearTimeout(timer); },
     onError: (id, error) => logger.error('Background job failed', { id, error }),
+    maxBackoffMs: jobsConfig.maxBackoffMs,
+    onStillFailing: (id, { failures, retryAt }) => logger.warn('Background job still failing', {
+      id, failures, nextRetryAt: retryAt === null ? null : new Date(retryAt).toISOString(),
+    }),
   });
   const gitConfig = config[GIT_NAMESPACE] as GitConfig;
   const githubCliConfig = config[GITHUB_CLI_NAMESPACE] as GithubCliConfig;
@@ -1096,8 +1101,11 @@ async function main(): Promise<void> {
     store: configOverrideRepo,
     registry,
     clock,
-    onChanged: (namespace) =>
-      logger.info('Configuration override changed', { namespace }),
+    onChanged: (namespace) => {
+      logger.info('Configuration override changed', { namespace });
+      // A settings change may fix the cause of a failing job; retry promptly.
+      backgroundJobs.resetBackoff();
+    },
   });
 
   // Paths whose (pre-resolution) values reference a secret, so `GET /config`
@@ -1334,7 +1342,17 @@ async function main(): Promise<void> {
     (dir) => readdir(dir).catch(() => []));
   const resolveCliExecutable = (command: string): string => resolveExecutable(command, { fileExists: cliExists });
   /** Forget discovery results, e.g. after installing or updating a CLI. */
-  const forgetCliDiscovery = (): void => { cliExists.clear(); cliListDir.clear(); };
+  // Every PATH x PATHEXT candidate of the configured CLIs is probed asynchronously
+  // at startup, whenever PATH changes and before install-status routes respond,
+  // so synchronous resolution (status reads, ConPTY spawn) only hits the cache.
+  const prewarmCliDiscovery = (): Promise<void> => cliExists.prewarm([
+    copilotConfig.executable, agencyConfig.executable, claudeConfig.executable,
+  ].flatMap((command) => executableCandidates(command)).concat(
+    pathJoin(homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude'),
+  ));
+  // Bounded so a hung network PATH entry cannot stall startup; probing continues in the background.
+  await Promise.race([prewarmCliDiscovery(), new Promise<void>((resolve) => { setTimeout(resolve, 3_000).unref(); })]);
+  const forgetCliDiscovery = (): void => { cliExists.clear(); cliListDir.clear(); void prewarmCliDiscovery(); };
 
   // Ensures the bundled Microsoft `agency` CLI is installed. Detection probes the
   // per-user install location(s); the install is streamed to the UI on first run.
@@ -1411,6 +1429,7 @@ async function main(): Promise<void> {
       .some((entry) => entry === dir);
     if (!alreadyOnPath) {
       process.env.PATH = current ? `${dir}${pathDelimiter}${current}` : dir;
+      void prewarmCliDiscovery();
     }
   };
   if (isProviderEligible(AGENCY_NAMESPACE)) refreshAgencyPath();
@@ -1458,6 +1477,7 @@ async function main(): Promise<void> {
       .some((entry) => entry === dir);
     if (!alreadyOnPath) {
       process.env.PATH = current ? `${dir}${pathDelimiter}${current}` : dir;
+      void prewarmCliDiscovery();
     }
   };
   refreshCopilotPath();
@@ -1473,6 +1493,7 @@ async function main(): Promise<void> {
     const directory = dirname(executable);
     if (!(process.env.PATH ?? '').split(pathDelimiter).includes(directory)) {
       process.env.PATH = [directory, process.env.PATH].filter(Boolean).join(pathDelimiter);
+      void prewarmCliDiscovery();
     }
   };
   refreshClaudePath();
@@ -2254,13 +2275,18 @@ async function main(): Promise<void> {
       });
     },
     reader: createCliMcpLogReader(pathJoin(homedir(), copilotHistoryConfig.subdir, 'session-state')),
+    checkpoints: createMcpLogCheckpointRepo(db),
+    now: () => Date.now(),
     usage: mcpUsageRepo,
-    // A partially readable log is a data-quality note (already logged once per
-    // source); only unreadable logs or failed enumeration fail the job.
-    logger: { warn: (message, data) => {
-      if (message !== 'MCP usage log capture is partial') mcpCaptureIssue = message;
-      logger.warn(message, data);
-    } },
+    // A partially readable log is a data-quality note (warned once per source,
+    // persisted); only unreadable logs or failed enumeration fail the job.
+    logger: {
+      warn: (message, data) => {
+        if (message !== 'MCP usage log capture is partial') mcpCaptureIssue = message;
+        logger.warn(message, data);
+      },
+      debug: (message, data) => logger.debug(message, data),
+    },
   });
   backgroundJobs.register({
     id: 'mcp-usage', label: 'MCP and skill usage collection', category: 'usage', pausable: true,
@@ -2859,7 +2885,7 @@ async function main(): Promise<void> {
 
   let terminalManager: ReturnType<typeof createTerminalManager> | null = null;
   const terminalPermissions = createTerminalPermissions({
-    standard: createNodePtySpawner(),
+    standard: createNodePtySpawner({ fileExists: cliExists }),
     elevation: await createWindowsTerminalElevation(terminalConfig.elevationTimeoutMs),
     restart: async (id) => {
       const session = sessionRepo.get(id);
@@ -3300,7 +3326,7 @@ async function main(): Promise<void> {
     const cached = quotaServices.get(providerId);
     if (cached) return cached.service;
     const probe = createPtyPlanUsageProbe({
-      spawner: createNodePtySpawner(),
+      spawner: createNodePtySpawner({ fileExists: cliExists }),
       resolveCommand: () => {
         const active = exposedMetaSettings.get();
         executionPolicy.assertActive(providerId);
@@ -3591,19 +3617,18 @@ async function main(): Promise<void> {
     const pool: MetaSessionPool = makePool('agent', warmPoolCfg.size, () => {
       const reading = processAdmission.memory();
       const pressure = resourceMonitor.snapshot();
-      const ideStats = idePool?.stats();
-      const active = (stats: ReturnType<MetaSessionPool['stats']>) => stats.sessions.filter((session) => !session.retiring);
+      const ideCounts = idePool?.counts();
+      const active = (counts: ReturnType<MetaSessionPool['counts']>) => counts.live - counts.retiring;
       return evaluateAgentGrowth({
         freeMemoryMb: reading?.freeMemoryMb ?? null,
         minFreeMemoryMb: reading?.minFreeMemoryMb ?? sharedMemoryReserveMb(),
         sessionMemoryMb: liveSessionMemoryMb,
-        startingSessions: lanePools.reduce((count, lanePool) =>
-          count + active(lanePool.stats()).filter((session) => session.state === 'warming').length, 0),
+        startingSessions: lanePools.reduce((count, lanePool) => count + lanePool.counts().warming, 0),
         cpuBusy: pressure.status === 'pressure' && pressure.reasons.includes('high-cpu'),
         warmProcesses: processAdmission.stats().warmProcesses,
         maxWarmProcesses: processAdmission.limits().maxWarmProcesses,
-        reservedDeficit: ideStats ? Math.max(0, ideStats.size - active(ideStats).length) : 0,
-        agentSessions: active(pool.stats()).length,
+        reservedDeficit: ideCounts ? Math.max(0, ideCounts.size - active(ideCounts)) : 0,
+        agentSessions: active(pool.counts()),
       });
     });
     // The reserve starts first so it always gets its process slots.
@@ -3617,7 +3642,7 @@ async function main(): Promise<void> {
         restart: (reason) => { resourceOptimizer.demand(); for (const lanePool of lanePools) lanePool.restart(reason); },
         recycle: recycleAll,
         // Every generation bump goes through all lanes, so they share one generation.
-        generation: () => pool.stats().generation ?? 0,
+        generation: () => pool.counts().generation,
         probe: async (timeoutMs) => {
           const result = await (idePool ?? pool).run({ prompt: 'Reply with the single word OK.', timeoutMs, cwd: warmCwd },
             { purpose: HEALTH_PROBE_PURPOSE, label: 'Metasession health check' }, { bypassHold: true });
@@ -3627,7 +3652,7 @@ async function main(): Promise<void> {
         },
         bootFailure: (generation) => {
           for (const lanePool of lanePools) {
-            const failure = lanePool.stats().bootFailure;
+            const failure = lanePool.counts().bootFailure;
             if (failure && failure.generation === generation) return failure.message;
           }
           return undefined;
@@ -3678,10 +3703,11 @@ async function main(): Promise<void> {
         providerId,
         defaultModel: () => metaSettings.get().model,
         onCliFailure: (message, generation) => recovery?.observeFailure(message, {
-          generation: generation ?? lanePool.stats().generation ?? 0, aborted: false, purpose: 'cli-reply' }),
+          generation: generation ?? lanePool.counts().generation, aborted: false, purpose: 'cli-reply' }),
       });
       return {
         stats: () => lanePool.stats(),
+        counts: () => lanePool.counts(),
         runDetailed: async (request) => {
           let current: readonly string[];
           try {
@@ -3717,6 +3743,9 @@ async function main(): Promise<void> {
         logger.warn('Warm turn failed; using cold path', {
           error: error instanceof Error ? error.message : String(error),
         }),
+      maxWarmWaitMs: warmPoolCfg.maxWarmWaitMs ?? metaDefaults.warmPool.maxWarmWaitMs,
+      maxQueueWaitMs: warmPoolCfg.maxQueueWaitMs ?? metaDefaults.warmPool.maxQueueWaitMs,
+      onColdRoute: (reason, details) => logger.info('Metasession ran cold instead of warm', { lane: warm.counts().lane, reason, ...details }),
     });
     const warmPool = laneWarmPool(pool);
     const ideWarmPool = idePool ? laneWarmPool(idePool) : undefined;
@@ -3725,7 +3754,7 @@ async function main(): Promise<void> {
     rawMetaAi = createLaneRoutedMetaRunner({
       agent: agentRunner,
       ide: ideWarmPool ? lanePooledRunner(ideWarmPool) : agentRunner,
-    }, () => (idePool?.stats().size ?? 0) > 0);
+    }, () => (idePool?.counts().size ?? 0) > 0);
     warmInlinePrompts = true;
     metaPoolsStatusFn = () =>
       metaPoolsStatus(true, warmPool, warmDemand, metaSettings.get().model, ideWarmPool);
@@ -3746,7 +3775,7 @@ async function main(): Promise<void> {
     }).finally(() => { warmPoolStarting = false; });
   };
   extraProviderBlockers = () => [...allWarmPools].flatMap((pool, index) => {
-    const live = pool.stats().live;
+    const live = pool.counts().live;
     return live > 0 ? [{ kind: 'warm', id: `warm-pool-${index}`, label: `${live} warm CLI workers awaiting exit` }] : [];
   });
   refreshProviderWorkers = (resetCaches = false) => {
@@ -3773,9 +3802,26 @@ async function main(): Promise<void> {
       return { featureName: feature?.name ?? null, projectName: repo?.name ?? null };
     },
   });
+  // Fan-out capacity of one lane: ready + warming sessions, and the size the lane
+  // is restoring to after idle release unless resources stop it from growing.
+  const warmFanOutPool = (lane: MetaPoolLane) => {
+    let sessions = 0;
+    let target = 0;
+    let waiting = 0;
+    let limited = false;
+    for (const warm of allWarmPools) {
+      if (warm.lane !== lane) continue;
+      const counts = warm.counts();
+      sessions += counts.live - counts.retiring;
+      target += resourceOptimizer.restorableSize(warm);
+      waiting += counts.waiting;
+      limited ||= counts.capacityLimit !== undefined || counts.waitingForCapacity;
+    }
+    return { sessions, target, waiting, limited };
+  };
   // Only the lane that will serve the request re-warms released workers (IDE work uses the agent pool when there is no IDE pool).
   const demandLane = (request: Parameters<typeof metaLaneOf>[0]): MetaPoolLane =>
-    metaLaneOf(request) === 'ide' && [...allWarmPools].some((pool) => pool.lane === 'ide' && pool.stats().size > 0) ? 'ide' : 'agent';
+    metaLaneOf(request) === 'ide' && [...allWarmPools].some((pool) => pool.lane === 'ide' && pool.counts().size > 0) ? 'ide' : 'agent';
   const metaAi = createExclusiveMetaRunner(createOwnedMetaRunner(
     createRecordingMetaRunner({
       base: observeMetaRunner(createLoggingMetaRunner({ logger: { info: (m, d) => logger.info(m, d), warn: (m, d) => logger.warn(m, d), error: (m, d) => logger.error(m, d) }, now: () => Date.now(), base: {
@@ -3908,7 +3954,7 @@ async function main(): Promise<void> {
     },
     liveReload: (providerId, command) => {
       let applied = 0;
-      for (const session of sessionRepo.listAll()) {
+      for (const session of sessionRepo.listByStatus(['running'])) {
         if (
           session.provider === providerId &&
           session.status === 'running' &&
@@ -4105,12 +4151,9 @@ async function main(): Promise<void> {
     liveMetaSessions: () => {
       // Insights are IDE work, so they fan out over the IDE reserve (or the only pool when there is none).
       const lane: MetaPoolLane = [...allWarmPools].some((warm) => warm.lane === 'ide') ? 'ide' : 'agent';
-      let live = 0;
-      for (const warm of allWarmPools) {
-        if (warm.lane === lane) live += warm.stats().live;
-      }
       const size = lane === 'ide' ? warmPoolCfg.reservedSize ?? metaDefaults.warmPool.reservedSize ?? 1 : warmPoolCfg.size;
-      return metaFanOutCapacity(providers.get(resolverConfig.defaultProvider).capabilities?.warmTransport, live, size, warmPoolStarting);
+      return metaFanOutCapacity(providers.get(resolverConfig.defaultProvider).capabilities?.warmTransport,
+        warmFanOutPool(lane), size, warmPoolStarting);
     },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
@@ -4121,10 +4164,13 @@ async function main(): Promise<void> {
   // Fail any review left mid-generation by a previous run: its metasessions died
   // with the process, so without this the review page would spin on "Analyzing…"
   // forever. Marking orphaned steps failed surfaces a Retry instead.
+  // Review Board runs interrupted by the restart; resumed once the service exists.
+  const interruptedReviewRuns: string[] = [];
   const prReviewsReconciled = createPrReviewReconciler({
     reviews: prReviewRepo,
     clock,
     featureExists: (featureId) => featureRepo.get(featureId) !== null,
+    onRunInterrupted: (featureId) => interruptedReviewRuns.push(featureId),
   }).reconcileOrphans();
   if (prReviewsReconciled > 0) {
     logger.info('Reconciled orphaned PR reviews from previous run', {
@@ -4365,21 +4411,51 @@ async function main(): Promise<void> {
     // server-side board fan-out (analyzeAll) scales with the pool and picks up
     // capacity added mid-run, using every available warm review worker.
     liveMetaSessions: () => {
-      let live = 0;
-      let waiting = 0;
-      for (const warm of allWarmPools) {
-        if (warm.lane !== 'agent') continue;
-        const stats = warm.stats();
-        live += stats.sessions.filter((session) => !session.retiring && session.state !== 'warming').length;
-        waiting += stats.waiting ?? 0;
-      }
+      const pool = warmFanOutPool('agent');
       // Leave sessions for other IDE work and yield more while it queues.
       return yieldingFanOutWidth(
-        metaFanOutCapacity(providers.get(resolverConfig.defaultProvider).capabilities?.warmTransport, live, warmPoolCfg.size),
-        waiting,
+        metaFanOutCapacity(providers.get(resolverConfig.defaultProvider).capabilities?.warmTransport, pool, warmPoolCfg.size),
+        pool.waiting,
       );
     },
+    // Agent-lane readiness for the run's gate, and a bounded pin on its width.
+    capacity: {
+      status: () => {
+        let ready = 0;
+        let starting = 0;
+        let target = 0;
+        let reason: string | undefined;
+        for (const warm of allWarmPools) {
+          if (warm.lane !== 'agent') continue;
+          const counts = warm.counts();
+          ready += Math.max(0, counts.live - counts.retiring - (counts.warming ?? 0));
+          starting += counts.warming ?? 0;
+          target += resourceOptimizer.restorableSize(warm);
+          reason ??= counts.capacityLimit?.reason
+            ?? (counts.waitingForCapacity ? 'Waiting for a free CLI process slot.' : undefined)
+            ?? (counts.bootFailure ? `A metasession failed to start: ${counts.bootFailure.message}` : undefined);
+        }
+        const health = metaRecovery?.health();
+        if (health?.state === 'needs-action') return { ready, starting, target, unavailable: health.message };
+        if (health?.state === 'recovering') reason ??= 'Metasessions are recovering.';
+        if (warmPoolStarting) reason ??= 'The metasession pool is starting.';
+        else if (warmPoolStartupFailed || rawMetaAi === coldMetaRunner) {
+          return { ready, starting, target, unavailable: 'Warm metasessions are unavailable (startup was blocked).' };
+        }
+        return { ready, starting, target: Math.max(target, warmPoolCfg.size), ...(reason ? { reason } : {}) };
+      },
+      reserve: (width, untilMs) => resourceOptimizer.pin('agent', Math.min(width, warmPoolCfg.size), untilMs),
+    },
   });
+  if (reviewBoardConfig.resumeInterrupted) {
+    for (const featureId of interruptedReviewRuns) {
+      void reviewBoardService.resume!(featureId).then((outcome) => {
+        logger.info('Interrupted review run after restart', { featureId, outcome });
+      }, (error: unknown) => logger.warn('Could not resume an interrupted review run', {
+        featureId, error: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  }
   // The Agent platform: the Review Board expressed as the first attachable
   // agent. The registry is the single place agents are contributed; the service
   // owns attachment persistence, prerequisite gating and usage roll-up so new
@@ -5205,13 +5281,14 @@ async function main(): Promise<void> {
   backgroundJobs.register({
     id: 'credential-refresh', label: 'Credential refresh', category: 'system',
     description: 'Silently refreshes credentials for future processes; never interrupts native login flows.',
+    backoffMs: authWarmerConfig.intervalMs,
     read: () => authWarmerConfig.enabled ? {} : { state: 'disabled' },
   });
   // Refreshes future child credential snapshots; it cannot update environments
   // of running processes or satisfy unrelated native MCP authorization.
   const credentialWarmer = createCredentialWarmer({
     intervalMs: authWarmerConfig.intervalMs,
-    onError: (error) =>
+    onError: (error) => error instanceof BackgroundJobBackoffError ? undefined :
       logger.warn('Credential warm failed', {
         error: error instanceof Error ? error.message : String(error),
       }),
@@ -5247,8 +5324,8 @@ async function main(): Promise<void> {
     id: 'warm-metasessions', label: 'Warm metasession workers', category: 'metasession',
     description: 'Live reusable background CLI workers; idle capacity is released automatically, then restored on demand.',
     read: () => {
-      const pools = [...allWarmPools].map((pool) => pool.stats());
-      const active = pools.reduce((count, pool) => count + pool.busy + pool.sessions.filter((session) => session.state === 'warming').length, 0);
+      const pools = [...allWarmPools].map((pool) => pool.counts());
+      const active = pools.reduce((count, pool) => count + pool.busy + pool.warming, 0);
       const failed = warmPoolStartupFailed || pools.some((pool) => pool.bootFailure);
       return { active, queued: pools.reduce((count, pool) => count + Math.max(0, pool.size - pool.live), 0),
         ...(!warmPoolCfg.enabled ? { state: 'disabled' as const }
@@ -5268,8 +5345,11 @@ async function main(): Promise<void> {
   backgroundJobs.register({
     id: 'quota-probes', label: 'Provider usage quota probes', category: 'usage',
     description: 'Reads provider-reported quota using bounded native CLI probes; queueing is not a memory shortage.',
+    backoffMs: planUsageConfig.refreshMinutes * 60 * 1000,
     read: () => quotaAvailable() ? {} : { state: 'disabled' },
   });
+  // A different provider/model can succeed where the previous one kept failing.
+  metaSettings.onChange(() => backgroundJobs.resetBackoff('quota-probes'));
   const studioControlToken = randomUUID();
   const ideControlSettings = (): IdeControlConfig => ideControlConfigSchema.parse(deepMerge(
     ideControlDefaults as unknown as ConfigObject, configOverrideService.getOverride(IDE_CONTROL_NAMESPACE)));
@@ -5578,7 +5658,8 @@ async function main(): Promise<void> {
       }),
       isConfigNamespaceExposed: (namespace) => namespace !== PROVIDER_SELECTION_NAMESPACE &&
         isProviderEligible(namespace),
-      providerBootstrapInfo: () => {
+      cliDiscoveryReady: prewarmCliDiscovery,
+    providerBootstrapInfo: () => {
         const installed = installedProviderIds();
         return {
           internalAgencyEnabled: microsoftNetwork.isMicrosoftNetwork(),
@@ -5887,10 +5968,20 @@ async function main(): Promise<void> {
     stream.comment('connected');
   });
 
-  // Server-side review-board fan-out. The whole parallel pass runs here and is
-  // streamed back as newline-delimited JSON over ONE request. The service owns
-  // persisted run execution and bounded concurrency; closing this stream only
-  // disconnects its observer. Live per-lens activity still rides the SSE bus.
+  // Server-side review-board fan-out, streamed back as newline-delimited JSON
+  // over ONE request. POST starts the run (or attaches to the active one); the
+  // service owns preparation and execution, so closing this stream only
+  // detaches its observer — only POST .../review-board/cancel cancels. GET
+  // .../run/stream reattaches after a dropped connection without starting
+  // work: it replays the run's current state, then tails it. Both write a
+  // heartbeat line so clients can detect a dead socket.
+  const reviewStreamOptions = {
+    heartbeatMs: reviewBoardConfig.streamHeartbeatMs,
+    now: () => clock.isoNow(),
+    onError: (error: unknown) => logger.error('Review Board stream failed', {
+      error: error instanceof Error ? error.message : String(error),
+    }),
+  };
   app.post(
     `${apiConfig.basePath}/features/:featureId/review-board/analyze-perspectives`,
     (req, res) => {
@@ -5904,49 +5995,21 @@ async function main(): Promise<void> {
         res.status(result.status).json(result.body);
         return;
       }
-      const controller = new AbortController();
-      let closed = false;
-      // Disconnect the observer on a genuine client disconnect. This must
-      // listen on the response, not the request: `req`'s 'close' fires as soon
-      // as express.json() finishes reading the (empty) POST body — which is
-      // immediate — and binding the abort there tore down the whole fan-out
-      // right after the first wave of events, leaving the warm pool idle while
-      // the UI spun forever. `res` 'close' only fires when the response stream
-      // ends; `writableFinished` is false only when the socket dropped mid-run.
-      res.on('close', () => {
-        if (!res.writableFinished) {
-          closed = true;
-          controller.abort();
-        }
-      });
-      res.writeHead(200, {
-        'Content-Type': 'application/x-ndjson',
-        'Cache-Control': 'no-cache',
-        Connection: 'keep-alive',
-      });
-      res.flushHeaders();
-      const sink: ReviewBoardStreamSink = {
-        emit: (event) => {
-          if (!closed) res.write(`${JSON.stringify(event)}\n`);
-        },
-      };
-      reviewBoardService
-        .analyzeAll(featureId, sink, controller.signal)
-        .catch((error: unknown) => {
-          logger.error('Review Board stream failed', { featureId, error: error instanceof Error ? error.message : String(error) });
-          if (!closed) {
-            res.write(
-              `${JSON.stringify({
-                type: 'failed',
-                perspectiveId: '',
-                error: error instanceof Error ? error.message : String(error),
-              })}\n`,
-            );
-          }
-        })
-        .finally(() => {
-          if (!closed) res.end();
-        });
+      void streamReviewBoard(res, (sink, signal) => reviewBoardService.analyzeAll(featureId, sink, signal), reviewStreamOptions);
+    },
+  );
+  app.get(
+    `${apiConfig.basePath}/features/:featureId/review-board/run/stream`,
+    (req, res) => {
+      const featureId = req.params.featureId;
+      try {
+        prReviewService.get(featureId);
+      } catch (error) {
+        const result = toErrorResult(error);
+        res.status(result.status).json(result.body);
+        return;
+      }
+      void streamReviewBoard(res, (sink, signal) => reviewBoardService.attach!(featureId, sink, signal), reviewStreamOptions);
     },
   );
 

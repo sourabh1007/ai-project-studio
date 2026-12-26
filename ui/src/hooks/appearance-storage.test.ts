@@ -62,3 +62,49 @@ it('persists browser settings and observes storage updates from another window',
   expect(storage.readAppearance('cw-theme')).toBe('system');
   stop();
 });
+
+it('applies desktop writes at once and reports only the newest asynchronous save result per key', async () => {
+  const results: Array<(value: { saved: boolean; error: string | null }) => void> = [];
+  const failures: Array<(cause: unknown) => void> = [];
+  let mode: 'resolve' | 'reject' = 'resolve';
+  vi.stubGlobal('desktop', {
+    getAppearance: () => ({ values: {}, error: null }),
+    saveAppearance: vi.fn(() => new Promise((resolve, reject) => {
+      if (mode === 'resolve') results.push(resolve); else failures.push(reject);
+    })),
+  });
+  vi.resetModules();
+  const storage = await import('./appearance-storage.js');
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const errors: Array<string | null> = [];
+  const stop = storage.subscribeAppearance(() => undefined);
+  const { renderHook } = await import('@testing-library/react');
+  const hook = renderHook(() => storage.useAppearanceSaveError());
+  storage.writeAppearance('cw-theme', 'light');
+  expect(storage.readAppearance('cw-theme')).toBe('light');
+  storage.writeAppearance('cw-theme', 'dark');
+  // The superseded write fails late but does not report an error.
+  results[0]({ saved: false, error: 'stale failure' });
+  await settle();
+  errors.push(hook.result.current);
+  results[1]({ saved: false, error: null });
+  await settle();
+  errors.push(hook.result.current);
+  mode = 'reject';
+  storage.writeAppearance('cw-ui-prefs', '{}');
+  failures[0](new Error('IPC closed'));
+  await settle();
+  errors.push(hook.result.current);
+  mode = 'resolve';
+  storage.writeAppearance('cw-ui-prefs', '{"a":1}');
+  results[2]({ saved: true, error: null });
+  await settle();
+  errors.push(hook.result.current);
+  storage.writeAppearance('cw-ui-prefs', '{"a":2}');
+  results[3]({ saved: true, error: null });
+  await settle();
+  errors.push(hook.result.current);
+  expect(errors).toEqual([null, 'Appearance settings could not be saved.', 'IPC closed', null, null]);
+  hook.unmount();
+  stop();
+});

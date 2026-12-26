@@ -108,10 +108,47 @@ missing billing is shown as unavailable or partial, never estimated.
 ### Run lifecycle and guarantees
 
 - A run's status is `prepared | running | completed | failed | cancelled |
-  interrupted` (`review-board/review-run-contract.ts`). A backend restart marks
-  a running run **interrupted** (`pr-review/pr-review-reconciler.ts`); it is
-  never re-executed silently. Retrying a cancelled or interrupted run is
-  rejected — prepare a new review. Options can't change while a run is active.
+  interrupted` (`review-board/review-run-contract.ts`). Options can't change
+  while a run is active.
+- **The run belongs to the backend.** `POST
+  /features/:featureId/review-board/analyze-perspectives` starts the run (or
+  attaches to the active one) and streams NDJSON events: `phase`, `capacity`,
+  `analyzing` (with `transport: 'cold'` on a fallback), `retrying`, `analyzed`,
+  `failed` (with `failureClass`), a `heartbeat` every
+  `reviewBoard.streamHeartbeatMs` (15 s) and a final `done` with the run
+  status. Preparation and execution run under the service's own controller:
+  closing the stream only detaches it; only `POST .../review-board/cancel`
+  cancels. `GET /features/:featureId/review-board/run/stream` reattaches without
+  starting work — it replays each perspective's latest state and tails the run,
+  or sends a single `done` with the persisted status when nothing is running.
+- **Connection loss.** When the stream fails (network error, gateway 5xx, or no
+  event for 45 s after the request was sent) the board shows **Reconnecting…**,
+  re-reads the run and reattaches with exponential backoff (1 s doubling, capped
+  at 30 s) while the run is followed. The 45 s watchdog starts only once the
+  request leaves the client long lane, so a start queued behind other long
+  streams just waits. Until the start-or-attach POST provably reached the
+  server (an OK response or any event) retries resend the POST; only then do
+  they switch to the GET reattach. Lost connections never mark perspectives
+  failed. Opening a
+  board whose run is executing on the backend follows it the same way.
+- **Restarts.** A backend restart marks a running run **interrupted**
+  (`pr-review/pr-review-reconciler.ts`) and, with `reviewBoard.resumeInterrupted`
+  (default on), resumes it in the background: only perspectives without a saved
+  analysis (and Final Decision) re-run. If the live PR head or pinned target
+  commit changed, the run is not resumed; it records `resumeBlocked` and the
+  board asks for a fresh review. **Retry review** on a failed or interrupted run
+  does the same — completed perspectives are kept; cancelled runs need **Start a
+  new review**.
+- **Metasession capacity.** Strict warm reviews reserve agent-lane capacity
+  while preparing, wait (bounded) for a ready metasession and show what they wait
+  for (**Waiting for metasessions — 2 of 4 starting…**), retry transient
+  failures automatically and, by default, run a perspective that cannot get a
+  warm session within 2 minutes on a one-off tool-free CLI process (shown on the
+  perspective). See [metasessions](../metasessions.md#review-board-fan-out).
+- **Failure reasons.** Incomplete perspectives are grouped by class —
+  connection, capacity, timeout (with waited/ran time), provider (CLI, sign-in,
+  model) or AI (unusable output) — each with a suggested action; the raw message
+  stays under **Technical details**.
 - Assessments are `concerns | no-concerns | insufficient-evidence |
   not-applicable`; the parser rejects anything else. The Business lens reports
   `insufficient-evidence` when requirements are absent rather than passing.

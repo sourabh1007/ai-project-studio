@@ -61,8 +61,9 @@ export function createPlannerRepo(db: DatabaseSync): PlannerRepo {
   const projection = `SELECT t.*, EXISTS(SELECT 1 FROM planner_tracked_work w WHERE w.task_id = t.id)
     AS automatically_tracked FROM planner_tasks t`;
   const selectOne = db.prepare(`${projection} WHERE t.id = ?`);
+  // Inclusive date bounds default to the whole range so the date index always applies.
   const selectAll = db.prepare(
-    `${projection} ORDER BY t.date DESC, t.created_at DESC, t.id`,
+    `${projection} WHERE t.date >= ? AND t.date <= ? ORDER BY t.date DESC, t.created_at DESC, t.id LIMIT ?`,
   );
   const updateRow = db.prepare(
     `UPDATE planner_tasks
@@ -111,8 +112,8 @@ export function createPlannerRepo(db: DatabaseSync): PlannerRepo {
       const row = selectOne.get(id) as PlannerRow | undefined;
       return row ? mapTask(row) : null;
     },
-    list() {
-      return (selectAll.all() as unknown as PlannerRow[]).map(mapTask);
+    list(range = {}) {
+      return (selectAll.all(range.from ?? '', range.to ?? '\uffff', range.limit ?? -1) as unknown as PlannerRow[]).map(mapTask);
     },
     update(task) {
       updateRow.run(

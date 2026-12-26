@@ -5,9 +5,23 @@ import type { MetaRequest } from './meta-runner.js';
 import type { MetaSettings } from './meta-settings.js';
 import type { MetaPoolsStatus } from './pooled-meta-runner.js';
 
-export function metaFanOutCapacity(transport: 'acp' | undefined, liveWarmSessions: number, configuredSize: number,
-  starting = false): number {
-  return transport === 'acp' && !starting ? liveWarmSessions : configuredSize;
+/**
+ * Warm sessions a fan-out may plan for. With ACP it counts sessions that are
+ * ready or warming and, unless resources or process slots keep the pool from
+ * growing, the size the pool is restoring to — so a board started right after
+ * idle release queues work for sessions that are coming instead of running
+ * serially on the one session left warm.
+ */
+export function metaFanOutCapacity(transport: 'acp' | undefined, pool: {
+  /** Ready (idle or busy) plus warming sessions, excluding retiring ones. */
+  sessions: number;
+  /** Size the pool is at or restoring to. */
+  target: number;
+  /** A capacity limit or process-slot shortage stops the pool from growing. */
+  limited: boolean;
+}, configuredSize: number, starting = false): number {
+  if (transport !== 'acp' || starting) return configuredSize;
+  return pool.limited ? pool.sessions : Math.max(pool.sessions, pool.target);
 }
 
 /**

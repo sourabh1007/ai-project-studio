@@ -71,11 +71,30 @@ const ON_ACCENT: Record<ResolvedTheme, readonly string[]> = {
 /** WCAG AA for normal text. */
 export const MIN_ACCENT_CONTRAST = 4.5;
 
+/**
+ * The most demanding background accent-hued text sits on: a 14% accent tint
+ * (chips, secondary buttons) over the most demanding surface: the light
+ * title bar, or the dark selected row (--item-active), which also covers the
+ * scheme surfaces checked by css-contrast.test.ts.
+ */
+export const ACCENT_TINT_SURFACE: Record<ResolvedTheme, string> = {
+  light: '#e8e8ec',
+  dark: '#3d3f43',
+};
+export const ACCENT_TINT_ALPHA = 0.14;
+
+/** Hand-tuned accent text for presets whose derived value differs from the design spec. */
+const ACCENT_TEXT: Partial<Record<AccentKey, Record<ResolvedTheme, string>>> = {
+  blue: { light: '#1d4ed8', dark: '#93c5fd' },
+};
+
 interface ResolvedAccent {
   /** The colour applied to `--accent`. */
   color: string;
   /** The colour applied to `--accent-contrast`, readable on `color`. */
   contrast: string;
+  /** The colour applied to `--accent-text`: accent-hued text readable on accent tints. */
+  text: string;
 }
 
 interface Rgb {
@@ -221,7 +240,7 @@ function bestOnAccent(
  * the lightness is moved as little as possible until the colour is legible both
  * *on* the panel and *under* its own button text.
  */
-function adaptCustomAccent(hex: string, theme: ResolvedTheme): ResolvedAccent {
+function adaptCustomAccent(hex: string, theme: ResolvedTheme): Omit<ResolvedAccent, 'text'> {
   const rgb = parseHexColor(hex) as Rgb;
   const { h, s, l } = rgbToHsl(rgb);
   const surface = ACCENT_SURFACE[theme];
@@ -252,9 +271,36 @@ function adaptCustomAccent(hex: string, theme: ResolvedTheme): ResolvedAccent {
   return { color: best.color, contrast: best.contrast };
 }
 
+/** `fg` blended over `bg` at `alpha` (sRGB, like CSS color-mix). */
+export function blendHex(fg: string, bg: string, alpha: number): string {
+  const f = parseHexColor(fg) as Rgb;
+  const b = parseHexColor(bg) as Rgb;
+  return toHexColor({
+    r: f.r * alpha + b.r * (1 - alpha),
+    g: f.g * alpha + b.g * (1 - alpha),
+    b: f.b * alpha + b.b * (1 - alpha),
+  });
+}
+
 /**
- * Resolves any accent value for a theme into the concrete `--accent` and
- * `--accent-contrast` pair.
+ * Accent-hued text that stays AA on the accent's own tint: the hue is kept and
+ * the lightness moves away from the surface (darker in light, lighter in dark)
+ * until it clears 4.5:1.
+ */
+export function deriveAccentText(color: string, theme: ResolvedTheme): string {
+  const background = blendHex(color, ACCENT_TINT_SURFACE[theme], ACCENT_TINT_ALPHA);
+  const { h, s, l } = rgbToHsl(parseHexColor(color) as Rgb);
+  const target = theme === 'dark' ? 1 : 0;
+  // 101 steps from the accent's lightness to white/black; the last step is
+  // pure white/black, which always clears the threshold on a tint.
+  return Array.from({ length: 101 }, (_unused, i) =>
+    toHexColor(hslToRgb({ h, s, l: l + (target - l) * (i / 100) })))
+    .find((hex) => contrastRatio(hex, background) >= MIN_ACCENT_CONTRAST + 0.1)!;
+}
+
+/**
+ * Resolves any accent value for a theme into the concrete `--accent`,
+ * `--accent-contrast` and `--accent-text` values.
  */
 export function resolveAccent(
   accent: AccentValue,
@@ -262,11 +308,15 @@ export function resolveAccent(
 ): ResolvedAccent {
   if (isAccentKey(accent)) {
     const preset = ACCENTS[accent];
-    return theme === 'dark'
-      ? { color: preset.dark, contrast: preset.onDark }
-      : { color: preset.light, contrast: preset.onLight };
+    const color = theme === 'dark' ? preset.dark : preset.light;
+    return {
+      color,
+      contrast: theme === 'dark' ? preset.onDark : preset.onLight,
+      text: ACCENT_TEXT[accent]?.[theme] ?? deriveAccentText(color, theme),
+    };
   }
-  return adaptCustomAccent(accent, theme);
+  const adapted = adaptCustomAccent(accent, theme);
+  return { ...adapted, text: deriveAccentText(adapted.color, theme) };
 }
 
 /**

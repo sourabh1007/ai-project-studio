@@ -3,13 +3,17 @@ import type { AggregationConfig } from '../aggregation/config.js';
 import type {
   UsageSummaryFeatureRow,
   UsageSummaryGroupRow,
+  UsageSummaryIdleRow,
   UsageSummaryReader,
-  UsageSummarySessionRow,
-  UsageSummaryUsageRow,
 } from '../usage-summary/usage-summary-contract.js';
 import { TOTALS_COLUMNS, toTotals, type TotalsRow } from './aggregate-repo.js';
 
-/** Four bounded full-table reads; cost is independent of feature/group count. */
+/**
+ * Four queries whose result size follows the feature tree, not history. The
+ * whole (small) feature/group catalog is read because the summary is a tree
+ * rollup; usage and usage-less sessions are aggregated per node in SQL so
+ * sessions and usage rows are never materialized.
+ */
 export function createUsageSummaryRepo(
   db: Pick<DatabaseSync, 'prepare'>,
   config: Pick<AggregationConfig, 'rollupKinds'>,
@@ -22,11 +26,11 @@ export function createUsageSummaryRepo(
   const groupsStmt = db.prepare(
     'SELECT id, feature_id AS featureId, parent_group_id AS parentGroupId FROM feature_groups',
   );
-  const sessionsStmt = db.prepare(
-    'SELECT id, feature_id AS featureId, group_id AS groupId FROM sessions WHERE feature_id IS NOT NULL',
-  );
+  // A live session's usage lands in its own feature/group; usage of deleted
+  // sessions (no session row) falls back to the recorded feature.
   const usageStmt = db.prepare(
-    `SELECT feature_id AS featureId, session_id AS sessionId, ${TOTALS_COLUMNS} FROM (
+    `SELECT COALESCE(owner.feature_id, charge.feature_id) AS featureId, owner.group_id AS groupId, ${TOTALS_COLUMNS}
+     FROM (
        SELECT feature_id, session_id, input_tokens, output_tokens, reasoning_output_tokens,
               cost, credits, nano_aiu, usd_estimate
          FROM usage_events WHERE feature_id IS NOT NULL AND kind IN (${kindsPlaceholders})
@@ -38,15 +42,28 @@ export function createUsageSummaryRepo(
        SELECT feature_id, session_id, input_tokens, output_tokens, reasoning_output_tokens,
               cost, credits, nano_aiu, usd_estimate
          FROM retained_usage
-     ) GROUP BY feature_id, session_id`,
+     ) AS charge
+     LEFT JOIN sessions AS owner ON owner.id = charge.session_id
+     GROUP BY 1, 2`,
+  );
+  // Indexed anti-joins: usage_events(session_id, ...), meta_usage_records PK, retained_usage(session_id).
+  const idleStmt = db.prepare(
+    `SELECT feature_id AS featureId, group_id AS groupId, COUNT(*) AS sessions FROM sessions AS session
+     WHERE NOT EXISTS (SELECT 1 FROM usage_events AS event WHERE event.session_id = session.id
+         AND event.feature_id IS NOT NULL AND event.kind IN (${kindsPlaceholders}))
+       AND NOT EXISTS (SELECT 1 FROM meta_usage_records AS meta WHERE meta.session_id = session.id
+         AND meta.feature_id IS NOT NULL)
+       AND NOT EXISTS (SELECT 1 FROM retained_usage AS retained WHERE retained.session_id = session.id)
+     GROUP BY feature_id, group_id`,
   );
   return {
     features: () => featuresStmt.all() as unknown as UsageSummaryFeatureRow[],
     groups: () => groupsStmt.all() as unknown as UsageSummaryGroupRow[],
-    sessions: () => sessionsStmt.all() as unknown as UsageSummarySessionRow[],
     usage: () =>
-      (usageStmt.all(...kinds) as unknown as (TotalsRow & { featureId: string; sessionId: string })[]).map(
-        (row) => ({ sessionId: row.sessionId, featureId: row.featureId, ...toTotals(row) }) as UsageSummaryUsageRow,
+      (usageStmt.all(...kinds) as unknown as (TotalsRow & { featureId: string; groupId: string | null })[]).map(
+        (row) => ({ featureId: row.featureId, groupId: row.groupId, ...toTotals(row) }),
       ),
+    idleSessions: () =>
+      (idleStmt.all(...kinds) as unknown as UsageSummaryIdleRow[]).map((row) => ({ ...row, sessions: Number(row.sessions) })),
   };
 }

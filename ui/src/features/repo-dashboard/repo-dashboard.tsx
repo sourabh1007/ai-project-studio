@@ -1,4 +1,4 @@
-import { startVisibleInterval } from '../../lib/visible-interval.js';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApi } from '../../app/api-context.js';
 import { useAsync } from '../../hooks/use-async.js';
@@ -25,11 +25,11 @@ import {
   UsageIcon,
 } from '../../components/icons.js';
 
-const READY_COLOR = '#34d399';
-const NOT_READY_COLOR = '#fbbf24';
-const SKILLS_COLOR = '#818cf8';
-const AGENTS_COLOR = '#22d3ee';
-const DOCS_COLOR = '#f472b6';
+const READY_COLOR = 'var(--chart-3)';
+const NOT_READY_COLOR = 'var(--chart-2)';
+const SKILLS_COLOR = 'var(--chart-4)';
+const AGENTS_COLOR = 'var(--chart-5)';
+const DOCS_COLOR = 'var(--chart-6)';
 
 /**
  * Process-lifetime cache of the last scan per repository. Once a repo has been
@@ -310,12 +310,7 @@ function RepoContextBanner({ repo }: { repo: Repository }) {
   // The repo dashboard isn't wired to the live event stream, so poll while an
   // analysis is in flight to reflect completion without a manual refresh.
   const reload = context.reload;
-  useEffect(() => {
-    if (!analyzing) {
-      return;
-    }
-    return startVisibleInterval(reload, 3000);
-  }, [analyzing, reload]);
+  useVisibleInterval(reload, analyzing ? 3000 : null);
 
   if (!data || status === 'ready') {
     return null;

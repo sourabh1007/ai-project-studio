@@ -5,6 +5,7 @@ import { ViewSkeleton } from '../../components/view-skeleton.js';
 import { EmptyState } from '../../components/ui.js';
 import { AiMagicIcon, PopInIcon } from '../../components/icons.js';
 import { ErrorBoundary } from '../../components/error-boundary.js';
+import { ViewErrorBoundary } from '../../components/view-error-boundary.js';
 import { getAgentModule } from '../../agent-host/agent-registry.js';
 import { desktopBridge } from '../../lib/desktop-bridge.js';
 import { useGlobalClipboard } from '../../hooks/use-global-clipboard.js';
@@ -66,7 +67,7 @@ function TabBody({ tab, liveSignal = 0 }: { tab: PoppableTab; liveSignal?: numbe
   }
   const AgentComponent = agentModule.component;
   return (
-    <ErrorBoundary label={agentModule.title}>
+    <ViewErrorBoundary label={agentModule.title}>
       <AutomationBoundary>
       <Suspense fallback={<ViewSkeleton label={agentModule.title} />}>
         <AgentComponent
@@ -78,7 +79,7 @@ function TabBody({ tab, liveSignal = 0 }: { tab: PoppableTab; liveSignal?: numbe
         />
       </Suspense>
       </AutomationBoundary>
-    </ErrorBoundary>
+    </ViewErrorBoundary>
   );
 }
 

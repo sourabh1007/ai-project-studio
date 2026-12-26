@@ -1,11 +1,13 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Feature, Session, TreeGroup } from '../../lib/types.js';
 import {
   ExplorerRevealContext,
   FeatureTree,
   NodeDragStoreProvider,
+  buildFeatureTreeIndex,
   orderedChildren,
+  useFeatureTreeIndex,
 } from './feature-tree.js';
 
 function session(overrides: Partial<Session> & { id: string }): Session {
@@ -465,5 +467,35 @@ describe('FeatureTree group interactions', () => {
     expect(screen.queryByTestId('row-s1')).toBeNull();
     view.rerender(<ExplorerRevealContext.Provider value={reveal(['g1'])}><FeatureTree {...props} /></ExplorerRevealContext.Provider>);
     expect(screen.getByTestId('row-s1')).toBeInTheDocument();
+  });
+});
+describe('feature tree index', () => {
+  const feature = (id: string, extra: Partial<Feature> = {}) =>
+    ({ id, createdAt: `2025-01-0${id.length}T00:00:00Z`, ...extra }) as Feature;
+
+  it('nests children and folder members, keeps dangling children at the top level and orders folders', () => {
+    const index = buildFeatureTreeIndex([
+      feature('parent'),
+      feature('child', { parentFeatureId: 'parent' }),
+      feature('orphan', { parentFeatureId: 'missing' }),
+      feature('b', { parentGroupId: 'g', orderIndex: 2 }),
+      feature('a', { parentGroupId: 'g', orderIndex: 1 }),
+      feature('aa', { parentGroupId: 'g', orderIndex: 1 }),
+      feature('z', { parentGroupId: 'g' }),
+    ]);
+    expect(index.topFeatures.map((f) => f.id)).toEqual(['parent', 'orphan']);
+    expect(index.childrenByParent.get('parent')!.map((f) => f.id)).toEqual(['child']);
+    expect(index.membersByGroup.get('g')!.map((f) => f.id)).toEqual(['z', 'a', 'aa', 'b']);
+  });
+
+  it('derives the index once per feature list instead of on every render', () => {
+    const features = [feature('one'), feature('two', { parentFeatureId: 'one' })];
+    const { result, rerender } = renderHook(({ list }) => useFeatureTreeIndex(list), { initialProps: { list: features } });
+    const first = result.current;
+    for (let i = 0; i < 5; i++) rerender({ list: features });
+    // Before memoization each of those 6 renders rebuilt all three indexes.
+    expect(result.current).toBe(first);
+    rerender({ list: [...features] });
+    expect(result.current).not.toBe(first);
   });
 });

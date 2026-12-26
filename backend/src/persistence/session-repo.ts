@@ -123,6 +123,14 @@ export function createSessionRepo(db: DatabaseSync): SessionRepo {
      ORDER BY created_at, id`,
   );
   const selectAll = db.prepare('SELECT * FROM sessions ORDER BY created_at, id');
+  // Indexed by sessions(status, provider): live-session lookups never scan history.
+  const selectByStatus = db.prepare(
+    'SELECT * FROM sessions WHERE status IN (SELECT value FROM json_each(?)) ORDER BY created_at, id',
+  );
+  const countVisible = db.prepare(
+    `SELECT COUNT(*) AS total, COALESCE(SUM(status = 'running'), 0) AS running
+       FROM sessions WHERE scope != 'internal'`,
+  );
   const updateName = db.prepare('UPDATE sessions SET name = ? WHERE id = ?');
   const updateWorktree = db.prepare(
     'UPDATE sessions SET worktree_path = ?, branch = ? WHERE id = ?',
@@ -180,6 +188,13 @@ export function createSessionRepo(db: DatabaseSync): SessionRepo {
     },
     listAll() {
       return (selectAll.all() as unknown as SessionRow[]).map(mapSession);
+    },
+    listByStatus(statuses) {
+      return (selectByStatus.all(JSON.stringify(statuses)) as unknown as SessionRow[]).map(mapSession);
+    },
+    countVisible() {
+      const row = countVisible.get() as { total: number; running: number };
+      return { total: Number(row.total), running: Number(row.running) };
     },
     rename(id, name) {
       updateName.run(textOrNull(name), id);

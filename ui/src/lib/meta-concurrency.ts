@@ -35,6 +35,13 @@ export const MAX_PARALLEL_META_TURNS =
 export const MAX_PARALLEL_READS = RESERVED_CONNECTIONS;
 
 /**
+ * Slow status/inspection reads (CLI discovery, system health, auth status, MCP
+ * inspection, git status of large worktrees) sent at once. They wait in their
+ * own lane so a burst of them never queues ahead of interactive reads.
+ */
+export const MAX_PARALLEL_SLOW_READS = 2;
+
+/**
  * How many AI turns the IDE should run in parallel so warm metasessions are
  * used efficiently — while always keeping one session free for other IDE work.
  *

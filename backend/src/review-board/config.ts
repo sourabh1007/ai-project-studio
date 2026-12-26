@@ -66,7 +66,26 @@ export const reviewBoardConfigSchema = z.object({
    * remaining files (listed by name), and the model is told what was omitted.
    */
   maxPromptContextChars: z.number().int().positive().default(240_000),
-
+  /** NDJSON heartbeat interval on review streams so clients can detect a dead socket. */
+  streamHeartbeatMs: z.number().int().positive().default(15_000),
+  /** Longest a run waits for one warm agent session before dispatching (or falling back cold). */
+  capacityWaitMs: z.number().int().nonnegative().default(120_000),
+  /** Automatic retries of a perspective after a transient failure (capacity, lost worker, upstream 5xx). */
+  lensRetryAttempts: z.number().int().nonnegative().default(2),
+  /** Base backoff between those retries; grows linearly per attempt. */
+  lensRetryBackoffMs: z.number().int().nonnegative().default(5_000),
+  /** Resume runs a backend restart interrupted, re-running only missing perspectives. */
+  resumeInterrupted: z.boolean().default(true),
+  /**
+   * Strict warm reviews: a perspective that cannot get a warm session within
+   * `afterMs` (or when warm sessions are unavailable) runs once on a tool-free
+   * cold CLI process instead, at most `maxConcurrent` at a time.
+   */
+  coldFallback: z.object({
+    enabled: z.boolean(),
+    afterMs: z.number().int().nonnegative(),
+    maxConcurrent: z.number().int().positive(),
+  }).default({ enabled: true, afterMs: 120_000, maxConcurrent: 2 }),
   /**
    * Section 1 — the shared review guidance every perspective prompt opens with:
    * how to review (concise, evidence-tied, single-lens) and the language/config
@@ -135,6 +154,12 @@ export const reviewBoardDefaults: ReviewBoardConfig = {
   maxFindingsPerPerspective: 6,
   coldInlineMaxChars: 30_000,
   maxPromptContextChars: 240_000,
+  streamHeartbeatMs: 15_000,
+  capacityWaitMs: 120_000,
+  lensRetryAttempts: 2,
+  lensRetryBackoffMs: 5_000,
+  resumeInterrupted: true,
+  coldFallback: { enabled: true, afterMs: 120_000, maxConcurrent: 2 },
 
   commonReviewGuidance: DEFAULT_COMMON_REVIEW_GUIDANCE,
 

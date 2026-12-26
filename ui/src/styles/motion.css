@@ -29,8 +29,8 @@
   content: '';
   position: absolute;
   inset: 0;
+  /* Solid scrim: a full-window backdrop blur is too costly to composite. */
   background: var(--backdrop-dim);
-  backdrop-filter: blur(3px) saturate(1.1);
   opacity: 1;
   transition: opacity var(--motion-modal-enter) var(--ease-standard);
 }
@@ -83,13 +83,13 @@
   pointer-events: none;
 }
 
+/* The row track snaps open; only opacity/transform animate (no layout tween). */
 .rb-inline-filters {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
   transform: translateY(-4px);
   transition:
-    grid-template-rows var(--motion-panel-duration) var(--ease-standard),
     opacity var(--motion-panel-duration) var(--ease-standard),
     transform var(--motion-panel-duration) var(--ease-standard);
 }
@@ -286,6 +286,18 @@
   --tip-shift: -4px;
 }
 
+/* Beside a vertical rail (activity dock): slides in from the icon. */
+.tooltip-bubble[data-side='right'] {
+  --tip-shift: 0px;
+}
+
+@starting-style {
+  .tooltip-bubble[data-side='right'] {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+}
+
 @starting-style {
   .tooltip-bubble {
     opacity: 0;
@@ -305,7 +317,7 @@
   animation: none;
   transform: none;
   transition: transform var(--motion-side-panel) var(--ease-enter),
-    width var(--motion-side-panel) var(--ease-standard);
+    opacity var(--motion-side-panel) var(--ease-enter);
 }
 
 @starting-style {
@@ -350,7 +362,7 @@ details > summary ~ * {
 .tree-action:not(:disabled):active,
 .icon-button:not(:disabled):active {
   transform: scale(0.97);
-  transition-duration: 60ms;
+  transition-duration: var(--motion-1);
 }
 
 .btn:focus-visible {
@@ -369,7 +381,7 @@ details > summary ~ * {
 
 .btn-danger:hover:not(:disabled) {
   border-color: transparent;
-  background: color-mix(in srgb, var(--danger, #e5484d) 88%, black);
+  background: color-mix(in srgb, var(--danger) 88%, black);
 }
 
 .btn:disabled {
@@ -398,8 +410,8 @@ textarea.input:focus {
 
 .input[aria-invalid='true'],
 .select[aria-invalid='true'] {
-  border-color: color-mix(in srgb, var(--danger, #e5484d) 70%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger, #e5484d) 14%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 70%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 14%, transparent);
 }
 
 /* Cards: hover only firms up the edge — no movement. */
@@ -469,8 +481,7 @@ textarea.input:focus {
   padding: 2px;
   pointer-events: auto;
   color: var(--text-muted);
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-  backdrop-filter: blur(12px) saturate(1.2);
+  background: var(--panel);
   border: 1px solid color-mix(in srgb, var(--border-strong) 45%, transparent);
   border-radius: 999px;
   box-shadow: var(--shadow-popover);
@@ -555,12 +566,12 @@ textarea.input:focus {
 .toast-slot > .toast-slot-inner {
   min-height: 0;
   padding: 4px 0;
-  transition: padding var(--motion-toast-exit) var(--ease-standard) 60ms;
+  transition: padding var(--motion-toast-exit) var(--ease-standard) var(--motion-1);
 }
 
 .toast-slot.is-exiting {
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--motion-toast-exit) var(--ease-standard) 60ms;
+  transition: grid-template-rows var(--motion-toast-exit) var(--ease-standard) var(--motion-1);
 }
 
 /* Collapse fully (padding included) so the remaining toasts close the gap. */
@@ -586,8 +597,7 @@ textarea.input:focus {
   overflow: hidden;
   pointer-events: auto;
   color: var(--text);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  backdrop-filter: blur(12px) saturate(1.2);
+  background: var(--panel);
   border: 1px solid color-mix(in srgb, var(--border-strong) 55%, transparent);
   border-radius: var(--radius-overlay);
   box-shadow: var(--shadow-popover);
@@ -595,7 +605,7 @@ textarea.input:focus {
   transform: none;
   transition:
     opacity var(--motion-toast-enter) var(--ease-enter),
-    transform var(--motion-toast-enter) var(--ease-spring, var(--ease-enter)),
+    transform var(--motion-toast-enter) var(--ease-enter),
     border-color var(--motion-hover) var(--ease-standard);
 }
 
@@ -620,10 +630,10 @@ textarea.input:focus {
   border-color: color-mix(in srgb, var(--toast-tone) 35%, var(--border-strong));
 }
 
-.toast-success { --toast-tone: var(--success, #2f9e5b); }
+.toast-success { --toast-tone: var(--success); }
 .toast-info { --toast-tone: var(--accent); }
-.toast-warning { --toast-tone: var(--warning, #c98a15); }
-.toast-error { --toast-tone: var(--danger, #e5484d); }
+.toast-warning { --toast-tone: var(--warning); }
+.toast-error { --toast-tone: var(--danger); }
 
 .toast-icon {
   display: grid;
@@ -655,7 +665,7 @@ textarea.input:focus {
   margin-left: 6px;
   padding: 0 6px;
   border-radius: 999px;
-  font-size: var(--fs-meta);
+  font-size: var(--fs-micro);
   font-weight: var(--weight-medium);
   color: var(--text-muted);
   background: color-mix(in srgb, var(--text-muted) 14%, transparent);
@@ -707,7 +717,6 @@ textarea.input:focus {
 .toast-close:focus-visible {
   opacity: 1;
   background: var(--item-hover);
-  outline: none;
 }
 
 /* Remaining-time bar: a compositor-only scaleX that pauses with the timer. */
@@ -753,11 +762,10 @@ textarea.input:focus {
   animation: usage-bar-grow var(--motion-bar-grow) var(--ease-enter) backwards;
 }
 
-.usage-bar-row:nth-child(2) .usage-bar-fill { animation-delay: 40ms; }
-.usage-bar-row:nth-child(3) .usage-bar-fill { animation-delay: 80ms; }
-.usage-bar-row:nth-child(4) .usage-bar-fill { animation-delay: 120ms; }
-.usage-bar-row:nth-child(5) .usage-bar-fill { animation-delay: 160ms; }
-.usage-bar-row:nth-child(n + 6) .usage-bar-fill { animation-delay: 200ms; }
+.usage-bar-row:nth-child(2) .usage-bar-fill { animation-delay: 20ms; }
+.usage-bar-row:nth-child(3) .usage-bar-fill { animation-delay: 40ms; }
+.usage-bar-row:nth-child(4) .usage-bar-fill { animation-delay: 60ms; }
+.usage-bar-row:nth-child(n + 5) .usage-bar-fill { animation-delay: 80ms; }
 
 @keyframes usage-bar-grow {
   from { transform: scaleX(0); }
@@ -768,10 +776,8 @@ textarea.input:focus {
   animation: usage-column-grow var(--motion-bar-grow) var(--ease-enter) backwards;
 }
 
-.usage-column:nth-child(n + 2) .usage-column-fill { animation-delay: 30ms; }
-.usage-column:nth-child(n + 4) .usage-column-fill { animation-delay: 70ms; }
-.usage-column:nth-child(n + 8) .usage-column-fill { animation-delay: 120ms; }
-.usage-column:nth-child(n + 16) .usage-column-fill { animation-delay: 180ms; }
+.usage-column:nth-child(n + 4) .usage-column-fill { animation-delay: 30ms; }
+.usage-column:nth-child(n + 12) .usage-column-fill { animation-delay: 60ms; }
 
 @keyframes usage-column-grow {
   from { transform: scaleY(0); }
@@ -784,7 +790,7 @@ textarea.input:focus {
 }
 
 .usage-spark {
-  animation-delay: 220ms;
+  animation-delay: 60ms;
 }
 
 @keyframes usage-reveal {
@@ -807,18 +813,27 @@ textarea.input:focus {
 }
 
 /* KPI cards and prompt stats land one after another. */
-.usage-kpis .dash-kpi:nth-child(5) { animation-delay: 0.4s; }
-.usage-kpis .dash-kpi:nth-child(6) { animation-delay: 0.47s; }
-
 .usage-stat {
-  animation: dash-rise-in var(--motion-modal-enter) var(--ease-enter) backwards;
+  animation: dash-rise-in var(--motion-5) var(--ease-enter) backwards;
 }
 
-.usage-stat:nth-child(2) { animation-delay: 40ms; }
-.usage-stat:nth-child(3) { animation-delay: 80ms; }
-.usage-stat:nth-child(4) { animation-delay: 120ms; }
-.usage-stat:nth-child(5) { animation-delay: 160ms; }
-.usage-stat:nth-child(6) { animation-delay: 200ms; }
+.usage-stat:nth-child(2) { animation-delay: 30ms; }
+.usage-stat:nth-child(3) { animation-delay: 60ms; }
+.usage-stat:nth-child(n + 4) { animation-delay: 90ms; }
+
+/* Entrance animations belong to a view's first load only. Once the view has
+   settled (App.tsx drops .is-fresh), re-showing a kept-alive view (which
+   restarts CSS animations after display:none) or refreshing data shows the
+   final state immediately. */
+.view-transition:not(.is-fresh) :is(
+  .dash-section, .dash-kpi, .dash-panel, .dash-table-row,
+  .usage-bar-fill, .usage-column-fill, .usage-trend-reveal, .usage-spark,
+  .usage-trend-area, .usage-stat, .meetings-item, .meetings-intro,
+  .mh-card, .mh-banner, .mh-usage-fill, .settings-category-header,
+  .settings-search-examples, .cli-provider-card, .bug-bash-rise
+) {
+  animation: none;
+}
 
 .usage-kpi,
 .usage-stat,
@@ -852,4 +867,36 @@ textarea.input:focus {
 .usage-tab:active,
 .usage-seg:active {
   transform: scale(0.97);
+}
+
+/* ── Notification centre ───────────────────────────────────────────────── */
+
+/* The panel rises out of the status-bar bell like the other status popovers. */
+.notif-panel {
+  transform-origin: 100% 100%;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--motion-popup-enter) var(--ease-enter),
+    transform var(--motion-popup-enter) var(--ease-enter);
+}
+
+@starting-style {
+  .notif-panel {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+.notif-panel.is-exiting {
+  opacity: 0;
+  transform: translateY(4px) scale(0.98);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-popup-exit) var(--ease-exit),
+    transform var(--motion-popup-exit) var(--ease-exit);
+}
+
+.notif-item-dismiss {
+  transition: opacity var(--motion-hover) var(--ease-standard);
 }

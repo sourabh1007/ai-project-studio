@@ -32,6 +32,7 @@ const idlePool = () => ({
   stats: () => ({
     size: 0, live: 0, idle: 0, busy: 0, ready: false, served: 0, sessions: [],
   }),
+  counts: () => ({ size: 0, live: 0, idle: 0, retiring: 0, waitingForCapacity: false, lane: 'agent' as const }),
   runDetailed: async () => { throw new Error('unused'); },
 });
 
@@ -204,6 +205,7 @@ describe('durable recording meta runner with production SQLite', () => {
       physicalOwnership: h.physical, fallback: h.cold, defaultTimeoutMs: 1000,
       pool: {
         stats: () => ({ size: 1, live: 1, idle: 1, busy: 0, ready: true, served: 0, sessions: [] }),
+        counts: () => ({ size: 1, live: 1, idle: 1, retiring: 0, waitingForCapacity: false, lane: 'agent' as const }),
         runDetailed: async (request) => {
           h.physical.register(request.operationId!, { ownerId: 'warm', settled, quiesce: stop });
           throw new AcpRequestError('Pre-dispatch handshake failed', {
@@ -323,7 +325,8 @@ describe('durable recording meta runner with production SQLite', () => {
     const cold = { run: vi.fn(async () => 'cold'), runDetailed: vi.fn(async () => result({ transport: 'session' })) };
     const warm = vi.fn(async () => result());
     const pooled = createPooledMetaRunner({
-      pool: { stats: () => ({ size: 1, live: 1, idle: 1, busy: 0, ready: true, served: 0, sessions: [] }), runDetailed: warm },
+      pool: { stats: () => ({ size: 1, live: 1, idle: 1, busy: 0, ready: true, served: 0, sessions: [] }),
+        counts: () => ({ size: 1, live: 1, idle: 1, retiring: 0, waitingForCapacity: false, lane: 'agent' as const }), runDetailed: warm },
       fallback: cold, defaultTimeoutMs: 1000,
     });
     const h = setup((request) => pooled.runDetailed(request));

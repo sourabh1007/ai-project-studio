@@ -5,8 +5,11 @@ import {
   DEFAULT_UI_PREFERENCES,
   deriveCssVariables,
   normalizeUiPreferences,
+  stepUiZoom,
   type UiPreferences,
+  type UiZoomCommand,
 } from '../lib/ui-preferences.js';
+import { desktopBridge } from '../lib/desktop-bridge.js';
 
 const STORAGE_KEY = 'cw-ui-prefs';
 
@@ -40,6 +43,17 @@ function subscribe(listener: () => void): () => void {
   return () => { listeners.delete(listener); unsubscribe(); };
 }
 
+function updateUiPreferences(next: Partial<UiPreferences>): void {
+  current = normalizeUiPreferences({ ...current, ...next });
+  writeAppearance(STORAGE_KEY, JSON.stringify(current));
+  emit();
+}
+
+/** Steps the persisted app-wide UI zoom (keyboard shortcuts and the View menu). */
+export function applyUiZoomCommand(command: UiZoomCommand): void {
+  updateUiPreferences({ uiZoom: stepUiZoom(current.uiZoom, command) });
+}
+
 /** The current preferences plus a persisting setter and a reset. */
 export function useUiPreferences(): {
   prefs: UiPreferences;
@@ -47,11 +61,7 @@ export function useUiPreferences(): {
   reset: () => void;
 } {
   const prefs = useSyncExternalStore(subscribe, () => current);
-  const setPrefs = (next: Partial<UiPreferences>): void => {
-    current = normalizeUiPreferences({ ...current, ...next });
-    writeAppearance(STORAGE_KEY, JSON.stringify(current));
-    emit();
-  };
+  const setPrefs = updateUiPreferences;
   const reset = (): void => {
     current = { ...DEFAULT_UI_PREFERENCES };
     writeAppearance(STORAGE_KEY, JSON.stringify(current));
@@ -74,8 +84,13 @@ export function useApplyUiPreferences(theme: ResolvedTheme): void {
       root.style.setProperty(name, value);
     }
     root.setAttribute('data-motion', prefs.motion);
+    root.setAttribute('data-density', prefs.density);
     root.setAttribute('data-toast-placement', prefs.toastPlacement);
     root.setAttribute('data-appearance', prefs.appearance);
     root.setAttribute('data-palette', prefs.palette);
   }, [prefs, theme]);
+  // Native page zoom scales px-based CSS, charts and the terminal together.
+  useEffect(() => {
+    desktopBridge()?.setZoomFactor?.(prefs.uiZoom / 100);
+  }, [prefs.uiZoom]);
 }

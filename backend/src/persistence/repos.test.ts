@@ -109,6 +109,14 @@ function repository(overrides: Partial<Repository> = {}): Repository {
 }
 
 describe('feature-repo', () => {
+  it('serves the whole-tree listing order from an index instead of a temporary sort', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    const plan = db.prepare('EXPLAIN QUERY PLAN SELECT * FROM features ORDER BY order_index, created_at, id').all()
+      .map((row) => String((row as { detail: string }).detail)).join('\n');
+    expect(plan).toContain('idx_features_order');
+    expect(plan).not.toContain('TEMP B-TREE');
+    db.close();
+  });
   it('creates, reads, lists and sets summary', () => {
     const db = createDatabase({ databasePath: ':memory:' });
     const repo = createFeatureRepo(db);
@@ -232,7 +240,29 @@ describe('feature-repo', () => {
   });
 });
 
+const planOf = (db: ReturnType<typeof createDatabase>, sql: string) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()
+  .map((row) => String((row as { detail: string }).detail)).join('\n');
 describe('session-repo', () => {
+  it('lists sessions by status and counts visible ones through indexes, without listing history', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    const repo = createSessionRepo(db);
+    repo.save(session({ id: 'live', status: 'running' }));
+    repo.save(session({ id: 'new', status: 'created' }));
+    repo.save(session({ id: 'done', status: 'completed' }));
+    repo.save(session({ id: 'hidden', status: 'running', scope: 'internal', kind: 'meta' }));
+    expect(repo.listByStatus(['running']).map((s) => s.id)).toEqual(['hidden', 'live']);
+    expect(repo.listByStatus(['created', 'running']).map((s) => s.id).sort()).toEqual(['hidden', 'live', 'new']);
+    expect(repo.listByStatus([])).toEqual([]);
+    expect(repo.countVisible()).toEqual({ total: 3, running: 1 });
+    expect(planOf(db, "SELECT * FROM sessions WHERE status IN (SELECT value FROM json_each('[]')) ORDER BY created_at, id"))
+      .toContain('idx_sessions_status_provider');
+    db.close();
+  });
+  it('counts zero visible sessions in an empty workspace', () => {
+    const db = createDatabase({ databasePath: ':memory:' });
+    expect(createSessionRepo(db).countVisible()).toEqual({ total: 0, running: 0 });
+    db.close();
+  });
   it('migrates legacy sessions and persists account selection without storing credentials', () => {
     const db = createDatabase({ databasePath: ':memory:' });
     const repo = createSessionRepo(db);

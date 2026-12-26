@@ -7,11 +7,11 @@
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--pr-import-tone) 65%, var(--border));
   border-left: 4px solid var(--pr-import-tone);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--pr-import-tone) 13%, var(--surface-strong));
   box-shadow: 0 3px 12px rgb(0 0 0 / 8%);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-secondary);
 }
 .pr-import-status[data-state="succeeded"] { --pr-import-tone: var(--success); }
 .pr-import-status[data-state="failed"] { --pr-import-tone: var(--danger); }
@@ -24,7 +24,7 @@
 .feature-deletion-jobs { display: grid; gap: 6px; max-height: 128px; overflow-y: auto; margin: 8px 0 0; padding: 0; list-style: none; }
 .feature-deletion-jobs[hidden] { display: none; }
 .feature-deletion-jobs > li { display: grid; grid-template-columns: 16px minmax(0, 1fr) 24px; align-items: start; gap: 8px; padding: 4px 0; }
-.feature-deletion-icon { display: inline-flex; padding-top: 2px; color: var(--accent); }
+.feature-deletion-icon { display: inline-flex; padding-top: 2px; color: var(--accent-text); }
 .feature-deletion-jobs > li[data-state="succeeded"] .feature-deletion-icon { color: var(--success); }
 .feature-deletion-jobs > li[data-state="failed"] .feature-deletion-icon { color: var(--danger); }
 .feature-deletion-text { min-width: 0; }
@@ -55,7 +55,7 @@
 }
 .pr-import-title {
   font-size: var(--fs-card-title);
-  font-weight: 700;
+  font-weight: var(--weight-semibold);
 }
 .pr-import-toggle > svg { color: var(--pr-import-tone); flex: none; }
 .pr-import-heading-icon {
@@ -64,7 +64,7 @@
   flex: none;
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--pr-import-tone);
   color: var(--accent-contrast);
 }
@@ -88,7 +88,7 @@
   height: 6px;
   margin: 5px 0 8px;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--pr-import-tone) 15%, var(--border));
   flex: none;
 }
@@ -96,7 +96,9 @@
   display: block;
   height: 100%;
   background: var(--pr-import-tone);
-  transition: width 0.2s ease;
+  width: 100%;
+  transform-origin: left center;
+  transition: transform var(--motion-4) var(--ease-standard);
 }
 .pr-import-bar-activity { position: absolute; inset: 0 0 0 auto; overflow: hidden; }
 .pr-import-bar-activity::after {
@@ -126,13 +128,13 @@
   gap: 6px;
   padding: 5px 0;
 }
-.pr-import-row.is-running { padding: 7px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.pr-import-row.is-running { padding: 7px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
 .pr-import-glyph {
   display: flex;
   padding-top: 2px;
   color: var(--text-muted);
 }
-.pr-import-row.is-running .pr-import-glyph { color: var(--accent); }
+.pr-import-row.is-running .pr-import-glyph { color: var(--accent-text); }
 .pr-import-row.is-succeeded .pr-import-glyph {
   color: var(--success);
 }
@@ -179,7 +181,7 @@
   gap: 3px;
   padding: 1px 6px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -193,7 +195,7 @@
 .pr-import-action:focus-visible,
 .pr-import-dismiss:focus-visible,
 .pr-import-toggle:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-outline);
   outline-offset: 1px;
 }
 .pr-import-batch {

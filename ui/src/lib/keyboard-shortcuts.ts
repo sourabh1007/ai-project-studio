@@ -60,6 +60,19 @@ export function matchShortcut(
   return null;
 }
 
+/**
+ * Matches the UI zoom chords: Ctrl/Cmd with `=`/`+` (zoom in, Shift allowed
+ * because `+` shares the key), `-` (zoom out) or `0` (reset). Numpad keys
+ * report the same `key` values.
+ */
+export function matchZoomShortcut(event: KeyEventLike): 'in' | 'out' | 'reset' | null {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
+  if (event.key === '=' || event.key === '+') return 'in';
+  if (event.shiftKey) return null;
+  if (event.key === '-') return 'out';
+  return event.key === '0' ? 'reset' : null;
+}
+
 /** Formats a chord for display, e.g. `Ctrl+Shift+Tab`. */
 export function formatChord(chord: KeyChord): string {
   const parts: string[] = [];
