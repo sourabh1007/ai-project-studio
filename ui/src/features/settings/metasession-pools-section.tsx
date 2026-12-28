@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useApi } from '../../app/api-context.js';
 import { HistoryChart, type HistoryPoint } from '../monitoring/insights.js';
@@ -16,7 +16,6 @@ import {
   ErrorText,
   IconBadge,
   Modal,
-  StatusBadge,
 } from '../../components/ui.js';
 import {
   ActivityIcon,
@@ -27,11 +26,9 @@ import { Loader, Spinner } from '../../components/loading.js';
 import { ErrorState } from '../../components/error-state.js';
 import type {
   MetaModelOption,
-  MetaPoolStat,
   MetaSessionInfo,
   MetaSessionState,
   MetaSettings,
-  MetaPoolsStatus,
   ModelInfo,
   ProviderInfo,
 } from '../../lib/types.js';
@@ -43,13 +40,20 @@ import {
   MAX_SESSION_MEMORY_MB,
   MIN_SESSION_MEMORY_MB,
   poolLimits,
-  poolLimitsError,
   purposeLabel,
   savedWarmPool as readSavedWarmPool,
-  sessionSeq,
   turnWork,
   type WarmPoolConfig,
 } from '../../lib/metasession-format.js';
+import type { FlowFault } from '../../lib/metasession-flow.js';
+import { desktopBridge } from '../../lib/desktop-bridge.js';
+import {
+  MetasessionCapacityChart, MetasessionHealthActions, MetasessionHealthPanel, MetasessionUsagePanel,
+} from './metasession-health.js';
+import { refreshMetasessionHealth } from '../../hooks/use-metasession-health.js';
+import { MetasessionConsole } from './metasession-console.js';
+import { MetasessionFlow } from './metasession-flow.js';
+import { CliSelector } from '../bootstrap/cli-selector.js';
 
 /** How often the live warm-pool status is refreshed while the page is open. */
 const POLL_MS = 4000;
@@ -57,19 +61,8 @@ const POLL_MS = 4000;
 /** Faster status cadence while a pool is actively growing or shrinking. */
 const CONVERGING_POLL_MS = 1000;
 
-/** Milliseconds an exiting session chip lingers so its removal animates. */
-const EXIT_MS = 320;
-
-
-
-import { desktopBridge } from '../../lib/desktop-bridge.js';
-import {
-  MetasessionCapacityChart, MetasessionHealthPanel, MetasessionLane, MetasessionLaneLegend, MetasessionOtherCli,
-  MetasessionUsagePanel,
-} from './metasession-health.js';
-import { LANE_INFO, isRecent, sessionWork } from '../../lib/metasession-view.js';
-import { refreshMetasessionHealth } from '../../hooks/use-metasession-health.js';
-import { MetasessionConsole } from './metasession-console.js';
+/** Agent sessions the lane stepper allows before it grows with a larger saved size. */
+const AGENT_MAX_SLOTS = 12;
 
 const STATE_LABEL: Record<MetaSessionState, string> = {
   warming: 'Warming',
@@ -102,54 +95,6 @@ const STATE_READINESS: Record<
     note: 'Currently handling a turn — it takes the next command once this one finishes.',
   },
 };
-
-/**
- * Merges the live session list with recently-removed sessions so additions
- * animate in and removals animate out before disappearing. Session ids are
- * unique and monotonically increasing, so an id never re-enters after leaving.
- */
-function useAnimatedSessions(
-  sessions: readonly MetaSessionInfo[],
-): Array<{ info: MetaSessionInfo; exiting: boolean }> {
-  const [rendered, setRendered] = useState<
-    Array<{ info: MetaSessionInfo; exiting: boolean }>
-  >([]);
-  const timers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-
-  useEffect(() => {
-    const timersRef = timers.current;
-    setRendered((prev) => {
-      const liveIds = new Set(sessions.map((s) => s.id));
-      const next = sessions.map((info) => ({ info, exiting: false }));
-      for (const item of prev) {
-        if (!liveIds.has(item.info.id)) {
-          if (!timersRef.has(item.info.id)) {
-            const timer = setTimeout(() => {
-              timersRef.delete(item.info.id);
-              setRendered((cur) => cur.filter((x) => x.info.id !== item.info.id));
-            }, EXIT_MS);
-            timersRef.set(item.info.id, timer);
-          }
-          next.push({ info: item.info, exiting: true });
-        }
-      }
-      next.sort((a, b) => sessionSeq(a.info.id) - sessionSeq(b.info.id));
-      return next;
-    });
-  }, [sessions]);
-
-  useEffect(() => {
-    const timersRef = timers.current;
-    return () => {
-      for (const timer of timersRef.values()) {
-        clearTimeout(timer);
-      }
-      timersRef.clear();
-    };
-  }, []);
-
-  return rendered;
-}
 
 function SessionDetailsModal({
   info,
@@ -375,63 +320,26 @@ function SessionDetailsModal({
   );
 }
 
-function InactivePoolStatus({ status, target, loading, failed }: {
-  status: MetaPoolsStatus | null;
-  target: number;
-  loading: boolean;
-  failed: boolean;
-}) {
+/**
+ * On-demand IDE metasessions shown inside the agent lane while no warm pool
+ * runs; each opens a read-only live view.
+ */
+function OnDemandSessions() {
   const api = useApi();
   const [selected, setSelected] = useState<ActiveSessionEntry | null>(null);
   const monitor = useActiveSessions(api, selected?.id ?? null);
   const entries = monitor.snapshot?.entries.filter((entry) => entry.kind === 'meta') ?? [];
   const current = entries.find((entry) => entry.id === selected?.id);
-  const availability = status?.availability;
-  const count = Number.isInteger(target) && target > 0 ? target : 0;
-  const state = failed ? 'Live status unavailable' : loading ? 'Loading…'
-    : availability?.state === 'starting' ? 'Starting…'
-    : availability?.state === 'failed' ? 'Startup failed'
-    : availability?.state === 'disabled' ? 'Off'
-    : availability?.state === 'unavailable' ? 'On demand' : 'Not running';
-  return <div className="metapool-live">
-    <div className="metapool-live-head">
-      <StatusBadge status={failed || availability?.state === 'failed' ? 'error' : 'pending'} label={state} />
-      {availability && <span className="metapool-provider">{providerLabel(availability.providerId)}</span>}
-      <span className="metapool-stats">
-        <span><strong>{monitor.snapshot ? entries.length : '—'}</strong> active</span>
-        <span><strong>{monitor.snapshot ? entries.filter((entry) => entry.state === 'idle').length : '—'}</strong> idle</span>
-        <span><strong>{monitor.snapshot ? entries.filter((entry) => entry.state === 'busy' || entry.state === 'running').length : '—'}</strong> busy</span>
-        <span><strong>{status && !failed ? 0 : '—'}</strong>/{count} warm</span>
-      </span>
-    </div>
-    <p className="metapool-pending" role="status">
-      {failed ? 'Live status could not be read. Retry above; saved settings are unchanged.'
-        : loading ? 'Reading live pool status.'
-        : availability?.message ?? 'No live warm pool is reported. Saving a target does not start one.'}
-    </p>
-    {monitor.error && <div role="status"><ErrorText error={monitor.error} /><Button variant="ghost"
-      onClick={monitor.refresh}><RefreshIcon size={13} /> Retry sessions</Button></div>}
-    {entries.length > 0 && <div className="metapool-sessions" role="list" aria-label="Live IDE metasessions">
-      {entries.map((entry) => <button key={entry.id} type="button" role="listitem"
-        className={`metasession-chip metasession-chip-${entry.state === 'running' ? 'busy' : entry.state}`}
-        aria-label={`Metasession ${entry.label}: ${entry.state}. View live details`}
-        title={`${entry.sessionId ?? entry.id} · ${entry.provider ?? 'unknown provider'} · ${entry.label} · ${entry.state}`}
-        aria-haspopup="dialog" onClick={() => setSelected(entry)}>
-        <span className={`metasession-chip-dot metasession-dot-${entry.state === 'running' ? 'busy' : entry.state}`} />
-        <span className="metasession-chip-id">{(entry.sessionId ?? entry.id).slice(0, 12)}</span>
-      </button>)}
-    </div>}
-    {count > 0 && <div className="metapool-sessions" role="list" aria-label="Configured warm slots">
-      {Array.from({ length: Math.min(count, 32) }, (_, index) => <span key={index}
-        role="listitem" className="metasession-chip metasession-chip-ghost"
-        aria-label={`Metasession slot ${index + 1}: no live session`}>
-        <span className="metasession-chip-dot metasession-dot-ghost" /><span className="metasession-chip-id">s{index + 1}</span>
-      </span>)}
-      {count > 32 && <span>+{count - 32} configured slots</span>}
-    </div>}
-    <div className="metapool-legend" role="note"><span className="metapool-legend-hint">
-      Click a live session for details. Outlined slots are not running sessions.
-    </span></div>
+  return <>
+    {monitor.error && <span role="status" className="mf-inline-error"><ErrorText error={monitor.error} /><Button variant="ghost"
+      onClick={monitor.refresh}><RefreshIcon size={13} /> Retry sessions</Button></span>}
+    {entries.map((entry) => <button key={entry.id} type="button" role="listitem"
+      className={`mf-slot mf-slot-${entry.state === 'running' ? 'busy' : entry.state}`}
+      aria-label={`Metasession ${entry.label}: ${entry.state}. View live details`}
+      title={`${entry.sessionId ?? entry.id} · ${entry.provider ?? 'unknown provider'} · ${entry.label} · ${entry.state}`}
+      aria-haspopup="dialog" onClick={() => setSelected(entry)}>
+      <span className="mf-slot-n" aria-hidden="true">↯</span>
+    </button>)}
     {selected && <Modal title={`IDE metasession · ${selected.label}`} size="xl" onClose={() => setSelected(null)}>
       <p className="muted">Read-only live activity; opening this view starts no AI work.</p>
       <dl className="active-session-details">
@@ -454,323 +362,9 @@ function InactivePoolStatus({ status, target, loading, failed }: {
         <pre className="active-session-output">{monitor.debug.output || 'No output available.'}</pre>
       </>}
     </Modal>}
-  </div>;
+  </>;
 }
 
-const NO_SESSIONS: MetaSessionInfo[] = [];
-
-function PoolStatus({
-  pool,
-  reserved,
-  otherCli,
-  model,
-  draftSize,
-  onApplySuggestion,
-  onControl,
-  onPrompt,
-}: {
-  pool: MetaPoolStat;
-  /** Sessions reserved for IDE background jobs. */
-  reserved?: MetaPoolsStatus['reserved'];
-  /** CLI processes outside the warm pools. */
-  otherCli?: MetaPoolsStatus['otherCli'];
-  model: string | undefined;
-  draftSize: number;
-  onApplySuggestion: (size: number) => void;
-  /** Recycles or stops one session, then refreshes the status. */
-  onControl: (sessionId: string, action: 'recycle' | 'stop') => Promise<void>;
-  /** Runs one console prompt on that session and resolves with the reply. */
-  onPrompt: (sessionId: string, prompt: string) => Promise<string>;
-}) {
-  const rendered = useAnimatedSessions(pool.sessions);
-  const reservedRendered = useAnimatedSessions(reserved?.sessions ?? NO_SESSIONS);
-  const [detailId, setDetailId] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  const [justApplied, setJustApplied] = useState(false);
-  // Resolve the open session's live data each render so its tokens/history keep
-  // updating while the modal is open; null once the session is gone.
-  const detail =
-    detailId === null
-      ? null
-      : (pool.sessions.find((s) => s.id === detailId)
-        ?? reserved?.sessions.find((s) => s.id === detailId) ?? null);
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  // Briefly flash the target after a suggestion is applied so the (restart-
-  // deferred) change is acknowledged in the live view instead of silently
-  // mutating the size input.
-  useEffect(() => {
-    if (!justApplied) {
-      return;
-    }
-    const timer = setTimeout(() => setJustApplied(false), 900);
-    return () => clearTimeout(timer);
-  }, [justApplied]);
-
-  // The size input always yields a finite number ('' reads as 0).
-  const target = draftSize;
-  const suggestionDiffers = pool.suggestedSize !== draftSize;
-  // The running pool still reflects `pool.size`; `target` is the edited draft.
-  // Their difference is the change that will take effect on the next restart.
-  const pendingDelta = target - pool.size;
-  const hasPending = pendingDelta !== 0;
-  const liveCount = rendered.filter((r) => !r.exiting).length;
-  const ghostCount = Math.max(
-    0,
-    (hasPending && pendingDelta > 0 ? target : pool.size) - liveCount,
-  );
-  const ghostLabel = hasPending
-    ? 'Will warm on save'
-    : pool.capacityLimit
-      ? 'Held back: not enough resources'
-      : pool.waitingForCapacity
-      ? 'Waiting for shared process capacity'
-      : 'Warming';
-  // Live convergence (a *saved* change the pool is still applying), as opposed
-  // to `hasPending` (an *unsaved* edit). The pool's own target is `pool.size`;
-  // it keeps moving toward it while sessions are still warming (growing) or a
-  // surplus session is finishing its turn before it retires (shrinking). This
-  // is what keeps the UI honest after save: the number isn't reverted, the pool
-  // is visibly climbing/dropping toward it.
-  const warmingCount = pool.sessions.filter(
-    (s) => s.state === 'warming',
-  ).length;
-  const retiringCount = Math.max(0, pool.live - pool.size);
-  const readyCount = Math.max(0, pool.live - warmingCount);
-  const growing = warmingCount > 0;
-  const converging = !hasPending && (growing || retiringCount > 0);
-
-  function handleApply() {
-    setJustApplied(true);
-    onApplySuggestion(pool.suggestedSize);
-  }
-
-  const chip = (
-    lane: 'ide' | 'agent',
-    { info, exiting }: { info: MetaSessionInfo; exiting: boolean },
-    surplus: boolean,
-  ) => (
-    <button
-      type="button"
-      role="listitem"
-      key={info.id}
-      className={`metasession-chip metasession-chip-${info.state} metasession-lane-${lane}${
-        exiting ? ' metasession-chip-exit' : ''
-      }${surplus ? ' metasession-chip-surplus' : ''}`}
-      aria-label={`Metasession ${info.id}: ${STATE_LABEL[info.state]}, ${info.served} turns. View details`}
-      aria-haspopup="dialog"
-      aria-expanded={detailId === info.id}
-      title={`${info.id} · ${STATE_LABEL[info.state]} · ${info.served} served${
-        surplus ? ' · retires on save' : ''
-      }`}
-      onClick={() => !exiting && setDetailId(info.id)}
-    >
-      <span className="metasession-chip-tag">{LANE_INFO[lane].tag}</span>
-      <span className={`metasession-chip-dot metasession-dot-${info.state}`} />
-      <span className="metasession-chip-id">{info.id}</span>
-      <span className="metasession-chip-work">{sessionWork(info, lane)}</span>
-      <span className="metasession-chip-served">{info.served}</span>
-    </button>
-  );
-
-  return (
-    <div className="metapool-live">
-      <div
-        className={`metapool-live-head${justApplied ? ' metapool-live-applied' : ''}`}
-      >
-        <StatusBadge
-          status={pool.ready ? 'ready' : 'starting'}
-          label={pool.ready ? 'Ready' : 'Warming…'}
-        />
-        <span className="metapool-stats">
-          <span>
-            <strong>{pool.idle}</strong> idle
-          </span>
-          <span>
-            <strong>{pool.busy}</strong> busy
-          </span>
-          <span>
-            <strong>{pool.live}</strong>/{pool.size} warm
-          </span>
-          <span title="Warm turns served by this pool since it started">
-            <strong>{pool.served}</strong> served
-          </span>
-          {pool.held && <span className="metapool-held">Paused while recovery verifies sessions</span>}
-          <span
-            className="metapool-suggest"
-            title="Suggested agent pool size from observed peak concurrency in the recent telemetry window"
-          >
-            Suggested <strong>{pool.suggestedSize}</strong>
-            {suggestionDiffers && (
-              <button
-                type="button"
-                className="metapool-suggest-apply"
-                onClick={handleApply}
-              >
-                Apply
-              </button>
-            )}
-          </span>
-        </span>
-        {hasPending && (
-          <span
-            className={`metapool-target metapool-target-${
-              pendingDelta > 0 ? 'grow' : 'shrink'
-            }${justApplied ? ' is-pulse' : ''}`}
-            title="Pending target — save to apply live"
-          >
-            → target <strong>{target}</strong>
-          </span>
-        )}
-        {converging && (
-          <span
-            className={`metapool-converge metapool-converge-${
-              growing ? 'grow' : 'shrink'
-            }`}
-            title={
-              growing
-                ? 'Warming new sessions up to the saved target'
-                : 'Retiring surplus sessions down to the saved target'
-            }
-          >
-            <span className="metapool-converge-dot" />
-            {growing ? 'increasing' : 'decreasing'} →{' '}
-            <strong>{pool.size}</strong>
-          </span>
-        )}
-      </div>
-
-      {pool.bootFailure && (
-        <p className="metapool-pending metapool-boot-failure" role="alert">
-          {pool.bootFailure.sessionId} could not start
-          {pool.bootFailure.consecutive > 1 ? ` (${pool.bootFailure.consecutive} times in a row)` : ''}:{' '}
-          <strong>{pool.bootFailure.message}</strong>. Retrying in{' '}
-          {Math.max(1, Math.round(pool.bootFailure.retryInMs / 1000))}s; other sessions keep starting.
-        </p>
-      )}
-
-      {pool.lastRetirement && isRecent(pool.lastRetirement.at, now) && (
-        <p className="metapool-pending metapool-retirement" role="status">
-          {pool.lastRetirement.sessionId === '*' ? 'All sessions are being replaced' : `${pool.lastRetirement.sessionId} was replaced`}{' '}
-          ({new Date(pool.lastRetirement.at).toLocaleTimeString()}): <strong>{pool.lastRetirement.reason}</strong>
-        </p>
-      )}
-
-      {!hasPending && pool.waitingForCapacity && (
-        <p className="metapool-pending" role="status" aria-live="polite">
-          Waiting for shared process capacity — <strong>{readyCount}</strong> of{' '}
-          <strong>{pool.size}</strong> ready, <strong>{warmingCount}</strong> warming.
-          The saved target has not reverted. Lower the metasession count or
-          adjust the processAdmission limits and restart.
-        </p>
-      )}
-
-
-      <div className="metapool-lanes">
-        <MetasessionLaneLegend reserved={Boolean(reserved)} other={Boolean(otherCli)} />
-        {reserved && (
-          <MetasessionLane lane="ide" stats={reserved}>
-            {reservedRendered.length > 0 && (
-              <div className="metapool-sessions" role="list" aria-label="IDE pool sessions">
-                {reservedRendered.map((item) => chip('ide', item, false))}
-              </div>
-            )}
-          </MetasessionLane>
-        )}
-        <MetasessionLane lane="agent" stats={pool}>
-          {(rendered.length > 0 || ghostCount > 0) && (
-            <div className="metapool-sessions" role="list" aria-label="Agent pool sessions">
-              {rendered.map((item) => chip('agent', item,
-                hasPending && pendingDelta < 0 && !item.exiting && sessionSeq(item.info.id) > target))}
-              {Array.from({ length: ghostCount }, (_, i) => (
-                <span
-                  key={`ghost-${i}`}
-                  className="metasession-chip metasession-chip-ghost metasession-lane-agent"
-                  role="listitem"
-                  title={ghostLabel}
-                  aria-label={`Metasession slot ${liveCount + i + 1}: ${ghostLabel}`}
-                >
-                  <span className="metasession-chip-tag">{LANE_INFO.agent.tag}</span>
-                  <span className="metasession-chip-dot metasession-dot-ghost" />
-                  <span className="metasession-chip-id">
-                    {hasPending ? '+1' : `s${liveCount + i + 1}`}
-                  </span>
-                  <span className="metasession-chip-work">{ghostLabel}</span>
-                </span>
-              ))}
-            </div>
-          )}
-        </MetasessionLane>
-        {otherCli && <MetasessionOtherCli otherCli={otherCli} />}
-      </div>
-      {hasPending && (
-        <p className="metapool-pending" role="status">
-          {pendingDelta > 0 ? (
-            <>
-              Pool will grow by <strong>+{pendingDelta}</strong> to{' '}
-              <strong>{target}</strong> warm sessions — save to apply live; the
-              new sessions warm in the background.
-            </>
-          ) : (
-            <>
-              Pool will shrink by <strong>{pendingDelta}</strong> to{' '}
-              <strong>{target}</strong> warm sessions — save to apply live; the
-              highlighted sessions retire (busy ones finish first).
-            </>
-          )}
-        </p>
-      )}
-
-      {converging && (
-        <p
-          className={`metapool-transition metapool-transition-${
-            growing ? 'grow' : 'shrink'
-          }`}
-          role="status"
-          aria-live="polite"
-        >
-          {growing ? (
-            <>
-              Metasessions increasing to <strong>{pool.size}</strong> —{' '}
-              <strong>{readyCount}</strong> of <strong>{pool.size}</strong>{' '}
-              ready, <strong>{warmingCount}</strong> warming…
-            </>
-          ) : (
-            <>
-              Metasessions decreasing to <strong>{pool.size}</strong> —{' '}
-              <strong>{pool.live}</strong> still live,{' '}
-              <strong>{retiringCount}</strong> finishing before they retire…
-            </>
-          )}
-        </p>
-      )}
-
-      {detail && (
-        <SessionDetailsModal
-          info={detail}
-          model={model}
-          now={now}
-          onClose={() => setDetailId(null)}
-          onControl={(action) => onControl(detail.id, action)}
-          onPrompt={(prompt) => onPrompt(detail.id, prompt)}
-        />
-      )}
-    </div>
-  );
-}
-
-/**
- * Settings ▸ "Metasession pools" — configure and monitor the warm
- * `copilot --acp` sessions the IDE keeps ready so AI responses (PR review,
- * review board, summaries, monitors, …) skip the cold CLI spawn. Size, purposes
- * and the on/off switch are editable here and persist as `meta.warmPool`
- * overrides; size changes also apply live on save, and live warm capacity is
- * shown per pool.
- */
 /** Human label for a model's coarse price bucket. */
 const PRICE_LABEL: Record<string, string> = {
   low: 'Low cost',
@@ -832,26 +426,23 @@ function MetaModelPicker(): JSX.Element {
     // fills in on its own instead of getting stuck on the fallback model.
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const retry = (): void => {
+      if (alive && attempt < 8) {
+        attempt += 1;
+        timer = setTimeout(load, 2000);
+      }
+    };
     const load = (): void => {
       void api
         .getMetaModels()
         .then((list) => {
-          if (!alive) return;
           if (list.length > 0) {
-            setModels(list);
+            if (alive) setModels(list);
             return;
           }
-          if (attempt < 8) {
-            attempt += 1;
-            timer = setTimeout(load, 2000);
-          }
+          retry();
         })
-        .catch(() => {
-          if (alive && attempt < 8) {
-            attempt += 1;
-            timer = setTimeout(load, 2000);
-          }
-        });
+        .catch(retry);
     };
     load();
     return () => {
@@ -1085,6 +676,11 @@ function MetaModelPicker(): JSX.Element {
   );
 }
 
+/**
+ * Settings ▸ Metasessions: one live flow diagram (requests → CLI → process
+ * gate → IDE / agent pools) that is also the editor — power, lane targets and
+ * session details live on the diagram; everything else sits under Advanced.
+ */
 export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {}) {
   const api = useApi();
   const status = useAsync(() => api.getMetaPools(), []);
@@ -1103,70 +699,74 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
   }, [config.data]);
 
   const [enabled, setEnabled] = useState(false);
-  const [size, setSize] = useState('5');
-  const [reservedSize, setReservedSize] = useState('2');
-  const [sessionMemoryMb, setSessionMemoryMb] = useState('400');
+  const [size, setSize] = useState(5);
+  const [reservedSize, setReservedSize] = useState(2);
+  const [sessionMemoryMb, setSessionMemoryMb] = useState(400);
+  const [choosingCli, setChoosingCli] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [needsRestart, setNeedsRestart] = useState(false);
   const [appliedLive, setAppliedLive] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (savedWarmPool) {
       setEnabled(savedWarmPool.enabled);
-      setSize(String(savedWarmPool.size));
+      setSize(savedWarmPool.size);
       const limits = poolLimits(savedWarmPool);
-      setReservedSize(String(limits.reservedSize));
-      setSessionMemoryMb(String(limits.sessionMemoryMb));
+      setReservedSize(limits.reservedSize);
+      setSessionMemoryMb(limits.sessionMemoryMb);
       setError(null);
     }
   }, [savedWarmPool]);
 
-  // Poll faster while the pool is still converging on a saved size change or a
-  // session is actively serving a turn, so the chips, counts and the live
-  // conversation of a busy session update smoothly instead of stepping every
-  // few seconds; fall back to the calm cadence once settled and idle.
+  // Poll faster while a pool converges on a saved size or serves a turn, so the
+  // diagram's traffic and slots move smoothly; calm cadence once settled.
   const live = status.data?.pool;
+  const reserved = status.data?.reserved;
   const converging = status.data?.availability?.state === 'starting' || Boolean(
     live &&
       (live.live > live.size ||
         live.sessions.some((s) => s.state === 'warming' || s.state === 'busy')),
-  ) || Boolean(status.data?.reserved?.sessions.some((s) => s.state === 'busy'));
+  ) || Boolean(reserved?.sessions.some((s) => s.state === 'busy'));
 
   useVisibleInterval(status.reload, converging ? CONVERGING_POLL_MS : POLL_MS);
+
+  // Resolve the open session from live data each render so the dialog keeps
+  // updating; it closes once the session leaves its pool.
+  const detail: MetaSessionInfo | null = detailId === null ? null
+    : live?.sessions.find((s) => s.id === detailId) ?? reserved?.sessions.find((s) => s.id === detailId) ?? null;
+
+  const edit = <T,>(set: (value: T) => void) => (value: T) => {
+    set(value);
+    setSaved(false);
+  };
 
   async function save() {
     setError(null);
     setSaved(false);
-    const next = Number(size);
-    if (!Number.isInteger(next) || next < 1) {
-      setError('The pool needs a whole size of at least 1.');
-      return;
-    }
-    const nextReserved = Number(reservedSize);
-    const nextMemory = Number(sessionMemoryMb);
-    const limitsError = poolLimitsError(nextReserved, nextMemory);
-    if (limitsError) {
-      setError(limitsError);
-      return;
-    }
+    const next = size;
+    const nextReserved = reservedSize;
+    const nextMemory = sessionMemoryMb;
     setBusy(true);
     try {
       // `pools` is a legacy key from when warm capacity was split across
-      // several purpose pools. Drop it so a stale override is not written back
-      // on every save; the backend ignores it, but keeping it would leave
-      // confusing dead state in the stored config.
+      // several purpose pools; drop it so a stale override is not written back.
       // Save is only offered once a saved configuration has loaded.
       const { pools: _legacyPools, ...rest } = savedWarmPool as
         WarmPoolConfig & { pools?: unknown };
       await api.updateConfig('meta', {
         warmPool: { ...rest, enabled, size: next, reservedSize: nextReserved, sessionMemoryMb: nextMemory },
       });
-      // Apply the size live so it takes effect immediately (with the chip
-      // animations) instead of forcing a restart. This only works once the warm
-      // pool is already running — turning it on or off still needs a restart,
-      // so that case is left to the persisted config.
+      // Resize a running pool live; turning it on or off needs a restart.
       if (enabled && status.data?.enabled === true) {
         try {
           await api.resizeMetaPool(next, { reservedSize: nextReserved, sessionMemoryMb: nextMemory });
@@ -1179,8 +779,6 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
         }
         status.reload();
       }
-      // A restart is only needed to turn the warm pool on or off; the size
-      // already applied live above.
       setAppliedLive(enabled && status.data?.enabled === true);
       // A running app without an IDE pool creates one only when it restarts.
       const reserveNeedsRestart = enabled && status.data?.enabled === true && !status.data.reserved && nextReserved > 0
@@ -1206,56 +804,22 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
       setError('Restart not confirmed. Wait for active work to finish, then try again.');
     }
   };
+  const healthChanged = () => { status.reload(); void refreshMetasessionHealth(); };
+  const faultAction = (fault: FlowFault) => {
+    if (fault.action === 'choose-cli') return <Button onClick={() => setChoosingCli(true)}>Choose CLI</Button>;
+    if (fault.action === 'retry-status') {
+      return <Button variant="ghost" onClick={status.reload}><RefreshIcon size={13} /> Retry</Button>;
+    }
+    if (fault.action === 'health') {
+      return <MetasessionHealthActions health={status.data!.health!} providerId={status.data!.availability?.providerId}
+        onChanged={healthChanged} />;
+    }
+    return null;
+  };
   const loading = config.loading && !config.data;
-  const [advanced, setAdvanced] = useState(false);
-  const poolDetails = live && <PoolStatus
-    pool={live}
-    reserved={status.data?.reserved}
-    otherCli={status.data?.otherCli}
-    model={status.data?.model}
-    onControl={async (sessionId, action) => {
-      await (action === 'stop' ? api.stopMetaSession(sessionId) : api.recycleMetaSession(sessionId));
-      status.reload();
-    }}
-    onPrompt={async (sessionId, prompt) => {
-      status.reload();
-      try {
-        return (await api.promptMetaSession(sessionId, prompt)).text;
-      } finally {
-        status.reload();
-      }
-    }}
-    draftSize={Number(size)}
-    onApplySuggestion={(next) => { setSize(String(next)); setSaved(false); }}
-  />;
-  const advancedDetails = <>
-    {embedded && status.data?.health && <MetasessionHealthPanel health={status.data.health}
-      providerId={status.data.availability?.providerId}
-      onChanged={() => { status.reload(); void refreshMetasessionHealth(); }} />}
-    {status.data?.processAdmission && <p className="metapool-budget" role="status">
-      Headless process budget: {status.data.processAdmission.processes}/{status.data.processAdmission.maxProcesses} processes,
-      {' '}{status.data.processAdmission.warmProcesses}/{status.data.processAdmission.maxWarmProcesses} warm;
-      {' '}queue {status.data.processAdmission.queued}/{status.data.processAdmission.maxQueued}.
-      {' '}Interactive terminals and child processes are not included.
-      {status.data.processAdmission.closed && ' Process admission is closed.'}
-    </p>}
-    {embedded && poolDetails}
-    {status.data?.pool && <MetasessionCapacityChart history={status.data.history} />}
-    {savedWarmPool && <MetasessionUsagePanel />}
-    <details className="metapool-model-settings">
-      <summary>Provider and model</summary><MetaModelPicker />
-    </details>
-  </>;
 
   const body = (
     <>
-      {embedded && (
-        <p className="page-subtitle">
-          Warm AI sessions kept ready for IDE requests. Resize live on save;
-          availability follows the selected CLI.
-        </p>
-      )}
-
       {loading && <Loader label="Loading pool configuration" />}
       {config.error && (
         <ErrorState
@@ -1263,105 +827,31 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
           onRetry={config.reload}
         />
       )}
-      {status.error && (
-        <ErrorState
-          error={status.cause ?? status.error}
-          onRetry={status.reload}
-        />
-      )}
 
       {config.data && !savedWarmPool && (
         <EmptyState message="Warm pool configuration is unavailable." />
       )}
 
-      {status.data?.health && (!embedded || !advanced) && (
-        <MetasessionHealthPanel health={status.data.health} providerId={status.data.availability?.providerId}
-          compact={embedded}
-          onChanged={() => { status.reload(); void refreshMetasessionHealth(); }} />
-      )}
-
       {savedWarmPool && (
         <div className="metapool-editor">
-          <label className="metapool-enable">
-            <input
-              type="checkbox"
-              checked={enabled}
-              disabled={busy}
-              onChange={(e) => {
-                setEnabled(e.target.checked);
-                setSaved(false);
-              }}
-            />
-            <span>Keep metasessions warm</span>
-          </label>
-          <p className="field-hint">Keep workers ready to reduce startup delays. Idle workers use memory; turning this off favors on-demand startup. Saving requests a live resize when supported; the confirmation states whether a restart is required.</p>
-          {status.data?.availability?.state === 'unavailable' && <p className="page-subtitle">
-            On-demand CLIs do not keep idle sessions warm. The saved parallel target controls review and repository-analysis concurrency after restart, subject to shared process limits.
-          </p>}
-
-          <div className="metapool-rows">
-            <div className="metapool-row">
-              <div className="metapool-row-fields">
-                <label className="metapool-field metapool-field-size">
-                  <span className="metapool-field-label">
-                    Agent pool maximum
-                  </span>
-                  <input
-                    className="input"
-                    type="number"
-                    min={1}
-                    value={size}
-                    disabled={busy}
-                    onChange={(e) => {
-                      setSize(e.target.value);
-                      setSaved(false);
-                    }}
-                  />
-                </label>
-              </div>
-              <p className="field-hint">The most agent metasessions (Review Board, Bug Bash, New Task) kept warm. This is a ceiling, not a guarantee: sessions are added only while memory, CPU and process slots allow, and Settings explains when they do not.</p>
-              <div className="metapool-row-fields">
-                <label className="metapool-field metapool-field-size">
-                  <span className="metapool-field-label">IDE pool sessions</span>
-                  <input
-                    className="input"
-                    type="number"
-                    min={0}
-                    max={MAX_RESERVED_SIZE}
-                    value={reservedSize}
-                    disabled={busy}
-                    onChange={(e) => {
-                      setReservedSize(e.target.value);
-                      setSaved(false);
-                    }}
-                  />
-                </label>
-                <label className="metapool-field metapool-field-size">
-                  <span className="metapool-field-label">Memory per session (MB)</span>
-                  <input
-                    className="input"
-                    type="number"
-                    min={MIN_SESSION_MEMORY_MB}
-                    max={MAX_SESSION_MEMORY_MB}
-                    step={50}
-                    value={sessionMemoryMb}
-                    disabled={busy}
-                    onChange={(e) => {
-                      setSessionMemoryMb(e.target.value);
-                      setSaved(false);
-                    }}
-                  />
-                </label>
-              </div>
-              <p className="field-hint">IDE pool sessions (0 to {MAX_RESERVED_SIZE}) are reserved for IDE background jobs so they never wait for agents; 0 makes IDE jobs share the agent pool. Memory per session is the estimate checked before another agent session starts; raise it if the machine runs short while sessions are growing.</p>
-              {live ? (
-                  embedded ? <p className="field-hint">Pool {live.ready ? 'ready' : 'warming'}. Open Advanced for individual workers and capacity history.</p> : poolDetails
-                ) : (
-                  <InactivePoolStatus status={status.data} target={Number(size)}
-                    loading={status.loading && !status.data} failed={Boolean(status.error)} />
-                )}
-            </div>
-          </div>
+          {choosingCli && <CliSelector resumeSession={false} onClose={() => {
+            setChoosingCli(false);
+            status.reload();
+          }} />}
+          <MetasessionFlow
+            status={status.data ?? null}
+            failed={Boolean(status.error)}
+            now={now}
+            enabled={enabled}
+            disabled={busy}
+            onToggle={edit(setEnabled)}
+            agent={{ value: size, min: 1, max: Math.max(AGENT_MAX_SLOTS, size), onChange: edit(setSize) }}
+            ide={{ value: reservedSize, min: 0, max: MAX_RESERVED_SIZE, onChange: edit(setReservedSize) }}
+            suggested={live?.suggestedSize}
+            onOpenSession={setDetailId}
+            faultAction={faultAction}
+            onDemand={live ? undefined : <OnDemandSessions />}
+          />
 
           <ErrorText error={error} />
 
@@ -1398,11 +888,46 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
         </div>
       )}
 
-      {embedded ? <details className="settings-advanced" onToggle={(event) => setAdvanced(event.currentTarget.open)}>
-        <summary>Advanced: credentials, worker status &amp; model</summary>
-        <p className="field-hint">Inspect resource budgets, recover individual workers, choose native credentials and change the AI model. Credential and model changes can interrupt or affect future AI work; review the action confirmation before applying.</p>
-        {advanced && advancedDetails}
-      </details> : advancedDetails}
+      <details className="settings-advanced" onToggle={(event) => setAdvanced(event.currentTarget.open)}>
+        <summary>Advanced: memory, credentials, history &amp; model</summary>
+        {advanced && <>
+          {savedWarmPool && <label className="metapool-memory">
+            <span className="metapool-field-label">Memory per session</span>
+            <input type="range" aria-label="Memory per session (MB)" min={MIN_SESSION_MEMORY_MB} max={MAX_SESSION_MEMORY_MB}
+              step={4} value={sessionMemoryMb} disabled={busy}
+              onChange={(e) => edit(setSessionMemoryMb)(Number(e.target.value))} />
+            <output>{sessionMemoryMb} MB</output>
+          </label>}
+          {status.data?.health && <MetasessionHealthPanel health={status.data.health}
+            providerId={status.data.availability?.providerId} onChanged={healthChanged} />}
+          {live && <MetasessionCapacityChart history={status.data!.history} />}
+          {savedWarmPool && <MetasessionUsagePanel />}
+          <details className="metapool-model-settings">
+            <summary>Provider and model</summary><MetaModelPicker />
+          </details>
+        </>}
+      </details>
+
+      {detail && (
+        <SessionDetailsModal
+          info={detail}
+          model={status.data?.model}
+          now={now}
+          onClose={() => setDetailId(null)}
+          onControl={async (action) => {
+            await (action === 'stop' ? api.stopMetaSession(detail.id) : api.recycleMetaSession(detail.id));
+            status.reload();
+          }}
+          onPrompt={async (prompt) => {
+            status.reload();
+            try {
+              return (await api.promptMetaSession(detail.id, prompt)).text;
+            } finally {
+              status.reload();
+            }
+          }}
+        />
+      )}
     </>
   );
 
@@ -1415,13 +940,7 @@ export function MetasessionPoolsSection({ embedded }: { embedded?: boolean } = {
       <div className="page-header">
         <div className="page-header-main">
           <IconBadge icon={<ActivityIcon size={22} />} tone="accent" />
-          <div>
-            <h2 className="page-title">Metasessions</h2>
-            <p className="page-subtitle">
-              Warm AI sessions kept ready for IDE requests. Resize live on save;
-              availability follows the selected CLI.
-            </p>
-          </div>
+          <h2 className="page-title">Metasessions</h2>
         </div>
       </div>
       {body}

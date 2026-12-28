@@ -26,6 +26,12 @@ import {
   runStatusLabel,
   runSummary,
   describeCheckFailure,
+  isOverdue,
+  inFlightPhase,
+  inFlightLabel,
+  outputPreview,
+  latestOutputRun,
+  runDurationLabel,
 } from './automation-view.js';
 import type { Automation, AutomationRun, Subagent } from './types.js';
 
@@ -213,8 +219,65 @@ describe('nextRunLabel', () => {
       nextRunLabel(automation({ nextRunAt: '2024-01-01T00:05:00.000Z' }), now),
     ).toBe('in 5m');
     expect(
+      nextRunLabel(automation({ nextRunAt: '2024-01-01T00:01:05.000Z' }), now),
+    ).toBe('in 1m 5s');
+    expect(
       nextRunLabel(automation({ nextRunAt: '2024-01-01T02:00:00.000Z' }), now),
     ).toBe('in 2h');
+    expect(
+      nextRunLabel(automation({ nextRunAt: '2024-01-01T02:05:00.000Z' }), now),
+    ).toBe('in 2h 5m');
+  });
+});
+
+describe('live monitor helpers', () => {
+  const now = Date.parse('2024-01-01T00:00:00.000Z');
+  it('detects an overdue active monitor only', () => {
+    expect(isOverdue(automation({ nextRunAt: '2023-12-31T23:59:59.000Z' }), now)).toBe(true);
+    expect(isOverdue(automation({ nextRunAt: '2024-01-01T00:00:01.000Z' }), now)).toBe(false);
+    expect(isOverdue(automation({ nextRunAt: 'nope' }), now)).toBe(false);
+    expect(isOverdue(automation({ nextRunAt: null }), now)).toBe(false);
+    expect(isOverdue(automation({ status: 'paused', nextRunAt: '2023-01-01T00:00:00.000Z' }), now)).toBe(false);
+  });
+  it('derives the in-flight phase from the scheduler progress', () => {
+    expect(inFlightPhase(automation({ progress: 'Queued to check' }))).toBe('queued');
+    expect(inFlightPhase(automation({ progress: 'Queued to run now' }))).toBe('queued');
+    expect(inFlightPhase(automation({ progress: 'Checking now' }))).toBe('checking');
+    expect(inFlightPhase(automation({ progress: 'Running action' }))).toBe('acting');
+    expect(inFlightPhase(automation({ progress: 'Waiting for exit code 0 · last result: exit 1' }))).toBeNull();
+    expect(inFlightPhase(automation({ status: 'paused', progress: 'Checking now' }))).toBeNull();
+    expect(inFlightLabel('queued')).toBe('Queued…');
+    expect(inFlightLabel('checking')).toBe('Checking…');
+    expect(inFlightLabel('acting')).toBe('Running action…');
+  });
+  it('previews the last non-empty output lines', () => {
+    expect(outputPreview(null)).toBeNull();
+    expect(outputPreview(undefined)).toBeNull();
+    expect(outputPreview(' \n\r\n ')).toBeNull();
+    expect(outputPreview('a\r\nb\n\nc  \nd\n')).toBe('b\nc\nd');
+    expect(outputPreview('a\nb', 1)).toBe('b');
+  });
+  it('finds the newest run with output', () => {
+    expect(latestOutputRun(null)).toBeNull();
+    expect(latestOutputRun([])).toBeNull();
+    const runs = [
+      { id: 'x', output: null },
+      { id: 'y', output: 'hi' },
+      { id: 'z', output: 'old' },
+    ] as AutomationRun[];
+    expect(latestOutputRun(runs)?.id).toBe('y');
+  });
+  it('labels run durations', () => {
+    const base = {
+      startedAt: '2024-01-01T00:00:00.000Z',
+      dispatchedAt: '2024-01-01T00:00:01.000Z',
+    } as AutomationRun;
+    expect(runDurationLabel({ ...base, endedAt: null })).toBeNull();
+    expect(runDurationLabel({ ...base, endedAt: '2024-01-01T00:00:02.250Z' })).toBe('1.3s');
+    expect(runDurationLabel({ ...base, dispatchedAt: null, endedAt: '2024-01-01T00:02:00.000Z' })).toBe('2m');
+    expect(runDurationLabel({ ...base, endedAt: 'bad' })).toBeNull();
+    expect(runDurationLabel({ ...base, startedAt: 'bad', dispatchedAt: null, endedAt: '2024-01-01T00:00:02.000Z' })).toBeNull();
+    expect(runDurationLabel({ ...base, endedAt: '2023-01-01T00:00:00.000Z' })).toBeNull();
   });
 });
 
@@ -408,13 +471,15 @@ describe('run log helpers', () => {
   });
   it('summarizes triggered and checked runs with and without detail', () => {
     expect(runSummary(run({ detail: 'Checked: no' }))).toBe('Check answered no; no action was run.');
-    expect(runSummary(run({ detail: 'Checked: completed/success' }))).toBe('Checked: completed/success');
+    expect(runSummary(run({ detail: 'Checked: completed/success' }))).toBe('Condition not met · completed/success');
+    expect(runSummary(run({ detail: 'Condition not met · exit 0' }))).toBe('Condition not met · exit 0');
     expect(runSummary(run({ status: 'failed', detail: 'Check failed: specific error' }))).toBe('specific error');
-    expect(runSummary(run({ report: 'Full durable report', detail: null }))).toBe('Report generated');
+    expect(runSummary(run({ report: 'Full durable report', detail: null }))).toBe('Condition met → Report generated');
     expect(runSummary(run({ triggered: true, detail: 'went green' }))).toBe(
-      'Triggered · went green',
+      'Condition met → went green',
     );
-    expect(runSummary(run({ triggered: false, detail: null }))).toBe('Checked');
+    expect(runSummary(run({ triggered: true, detail: null }))).toBe('Condition met');
+    expect(runSummary(run({ triggered: false, detail: null }))).toBe('Condition not met');
     expect(runSummary(run({ phase: 'queued', detail: 'Queued to check' }))).toBe(
       'Queued to check',
     );

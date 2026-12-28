@@ -37,7 +37,15 @@ import {
   runStatusLabel,
   runSummary,
   describeCheckFailure,
+  isOverdue,
+  inFlightPhase,
+  inFlightLabel,
+  outputPreview,
+  latestOutputRun,
+  runDurationLabel,
 } from '../../lib/automation-view.js';
+import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
+import { NewMonitorDialog } from './new-monitor-dialog.js';
 import {
   Card,
   EmptyState,
@@ -57,6 +65,7 @@ import {
   AiChatIcon,
   PauseIcon,
   PlayIcon,
+  PlusIcon,
   StopIcon,
   ChevronIcon,
   LogsIcon,
@@ -70,7 +79,14 @@ import {
 } from '../../hooks/use-microsoft-identity.js';
 
 type LifecycleAction = 'pause' | 'resume' | 'cancel' | 'run' | 'delete';
+type CardAction = LifecycleAction | 'interval';
 type MonitorSignInKind = 'github' | 'azure';
+
+/** How often the page clock ticks so countdowns stay live. */
+const CLOCK_TICK_MS = 1_000;
+/** Minimum gap between automatic refreshes while a check is overdue or running. */
+const OVERDUE_RELOAD_MS = 5_000;
+const BUSY_TITLE = 'Wait for the current action on this monitor to finish.';
 
 function isAiAction(automation: Automation): boolean {
   return (
@@ -136,16 +152,44 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
   const api = useApi();
   const { automations, subagents, loading, error, reload } =
     useAutomations(live);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Record<string, CardAction>>({});
   const [actionError, setActionError] = useState<string | null>(null);
-  const nowMs = Date.now();
+  const [creating, setCreating] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const lastAutoReload = useRef(nowMs);
+  useVisibleInterval(() => setNowMs(Date.now()), CLOCK_TICK_MS);
+
+  // SSE normally delivers each check's result; this throttled silent refresh
+  // keeps an overdue or in-flight monitor moving even if an event was missed.
+  useEffect(() => {
+    if (loading || nowMs - lastAutoReload.current < OVERDUE_RELOAD_MS) {
+      return;
+    }
+    if (!automations.some((entry) => isOverdue(entry, nowMs) || inFlightPhase(entry) !== null)) {
+      return;
+    }
+    lastAutoReload.current = nowMs;
+    reload({ silent: true });
+  }, [automations, loading, nowMs, reload]);
+
+  function setCardBusy(id: string, action: CardAction | null) {
+    setBusy((current) => {
+      const next = { ...current };
+      if (action === null) {
+        delete next[id];
+      } else {
+        next[id] = action;
+      }
+      return next;
+    });
+  }
 
   async function act(
     id: string,
     action: LifecycleAction,
     options?: RunAutomationInput,
   ): Promise<string | null> {
-    setBusyKey(`${action}:${id}`);
+    setCardBusy(id, action);
     setActionError(null);
     let message: string | null = null;
     try {
@@ -165,13 +209,13 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
       message = err instanceof Error ? err.message : String(err);
       setActionError(message);
     } finally {
-      setBusyKey(null);
+      setCardBusy(id, null);
     }
     return message;
   }
 
   async function changeInterval(id: string, intervalMs: number) {
-    setBusyKey(`interval:${id}`);
+    setCardBusy(id, 'interval');
     setActionError(null);
     try {
       await api.updateAutomationInterval(id, intervalMs);
@@ -179,7 +223,7 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyKey(null);
+      setCardBusy(id, null);
     }
   }
 
@@ -238,15 +282,24 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          className="ghost-button"
-          onClick={() => reload()}
-          title="Refresh"
-        >
-          <RefreshIcon size={14} />
-          Refresh
-        </button>
+        <div className="automation-header-actions">
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => reload()}
+            title="Refresh"
+          >
+            <RefreshIcon size={14} />
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => setCreating(true)}
+          >
+            <PlusIcon size={14} /> New monitor
+          </button>
+        </div>
       </div>
     <Card>
 
@@ -261,7 +314,8 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
         <EmptyState
           icon={<AutomationIcon size={20} />}
           title="No monitors yet"
-          description="Monitors run background checks and report back. Ask the in-session assistant to set one up, e.g. “monitor my CI pipeline and report when it finishes.”"
+          description="Monitors run background checks and report back. Start from a template, or ask the in-session assistant to set one up, e.g. “monitor my CI pipeline and report when it finishes.”"
+          action={{ label: 'Create from a template', onClick: () => setCreating(true) }}
         />
       )}
 
@@ -283,7 +337,7 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
                   key={automation.id}
                   automation={automation}
                   nowMs={nowMs}
-                  busyKey={busyKey}
+                  busyAction={busy[automation.id] ?? null}
                   onAction={act}
                   onInterval={changeInterval}
                 />
@@ -309,6 +363,15 @@ export function AutomationsView({ live }: { live?: LiveState } = {}) {
         </section>
       )}
     </Card>
+    {creating && (
+      <NewMonitorDialog
+        onClose={() => setCreating(false)}
+        onCreated={() => {
+          setCreating(false);
+          reload();
+        }}
+      />
+    )}
     </>
   );
 }
@@ -332,13 +395,13 @@ function MonitorStatusDot({ automation }: { automation: Automation }) {
 function AutomationCard({
   automation,
   nowMs,
-  busyKey,
+  busyAction,
   onAction,
   onInterval,
 }: {
   automation: Automation;
   nowMs: number;
-  busyKey: string | null;
+  busyAction: CardAction | null;
   onAction: (
     id: string,
     action: LifecycleAction,
@@ -355,12 +418,19 @@ function AutomationCard({
   const [signInError, setSignInError] = useState<string | null>(null);
   const [confirmingRetry, setConfirmingRetry] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<'cancel' | 'delete' | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [runs, setRuns] = useState<AutomationRun[] | null>(null);
   const [logsError, setLogsError] = useState<string | null>(null);
   const [logsLoading, setLogsLoading] = useState(false);
   const logsRequestId = useRef(0);
 
   const countdown = nextRunLabel(automation, nowMs);
+  const phase = inFlightPhase(automation);
+  const checkingPhase = phase ?? (isOverdue(automation, nowMs) ? 'checking' : null);
+  const cardBusy = busyAction !== null;
+  const latestOutput = latestOutputRun(runs);
+  const preview = outputPreview(latestOutput?.output);
   const steps = automation.plannedSteps;
   const percent = progressPercent(automation);
   const eta = etaLabel(automation);
@@ -370,7 +440,12 @@ function AutomationCard({
   const runnable = canExecute && canRunNow(automation);
   const microsoftSignedIn = useMicrosoftSignedIn();
   const signInKind = signInKindForAutomation(automation, microsoftSignedIn);
-  const authActionsBlocked = needsAuth(automation.status);
+  const busyTitle = cardBusy ? BUSY_TITLE : undefined;
+  const runNowTitle = cardBusy
+    ? BUSY_TITLE
+    : phase
+      ? 'A check is already in progress; its result will appear here.'
+      : 'Check now instead of waiting for the next scheduled check.';
   const logsVersion = useMemo(
     () =>
       JSON.stringify({
@@ -412,15 +487,33 @@ function AutomationCard({
     }
   }, [api, automation.id]);
 
+  // Open logs follow every state change; a closed card only refetches its
+  // output preview when a new check result lands.
+  const runsKey = logsOpen
+    ? logsVersion
+    : automation.lastCheckedAt
+      ? `${automation.lastCheckedAt}|${automation.runCount}|${automation.status}`
+      : null;
+
   useEffect(() => {
-    if (!logsOpen) {
+    if (runsKey === null) {
       return;
     }
     void loadLogs();
-  }, [loadLogs, logsOpen, logsVersion]);
+  }, [loadLogs, runsKey]);
 
   function toggleLogs() {
     setLogsOpen((current) => !current);
+  }
+
+  function confirmLifecycle(action: 'cancel' | 'delete') {
+    void onAction(automation.id, action).then((failure) => {
+      if (failure === null) {
+        setConfirming(null);
+        return;
+      }
+      setConfirmError(failure);
+    });
   }
 
   const retryAcknowledgement =
@@ -508,9 +601,14 @@ function AutomationCard({
             {new Date(automation.lastCheckedAt).toLocaleTimeString()}
           </span>
         )}
-        {countdown && (
-          <span className="automation-countdown">
-            <ClockIcon size={12} /> {countdown}
+        {checkingPhase ? (
+          <span className="automation-countdown automation-checking" role="status">
+            <span className="automation-checking-dot" aria-hidden="true" />
+            {inFlightLabel(checkingPhase)}
+          </span>
+        ) : countdown && (
+          <span className="automation-countdown" title="Time until the next check">
+            <ClockIcon size={12} /> Next check {countdown}
           </span>
         )}
       </div>
@@ -577,6 +675,25 @@ function AutomationCard({
         )
       )}
 
+      {preview && !logsOpen && (
+        <div className="automation-output-preview">
+          <div className="automation-output-head">
+            <span className="automation-output-label">Last output</span>
+            <span className="automation-output-time">
+              {new Date(latestOutput!.startedAt).toLocaleTimeString()}
+            </span>
+            <button
+              type="button"
+              className="automation-output-link"
+              onClick={() => setLogsOpen(true)}
+            >
+              View output
+            </button>
+          </div>
+          <pre className="automation-output-text">{preview}</pre>
+        </div>
+      )}
+
       {steps.length > 0 && (
         <ol className="automation-steps">
           {steps.map((step) => (
@@ -592,13 +709,13 @@ function AutomationCard({
 
       <div className="automation-actions">
         {editable && (
-          <label className="automation-freq" title="Change poll frequency">
+          <label className="automation-freq" title={busyTitle ?? 'Change poll frequency'}>
             <ClockIcon size={12} />
             <select
               className="automation-freq-select"
               aria-label={`Poll frequency for ${automation.name}`}
               value={snapIntervalMs(automation.intervalMs)}
-              disabled={busyKey === `interval:${automation.id}`}
+              disabled={cardBusy}
               onChange={(event) =>
                 onInterval(automation.id, Number(event.target.value))
               }
@@ -615,23 +732,24 @@ function AutomationCard({
           <button
             type="button"
             className="ghost-button tone-pause"
-            disabled={busyKey === `pause:${automation.id}`}
+            disabled={cardBusy}
+            title={busyTitle ?? 'Stop scheduling checks until you resume.'}
             onClick={() => {
               void onAction(automation.id, 'pause');
             }}
           >
-            <PauseIcon size={14} /> Pause
+            <PauseIcon size={14} /> {busyAction === 'pause' ? 'Pausing…' : 'Pause'}
           </button>
         )}
         {canExecute && canResume(automation.status) && (
           <button
             type="button"
             className="ghost-button tone-resume"
-            disabled={busyKey === `resume:${automation.id}`}
+            disabled={cardBusy}
             title={
-              needsAuth(automation.status)
+              busyTitle ?? (needsAuth(automation.status)
                 ? 'Use this only if you have already signed in elsewhere; otherwise use Sign in above.'
-                : undefined
+                : 'Resume scheduled checks.')
             }
             onClick={() => {
               void onAction(automation.id, 'resume');
@@ -645,25 +763,26 @@ function AutomationCard({
           <button
             type="button"
             className="ghost-button tone-run"
-            disabled={busyKey === `run:${automation.id}` || authActionsBlocked}
+            disabled={cardBusy || phase !== null}
+            title={runNowTitle}
             onClick={requestRunNow}
           >
-            <PlayIcon size={14} /> Run now
+            <PlayIcon size={14} /> {phase ? inFlightLabel(phase) : 'Run now'}
           </button>
         )}
         {canCancel(automation.status) && (
-          <>
-            <button
-              type="button"
-              className="ghost-button tone-stop"
-              disabled={busyKey === `cancel:${automation.id}`}
-              onClick={() => {
-                void onAction(automation.id, 'cancel');
-              }}
-            >
-              <StopIcon size={14} /> Stop
-            </button>
-          </>
+          <button
+            type="button"
+            className="ghost-button tone-stop"
+            disabled={cardBusy}
+            title={busyTitle ?? 'Stop this monitor for good.'}
+            onClick={() => {
+              setConfirmError(null);
+              setConfirming('cancel');
+            }}
+          >
+            <StopIcon size={14} /> Stop
+          </button>
         )}
         <button
           type="button"
@@ -676,11 +795,12 @@ function AutomationCard({
         <button
           type="button"
           className="tree-action tree-action-danger"
-          title="Delete automation"
+          title={busyTitle ?? 'Delete monitor'}
           aria-label={`Delete ${automation.name}`}
-          disabled={busyKey === `delete:${automation.id}`}
+          disabled={cardBusy}
           onClick={() => {
-            void onAction(automation.id, 'delete');
+            setConfirmError(null);
+            setConfirming('delete');
           }}
         >
           <TrashIcon size={14} />
@@ -697,25 +817,29 @@ function AutomationCard({
             <OperationInsights scope={{ automationId: automation.id }} />
           </>}</Insights>
           <ErrorText error={logsError} />
-          {logsLoading && (
+          {logsLoading && runs === null && (
             <p className="automation-logs-empty">Loading logs…</p>
           )}
-          {!logsLoading && runs !== null && runs.length === 0 && (
+          {runs !== null && runs.length === 0 && (
             <p className="automation-logs-empty">No runs recorded yet.</p>
           )}
-          {!logsLoading && runs !== null && runs.length > 0 && (
+          {runs !== null && runs.length > 0 && (
             <ol className="automation-run-list">
-              {runs.map((run) => (
+              {runs.map((run, index) => {
+                const finished = run.phase === 'finished';
+                const duration = runDurationLabel(run);
+                return (
                 <li
                   key={run.id}
                   className="automation-run"
-                  data-status={run.phase === 'finished' ? run.status : run.phase}
+                  data-status={finished ? run.status : run.phase}
                 >
                   <span className="automation-run-status">
                     {runStatusLabel(run)}
                   </span>
                   <span className="automation-run-time">
                     {new Date(run.startedAt).toLocaleString()}
+                    {duration && <span className="automation-run-duration"> · {duration}</span>}
                   </span>
                   <div className="automation-run-body">
                     <span
@@ -727,18 +851,48 @@ function AutomationCard({
                     {run.report && (
                       <pre className="automation-run-report">{run.report}</pre>
                     )}
-                    {run.phase === 'finished' && run.status === 'failed' && run.detail && (
+                    {finished && run.status === 'failed' && run.detail && (
                       <details>
                         <summary>Technical details</summary>
                         <pre className="automation-run-report">{run.detail}</pre>
                       </details>
                     )}
+                    {run.output ? (
+                      <details className="automation-run-output-details" open={index === 0}>
+                        <summary>Output</summary>
+                        <pre className="automation-run-output">{run.output}</pre>
+                      </details>
+                    ) : finished && (
+                      <span className="automation-run-no-output">No output captured</span>
+                    )}
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ol>
           )}
         </div>
+      )}
+
+      {confirming && (
+        <ConfirmDialog
+          title={confirming === 'delete' ? 'Delete this monitor?' : 'Stop this monitor?'}
+          confirmLabel={confirming === 'delete' ? 'Delete' : 'Stop monitor'}
+          icon={confirming === 'delete' ? <TrashIcon size={18} /> : <StopIcon size={18} />}
+          busy={busyAction === confirming}
+          error={confirmError}
+          message={
+            <p className="confirm-dialog-lead">
+              {confirming === 'delete' ? (
+                <><strong>{automation.name}</strong> and its run history will be removed.</>
+              ) : (
+                <><strong>{automation.name}</strong> will stop checking. It stays in the list as cancelled; this cannot be resumed.</>
+              )}
+            </p>
+          }
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => confirmLifecycle(confirming)}
+        />
       )}
 
       {canExecute && confirmingRetry && automation.uncertainty && (

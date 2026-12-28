@@ -36,8 +36,12 @@ export interface ActiveProviderPolicyDeps {
   /** Display/setup fallback only; never authorizes execution without a choice. */
   defaultProviderId?: string;
   externalBlockers?(): ProviderExecutionBlocker[];
-  /** Must synchronously persist or throw, before the in-memory choice changes. */
-  saveSelected(providerId: string | null): void;
+  /**
+   * Must synchronously persist or throw, before the in-memory choice changes.
+   * `providerId` is the remembered choice (null when not remembered); `selected`
+   * is the CLI chosen for this app session either way.
+   */
+  saveSelected(providerId: string | null, selected: string): void;
   /** Restore old-provider workers only after a confirmed drain and unlocked failed commit. */
   onSwitchFailed?(): void;
 }
@@ -77,13 +81,15 @@ export function createActiveProviderPolicy(deps: ActiveProviderPolicyDeps): Prov
   };
   const commit = (id: string, remember: boolean): ProviderSelectionSnapshot => {
     const snapshot = get();
-    if (selected !== id && snapshot.blockers.length > 0) {
+    // With no CLI active yet, running processes are the app's own startup probes,
+    // not work of a previous CLI, so the first choice is never blocked by them.
+    if (selected !== null && selected !== id && snapshot.blockers.length > 0) {
       throw new ConflictError('Stop all CLI work before switching providers', {
         ...snapshot, code: 'provider_switch_blocked',
       });
     }
     if (selected === id && remembered === remember) return snapshot;
-    deps.saveSelected(remember ? id : null);
+    deps.saveSelected(remember ? id : null, id);
     selected = id;
     remembered = remember;
     revision += 1;
@@ -116,7 +122,7 @@ export function createActiveProviderPolicy(deps: ActiveProviderPolicyDeps): Prov
       let drained = false;
       let committed = false;
       try {
-        if (selected !== id) {
+        if (selected !== null && selected !== id) {
           await drain();
           drained = true;
         }

@@ -228,6 +228,19 @@ describe('createUsageRollupRepo', () => {
     db.close();
   });
 
+  it('keeps the known partial AIC of a day with an unavailable warm charge', () => {
+    const { db, reader } = seed();
+    createMetaUsageRepo(db).save({
+      sessionId: 'warm-2', featureId: 'f1', providerId: 'copilot', requestedModel: 'auto', resolvedModel: 'gpt-5.4',
+      transport: 'warm-acp', providerSessionId: 'p2', purpose: 'review', label: null, inputTokens: 1, outputTokens: 1,
+      nanoAiu: null, credits: null, capturedAt: '2026-01-03T00:00:00.000Z',
+    });
+    const day = reader.ideDays().find((row) => row.day === '2026-01-03')!;
+    expect(day).toMatchObject({ credits: null, knownCredits: 3, knownNanoAiu: 42, unavailableCharges: 1 });
+    expect(reader.ideDays().find((row) => row.day === '2026-01-02')).not.toHaveProperty('unavailableCharges');
+    db.close();
+  });
+
   it('feature rolls up every source attributed to the feature', () => {
     const { db, reader } = seed();
     const rows = reader.featureDays('f1');
@@ -296,4 +309,21 @@ describe('createUsageRollupRepo', () => {
     expect(reader.featureMcpServers('f1').find((row) => row.server === 'azure')?.calls).toBe(6);
     db.close();
   });
+});
+
+it('groups background operations by purpose, label and agent with known AIC and unbilled counts', () => {
+  const db = createDatabase({ databasePath: ':memory:' });
+  try {
+    const insert = db.prepare(`INSERT INTO meta_operations (operation_id, correlation_json, feature_id, outcome, purpose, label, usage_json, created_at, updated_at)
+      VALUES (?, ?, 'f', ?, ?, ?, ?, ?, ?)`);
+    const at = '2026-01-02T00:00:00.000Z';
+    insert.run('o1', '{"agentId":"review-board"}', 'returned', 'review', 'Review board · lens', '{"nanoAiu":5,"inputTokens":2,"outputTokens":3}', at, at);
+    insert.run('o2', '{"agentId":"review-board"}', 'returned', 'review', 'Review board · lens', null, at, at);
+    insert.run('o3', null, 'not-dispatched', 'review', 'Review board · lens', null, at, at);
+    insert.run('o4', null, 'returned', 'summary', null, '{"nanoAiu":1}', '2025-01-01T00:00:00.000Z', at);
+    const rows = createUsageRollupRepo(db, ideUsageDefaults).ideOperations({ from: '2026-01-01T00:00:00.000Z', to: '2026-02-01T00:00:00.000Z' });
+    expect(rows).toEqual([{ purpose: 'review', label: 'Review board · lens', agentId: 'review-board', operations: 2, billed: 1, nanoAiu: 5, inputTokens: 2, outputTokens: 3 }]);
+  } finally {
+    db.close();
+  }
 });

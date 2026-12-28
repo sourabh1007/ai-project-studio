@@ -65,11 +65,13 @@ describe('human-readable reviewed solution', () => {
     const analysis = result('Problem', 'A retry can charge the same purchase twice.');
     analysis.rationale.push({ label: 'Problem diagram', detail: '[Retry] -> [Second charge]' },
       { label: 'Solution implemented', detail: 'Keep one operation key across retries.' },
-      { label: 'Solution diagram', detail: '[Retry]\n   |\n   v\n[Same key] -> [Original receipt]' });
+      { label: 'Solution low-level diagram', detail: 'retry() -> charge()' },
+      { label: 'Solution high-level diagram', detail: '[Retry]\n   |\n   v\n[Same key] -> [Original receipt]' });
     expect(reviewedProblem({ 'problem-solution': analysis }, 'Original description'))
       .toBe('A retry can charge the same purchase twice.\n\n```text\n[Retry] -> [Second charge]\n```');
     expect(reviewedSolution({ 'problem-solution': analysis }))
       .toContain('```text\n[Retry]\n   |\n   v\n[Same key] -> [Original receipt]\n```');
+    expect(reviewedSolution({ 'problem-solution': analysis })).not.toContain('retry() -> charge()');
     analysis.rationale[1].detail = analysis.rationale[0].detail;
     expect(reviewedProblem({ 'problem-solution': analysis }, 'Original description')).toBe(analysis.rationale[0].detail);
     expect(reviewedProblem({}, 'Original description')).toBe('Original description');

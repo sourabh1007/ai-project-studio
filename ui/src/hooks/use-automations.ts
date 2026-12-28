@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../app/api-context.js';
 import { usePageSnapshot } from '../app/page-cache.js';
 import type { LiveState } from '../lib/stream.js';
@@ -10,7 +10,8 @@ interface AutomationsLive {
   subagents: Subagent[];
   loading: boolean;
   error: string | null;
-  reload: () => void;
+  /** Refetch the snapshot; `silent` keeps the current list on screen without a loading state. */
+  reload: (options?: { silent?: boolean }) => void;
 }
 
 /**
@@ -34,10 +35,14 @@ export function useAutomations(live?: LiveState): AutomationsLive {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
+  const silentRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    if (!silentRef.current) {
+      setLoading(true);
+    }
+    silentRef.current = false;
     setError(null);
     void api
       .listAutomations()
@@ -81,7 +86,10 @@ export function useAutomations(live?: LiveState): AutomationsLive {
     subagents,
     loading,
     error,
-    reload: () => setNonce((n) => n + 1),
+    reload: (options) => {
+      silentRef.current = options?.silent === true;
+      setNonce((n) => n + 1);
+    },
   };
 }
 

@@ -53,6 +53,7 @@ interface RunRow {
   acknowledged_run_ids: string | null;
   acknowledged_snapshot_run_ids: string | null;
   resolved_by_run_id: string | null;
+  output: string | null;
 }
 
 function mapAutomation(row: AutomationRow): Automation {
@@ -108,6 +109,7 @@ function mapRun(row: RunRow): AutomationRun {
         ? null
         : (JSON.parse(row.acknowledged_snapshot_run_ids) as string[]),
     resolvedByRunId: row.resolved_by_run_id,
+    output: row.output,
   };
 }
 
@@ -144,8 +146,8 @@ export function createAutomationRepo(db: DatabaseSync): AutomationRepo {
       id, automation_id, source, phase, scheduled_for_at, occurrence_key,
       dedupe_key, started_at, dispatched_at, ended_at, triggered, status,
       detail, session_id, report, acknowledged_run_ids, acknowledged_snapshot_run_ids,
-      resolved_by_run_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      resolved_by_run_id, output
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const updateRun = db.prepare(
     `UPDATE automation_runs SET
@@ -153,7 +155,7 @@ export function createAutomationRepo(db: DatabaseSync): AutomationRepo {
       occurrence_key = ?, dedupe_key = ?, started_at = ?, dispatched_at = ?,
       ended_at = ?, triggered = ?, status = ?, detail = ?, session_id = ?, report = ?,
       acknowledged_run_ids = ?, acknowledged_snapshot_run_ids = ?,
-      resolved_by_run_id = ?
+      resolved_by_run_id = ?, output = ?
      WHERE id = ?`,
   );
   const selectRun = db.prepare('SELECT * FROM automation_runs WHERE id = ?');
@@ -238,6 +240,7 @@ export function createAutomationRepo(db: DatabaseSync): AutomationRepo {
       ? null
       : JSON.stringify(run.acknowledgedSnapshotRunIds),
     run.resolvedByRunId ?? null,
+    run.output ?? null,
   ];
   let transactionDepth = 0;
   let transactionSequence = 0;

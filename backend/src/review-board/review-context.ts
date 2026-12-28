@@ -348,14 +348,119 @@ export function resolveReviewContextConfig(config?: Partial<ReviewContextConfig>
   return parsed.data;
 }
 
-function isGuidance(path: string, patterns: string[]): boolean {
+type GlobItem = { t: 'lit'; ch: string } | { t: 'star' | 'globstar' | 'segments' } | { t: 'alt'; options: GlobItem[][] };
+type GlobState =
+  | { kind: 'char'; ch: string; out: number }
+  | { kind: 'class'; slash: boolean; out: number }
+  | { kind: 'split'; a: number; b: number }
+  | { kind: 'match' };
+
+type GlobAutomaton = { states: GlobState[]; start: number };
+
+const globCache = new Map<string, GlobAutomaton>();
+
+function parseGlob(pattern: string): GlobItem[] {
+  const closes = new Map<number, number>();
+  const opens: number[] = [];
+  for (let i = 0; i < pattern.length; i += 1) {
+    if (pattern[i] === '{') opens.push(i);
+    else if (pattern[i] === '}' && opens.length) {
+      const open = opens.pop()!;
+      if (i > open + 1) closes.set(open, i);
+    }
+  }
+  const parse = (start: number, end: number, alternatives: boolean): GlobItem[][] => {
+    const options: GlobItem[][] = [[]];
+    for (let i = start; i < end; i += 1) {
+      const items = options.at(-1)!;
+      const ch = pattern[i]!;
+      const close = closes.get(i);
+      if (close !== undefined) {
+        items.push({ t: 'alt', options: parse(i + 1, close, true) });
+        i = close;
+      } else if (ch === ',' && alternatives) options.push([]);
+      else if (ch === '*' && pattern[i + 1] === '*') {
+        const segments = pattern[i + 2] === '/';
+        items.push({ t: segments ? 'segments' : 'globstar' });
+        i += segments ? 2 : 1;
+      } else if (ch === '*') items.push({ t: 'star' });
+      else items.push({ t: 'lit', ch });
+    }
+    return options;
+  };
+  return parse(0, pattern.length, false)[0]!;
+}
+
+/**
+ * Compiles a guidance glob to a Thompson NFA. Repository `applyTo` values are
+ * untrusted: expanding brace groups multiplied into millions of patterns and a
+ * backtracking regex is exponential for repeated wildcards — both froze the API
+ * thread. Simulating the NFA is O(path length × pattern length).
+ */
+function globAutomaton(pattern: string): GlobAutomaton {
+  const cached = globCache.get(pattern);
+  if (cached) return cached;
+  const states: GlobState[] = [{ kind: 'match' }];
+  const add = (state: GlobState): number => states.push(state) - 1;
+  const loop = (slash: boolean, next: number): number => {
+    const split = add({ kind: 'split', a: -1, b: next });
+    states[split] = { kind: 'split', a: add({ kind: 'class', slash, out: split }), b: next };
+    return split;
+  };
+  const sequence = (items: GlobItem[], next: number): number => items.reduceRight((out: number, item: GlobItem): number => {
+    switch (item.t) {
+      case 'lit': return add({ kind: 'char', ch: item.ch, out });
+      case 'star': return loop(false, out);
+      case 'globstar': return loop(true, out);
+      case 'segments': {
+        const split = add({ kind: 'split', a: -1, b: out });
+        states[split] = { kind: 'split', a: loop(false, add({ kind: 'char', ch: '/', out: split })), b: out };
+        return split;
+      }
+      case 'alt': return item.options.map((option) => sequence(option, out)).reduceRight((b, a) => add({ kind: 'split', a, b }));
+    }
+  }, next);
+  const automaton = { states, start: sequence(parseGlob(pattern), 0) };
+  if (globCache.size >= 1024) globCache.clear();
+  globCache.set(pattern, automaton);
+  return automaton;
+}
+
+/** Shared NFA step allowance for one untrusted `applyTo` evaluation. */
+type GlobBudget = { steps: number };
+
+function globMatches(path: string, pattern: string, budget?: GlobBudget): boolean {
+  const { states, start } = globAutomaton(pattern);
+  const closure = (seeds: number[]): Set<number> => {
+    const seen = new Set<number>();
+    const stack = [...seeds];
+    while (stack.length) {
+      const index = stack.pop()!;
+      if (seen.has(index)) continue;
+      seen.add(index);
+      const state = states[index]!;
+      if (state.kind === 'split') stack.push(state.a, state.b);
+    }
+    return seen;
+  };
+  let current = closure([start]);
+  for (const ch of path) {
+    const next: number[] = [];
+    if (budget && (budget.steps -= current.size) < 0) return false;
+    for (const index of current) {
+      const state = states[index]!;
+      if (state.kind === 'char' && state.ch === ch) next.push(state.out);
+      else if (state.kind === 'class' && (state.slash || ch !== '/')) next.push(state.out);
+    }
+    if (!next.length) return false;
+    current = closure(next);
+  }
+  return current.has(0);
+}
+export function isGuidance(path: string, patterns: string[]): boolean {
   return patterns.some((pattern) => {
-    const brace = /^(.*?)\{([^{}]+)\}(.*)$/.exec(pattern);
-    if (brace) return isGuidance(path, brace[2]!.split(',').map((part) => `${brace[1]}${part}${brace[3]}`));
     if (pattern === 'AGENTS.md' || pattern === 'CLAUDE.md') return path === pattern || path.endsWith(`/${pattern}`);
-    const escaped = pattern.split('**/').map((section) => section.split('**').map((part) => part.split('*')
-      .map((literal) => literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')).join('.*')).join('(?:.*/)?');
-    return new RegExp(`^${escaped}$`).test(path);
+    return globMatches(path, pattern);
   });
 }
 
@@ -372,10 +477,52 @@ function guidanceWords(text: string): Set<string> {
     .filter((word) => !generic.has(word)));
 }
 
+const MAX_APPLY_TO_LENGTH = 1024;
+const MAX_APPLY_TO_PATTERNS = 32;
+const APPLY_TO_STEP_BUDGET = 2_000_000;
+
+/** Splits on commas outside `{…}` groups (nested groups included) in one pass. */
+function topLevelPatterns(value: string): string[] {
+  const patterns: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}' && depth > 0) depth -= 1;
+    else if (ch === ',' && depth === 0) {
+      patterns.push(value.slice(start, i));
+      start = i + 1;
+    }
+  }
+  patterns.push(value.slice(start));
+  return patterns.map((pattern) => pattern.trim()).filter(Boolean);
+}
+
+/**
+ * `applyTo` comes from untrusted repository files and is matched against every
+ * changed path on the API thread, so oversized lists and pathological patterns
+ * are bounded: anything that cannot be evaluated within budget does not apply.
+ */
+function applyToMatches(applyTo: string, changedPaths: string[]): boolean {
+  if (applyTo.length > MAX_APPLY_TO_LENGTH) return false;
+  const patterns = topLevelPatterns(applyTo);
+  if (patterns.length > MAX_APPLY_TO_PATTERNS) return false;
+  const budget: GlobBudget = { steps: APPLY_TO_STEP_BUDGET };
+  for (const pattern of patterns) {
+    for (const changed of changedPaths) {
+      const named = pattern === 'AGENTS.md' || pattern === 'CLAUDE.md';
+      if (named ? isGuidance(changed, [pattern]) : globMatches(changed, pattern, budget)) return true;
+      if (budget.steps < 0) return false;
+    }
+  }
+  return false;
+}
+
 function guidanceApplies(path: string, content: string, changedPaths: string[], description: string, scope: Set<string>): boolean {
   const definition = parseDefinition(content);
   const applyTo = frontmatterValue(definition.frontmatter, 'applyTo');
-  if (applyTo) return applyTo.split(/,(?![^{]*\})/).some((pattern) => changedPaths.some((changed) => isGuidance(changed, [pattern.trim()])));
+  if (applyTo) return applyToMatches(applyTo, changedPaths);
   if (!path.endsWith('/SKILL.md')) return true;
   const name = path.split('/').at(-2)!;
   if (description.includes(path) || description.split(/\s+/).some((word) => word.replace(/[.,;:!?]+$/, '') === `/${name}`)) return true;

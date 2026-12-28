@@ -5,8 +5,7 @@ import { ChevronIcon, CommentIcon, DispositionIcon, RefreshIcon, UndoIcon } from
 import { markdownPreviewText, renderMarkdownComment } from '../../lib/markdown.js';
 import { parseFindingDetail } from '../../lib/finding-detail.js';
 import { evidencePath, findingLocation, type FindingResolutionMap } from '../../lib/review-format.js';
-import type { ReviewBoard, ReviewDiscussion, ReviewEvidence, ReviewFinding, ReviewFindingGroup, ReviewFindingMutation, ReviewRepositorySkills } from '../../lib/types.js';
-import { ReviewBusinessDetails, ReviewContextLoader } from './review-business-details.js';
+import type { ReviewBoard, ReviewDiscussion, ReviewFinding, ReviewFindingGroup, ReviewFindingMutation, ReviewRepositorySkills } from '../../lib/types.js';
 import { ReviewFindingManagement } from './review-finding-management.js';
 import { ReviewInsights } from './review-insights.js';
 import { ReviewIconButton } from './review-icon-button.js';
@@ -77,35 +76,41 @@ function capturedCodeFiles(evidence: string | undefined): CapturedFile[] {
   return files;
 }
 
-function ReviewWalkthrough({ board, kind, text, running }: {
-  board: ReviewBoard; kind: 'problem' | 'solution'; text: string; running: boolean;
-}) {
-  const analysis = board.analyses?.['problem-solution'];
-  const points = analysis?.skipped ? [] : analysis?.rationale ?? [];
-  const point = (label: string) => points.find((entry) => entry.label.trim().toLowerCase() === `${kind} ${label}`)?.detail.trim() ?? '';
-  const recordedExample = point('example');
-  const example = markdownPreviewText(recordedExample) === markdownPreviewText(text.split(/\n\s*\n/)[0]!) ? '' : recordedExample;
-  const original = text.replace(/```(?:text|ascii)?[ \t]*\r?\n[\s\S]*?```/g, '').trim();
-  return <div className="rb-walkthrough">
-    <h4>Example</h4>
-    {example ? <ReviewNarrative text={example} />
-      : <p className="rb-context-note">{running ? 'The scenario example is still being analysed.' : 'No scenario example was recorded for this saved review.'}</p>}
-    {summary(original) !== markdownPreviewText(original) && <details className="rb-context-disclosure">
-      <summary>Original review text</summary><ReviewNarrative text={original} />
-    </details>}
-  </div>;
+const FENCED_DIAGRAM = /```(?:text|ascii)?[ \t]*\r?\n([\s\S]*?)```/;
+
+function ReviewDiagram({ title, text }: { title: string; text: string }) {
+  return <figure className="rb-explanation-diagram">
+    <figcaption>{title}</figcaption>
+    <pre className="rb-context-evidence rb-ascii-diagram" aria-label={title}>{text}</pre>
+  </figure>;
 }
 
-function ReviewExplanation({ board, kind, running, expanded = false }: {
-  board: ReviewBoard; kind: 'problem' | 'solution'; running: boolean; expanded?: boolean;
+/**
+ * One side of the explanation: the full narrative (never shortened), the
+ * review's high- and low-level ASCII diagrams, and its scenario example.
+ */
+function ReviewExplanation({ board, kind, running }: {
+  board: ReviewBoard; kind: 'problem' | 'solution'; running: boolean;
 }) {
   const text = kind === 'problem' ? board.problem || 'The problem has not been explained yet.' : solutionText(board, running);
-  const diagram = text.match(/```(?:text|ascii)?[ \t]*\r?\n([\s\S]*?)```/);
-  const narrative = diagram ? text.replace(diagram[0], '').trim() : text;
+  const analysis = board.analyses?.['problem-solution'];
+  const points = analysis?.skipped ? [] : analysis?.rationale ?? [];
+  const point = (label: string) => points.find((entry) => entry.label.trim().toLowerCase() === `${kind} ${label}` && entry.detail.trim())?.detail.trimEnd() ?? '';
+  const fenced = text.match(FENCED_DIAGRAM);
+  const narrative = fenced ? text.replace(fenced[0], '').trim() : text;
+  const highLevel = point('high-level diagram') || point('diagram') || (fenced ? fenced[1]!.trimEnd() : '');
+  const lowLevel = point('low-level diagram');
+  const recordedExample = point('example');
+  const example = markdownPreviewText(recordedExample) === markdownPreviewText(narrative.split(/\n\s*\n/)[0]!) ? '' : recordedExample;
+  const title = kind === 'problem' ? 'Problem' : 'Solution';
   return <div className="rb-short-text">
-    <p className="rb-two-line">{summary(narrative)}</p>
-    {expanded && diagram && <ReviewNarrative text={diagram[0]} />}
-    {expanded && <ReviewWalkthrough board={board} kind={kind} text={text} running={running} />}
+    <ReviewNarrative text={narrative} />
+    {highLevel || lowLevel ? <div className="rb-explanation-diagrams">
+      {highLevel && <ReviewDiagram title={`${title}: high-level view`} text={highLevel} />}
+      {lowLevel && <ReviewDiagram title={`${title}: low-level view`} text={lowLevel} />}
+    </div> : <p className="rb-context-note">{running ? 'Diagrams appear here when the problem and solution check finishes.'
+      : 'This saved review has no diagrams. Run a new review to draw high- and low-level diagrams.'}</p>}
+    {example && <div className="rb-walkthrough"><h4>Example</h4><ReviewNarrative text={example} /></div>}
   </div>;
 }
 
@@ -164,26 +169,15 @@ function ReviewOverviewText({ board, running }: { board: ReviewBoard; running: b
 }
 
 function ReviewChangeExplanation({ board, running }: { board: ReviewBoard; running: boolean }) {
-  const box = (title: string, value: string) => {
-    const lines: string[] = [];
-    for (const word of summary(value).split(/\s+/)) {
-      if (!lines.length || `${lines.at(-1)} ${word}`.length > 58) lines.push(word.slice(0, 58));
-      else lines[lines.length - 1] += ` ${word}`;
-    }
-    return ['+' + '-'.repeat(60) + '+', ...[title, ...lines].map((line) => `| ${line.padEnd(58)} |`), '+' + '-'.repeat(60) + '+'].join('\n');
-  };
-  const capturedDiagram = /```(?:text|ascii)?[ \t]*\r?\n/.test(`${board.problem ?? ''}\n${board.solution ?? ''}`);
   return <div className="rb-change-explanation">
-    <h3>Why this change is needed</h3>
-    <ReviewExplanation board={board} kind="problem" running={running} expanded />
-    <h3>How the change addresses it</h3>
-    <ReviewExplanation board={board} kind="solution" running={running} expanded />
-    {!running && !capturedDiagram && board.problem && board.solution && <figure className="rb-explanation-flow">
-      <figcaption className="rb-context-note">Conceptual before / after, from this saved explanation; not an execution trace.</figcaption>
-      <pre className="rb-context-evidence" aria-label="Before and after review diagram">
-        {`${box('BEFORE: the problem', board.problem)}\n                              |\n                      reviewed change\n                              v\n${box('AFTER: the described change', solutionText(board, running))}`}
-      </pre>
-    </figure>}
+    <section className="rb-explanation-part is-problem" aria-label="Problem">
+      <h3>Problem</h3>
+      <ReviewExplanation board={board} kind="problem" running={running} />
+    </section>
+    <section className="rb-explanation-part is-solution" aria-label="Solution">
+      <h3>Solution</h3>
+      <ReviewExplanation board={board} kind="solution" running={running} />
+    </section>
   </div>;
 }
 
@@ -261,8 +255,7 @@ function CapturedCodeEvidence({ evidence }: { evidence?: string }) {
 }
 
 export function ReviewOverview({ board, complete, running, resolutions, publications, resolutionReasons = {}, discussion,
-  onPost, onDiff, onDisposition, onReviewDetails, onManage, onRefreshDiscussion, onEvidence, onViewChanges,
-  loadContext }: {
+  onPost, onDiff, onDisposition, onReviewDetails, onManage, onRefreshDiscussion, onViewChanges }: {
   board: ReviewBoard;
   complete: boolean;
   running: boolean;
@@ -277,9 +270,7 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
   onReviewDetails: () => void;
   onManage?: (input: ReviewFindingMutation) => Promise<void>;
   onRefreshDiscussion?: () => void;
-  onEvidence?: (evidence: ReviewEvidence) => void;
   loadRepositorySkills?: (signal: AbortSignal) => Promise<ReviewRepositorySkills>;
-  loadContext?: (signal: AbortSignal) => Promise<ReviewBoard>;
 }) {
   const [detail, setDetail] = useState<'problem' | 'solution' | 'finding' | 'skills' | 'management' | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -389,11 +380,6 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
     } catch (cause) {
       setDispositionError(cause instanceof Error ? cause.message : 'Could not save this finding decision.');
     } finally { setDispositionBusy(false); }
-  };
-  const inspectFindingId = (id: string) => {
-    const group = groups.find((candidate) => candidate.id === id || candidate.finding.id === id || candidate.observations.some((finding) => finding.id === id));
-    if (group) openFinding(group);
-    else setDispositionError('That finding is unavailable in this review snapshot.');
   };
   return <section className="rb-overview" aria-label="Review overview">
     <div className="rb-overview-summary is-single">
@@ -536,22 +522,9 @@ export function ReviewOverview({ board, complete, running, resolutions, publicat
         : detail === 'solution' ? 'Solution and changed code'
           : detail === 'skills' ? 'Skills and related comments' : 'Manage review comments and history'}
       size="lg" className={`rb-context-dialog${detail === 'problem' || detail === 'solution' || detail === 'finding' || detail === 'skills' ? ' rb-narrative-dialog' : ''}`} onClose={() => setDetail(null)}>
-      {detail === 'problem' && <>
-        <div className="rb-context-content" role="region" aria-label="Problem and solution explanation" tabIndex={0}>
-          <ReviewChangeExplanation board={board} running={running} />
-          <details className="rb-context-disclosure"><summary>Acceptance criteria and source evidence</summary>
-          <ReviewContextLoader board={board} running={running} loadContext={loadContext} />
-          <ReviewBusinessDetails board={board} onFinding={inspectFindingId} onEvidence={(entry) => {
-            setDetail(null);
-            if (onEvidence) onEvidence(entry);
-            else onReviewDetails();
-          }} />
-          </details>
-        </div>
-        <div className="rb-context-actions">
-          <Button variant="secondary" onClick={() => { setDetail(null); onReviewDetails(); }}>Inspect perspective assessments</Button>
-        </div>
-      </>}
+      {detail === 'problem' && <div className="rb-context-content" role="region" aria-label="Problem and solution explanation" tabIndex={0}>
+        <ReviewChangeExplanation board={board} running={running} />
+      </div>}
       {detail === 'solution' && <>
         <div className="rb-context-content" role="region" aria-label="Solution and code details" tabIndex={0}>
           <details className="rb-context-disclosure"><summary>Captured code and revision</summary>

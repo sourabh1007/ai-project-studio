@@ -484,6 +484,24 @@ describe('getAzurePull', () => {
     expect(blankBody?.body).toBeNull();
   });
 
+  it('maps the Azure status to a lifecycle state with its close date', async () => {
+    const get = (body: Record<string, unknown>) =>
+      getAzurePull(
+        { token, httpGet: http(200, { pullRequestId: 5, sourceRefName: 'refs/heads/x', ...body }) },
+        target,
+        5,
+      );
+    expect(await get({ status: 'completed', closedDate: '2025-03-04T00:00:00Z' })).toMatchObject({
+      state: 'merged',
+      closedAt: '2025-03-04T00:00:00Z',
+    });
+    expect((await get({ status: 'abandoned' }))?.state).toBe('closed');
+    expect((await get({ status: 'active' }))?.state).toBe('open');
+    const unknown = await get({ status: 'notSet' });
+    expect(unknown).not.toHaveProperty('state');
+    expect(unknown).not.toHaveProperty('closedAt');
+  });
+
   it('throws when not signed in', async () => {
     await expect(
       getAzurePull({ token: noToken, httpGet: http(200, {}) }, target, 1),

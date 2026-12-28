@@ -17,6 +17,7 @@ import './styles/app.css';
 import './styles/motion.css';
 import { resolveApiBase } from './lib/api-base.js';
 import { createClientLogReporter, describeThrown, installClientLogReporter, reportClientError } from './lib/client-log.js';
+import { installPressFeedback } from './lib/press-feedback.js';
 
 const container = document.getElementById('root');
 if (!container) {
@@ -52,6 +53,8 @@ window.addEventListener('unhandledrejection', (event) => {
   const thrown = describeThrown(event.reason);
   reportClientError({ level: 'error', source: 'promise', message: thrown.message, stack: thrown.stack });
 });
+
+installPressFeedback();
 
 createRoot(container).render(
   <StrictMode>

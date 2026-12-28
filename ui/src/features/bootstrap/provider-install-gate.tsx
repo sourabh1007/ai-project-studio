@@ -47,6 +47,9 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
     return () => { mounted.current = false; };
   }, []);
   const label = target ? providerLabel(target) : 'the AI CLI';
+  // With no CLI active yet, running processes are the app's own startup probes:
+  // nothing can be interrupted, so the first choice is never a switch.
+  const blockers = info?.selectionRequired === true ? [] : info?.blockers ?? [];
 
   // Rechecks never restart an installer.
   useEffect(() => {
@@ -113,8 +116,8 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
     setError(null);
     setTarget(provider.id);
     try {
-      const selected = info?.blockers?.length && provider.installed
-        ? await api.switchProvider({ providerId: provider.id, remember, expectedRevision: info.revision ?? 0 })
+      const selected = blockers.length && provider.installed
+        ? await api.switchProvider({ providerId: provider.id, remember, expectedRevision: info?.revision ?? 0 })
         : await api.selectProvider(provider.id, { remember });
       if (!mounted.current) return;
       const entry = selected.providers.find((p) => p.id === provider.id);
@@ -285,10 +288,10 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
         {(phase === 'choosing' || phase === 'selecting') && (
           <div className="cli-chooser">
             {error && <p role="alert">{error}</p>}
-            {info?.blockers?.map((blocker) => (
+            {blockers.map((blocker) => (
               <p key={`${blocker.kind}:${blocker.id}`}>Stop {blocker.label} before switching CLI.</p>
             ))}
-            {Boolean(info?.blockers?.length) && info?.blockers?.every((blocker) => /warm|probe|pool/i.test(blocker.kind)) && (
+            {blockers.length > 0 && blockers.every((blocker) => /warm|probe|pool/i.test(blocker.kind)) && (
               <Button disabled={phase === 'selecting'} onClick={() => void stopIdle()}>Stop idle background CLI workers</Button>
             )}
             <div className="cli-provider-list">
@@ -311,10 +314,10 @@ export function ProviderInstallGate({ children, forceChoose = false }: { childre
                   <div className="cli-provider-actions">
                     <Button
                       ariaLabel={`${provider.installed ? 'Use installed CLI' : 'Install and use'} — ${provider.label ?? providerLabel(provider.id)}`}
-                      disabled={phase === 'selecting' || (!provider.installed && (provider.installAvailable === false || Boolean(info.blockers?.length)))}
+                      disabled={phase === 'selecting' || (!provider.installed && (provider.installAvailable === false || blockers.length > 0))}
                       onClick={() => {
                         // Idle startup workers are the app's own, not user work: stop them without asking.
-                        const userWork = info.blockers?.some((blocker) => !/warm|probe|pool/i.test(blocker.kind));
+                        const userWork = blockers.some((blocker) => !/warm|probe|pool/i.test(blocker.kind));
                         if (provider.installed && userWork) setSwitchTarget(provider);
                         else void choose(provider);
                       }}

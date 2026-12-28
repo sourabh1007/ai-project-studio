@@ -140,7 +140,7 @@ describe('minimal Review Board overview', () => {
     const dialog = screen.getByRole('dialog');
     expect(await screen.findByText(/For example, retrying purchase 42/)).toBeVisible();
     expect(within(dialog).queryByText('charge(newKey());')).not.toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Before and after review diagram')).toHaveTextContent('BEFORE');
+    expect(within(dialog).getAllByText(/This saved review has no diagrams/)).toHaveLength(2);
     expect(within(dialog).getAllByText(value.problem!)).toHaveLength(1);
     expect(await screen.findByText(/For the same purchase 42/)).toBeVisible();
     expect(within(dialog).queryByText('charge(operationKey);')).not.toBeInTheDocument();
@@ -241,74 +241,48 @@ describe('minimal Review Board overview', () => {
     setup(value);
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'Why this change is needed' })).toBeVisible();
-    expect(within(dialog).getByRole('heading', { name: 'How the change addresses it' })).toBeVisible();
-    expect([...dialog.querySelectorAll('pre code')].map((node) => node.textContent!.trimEnd())).toEqual([before, after]);
+    expect(within(dialog).getByRole('heading', { name: 'Problem' })).toBeVisible();
+    expect(within(dialog).getByRole('heading', { name: 'Solution' })).toBeVisible();
+    expect([...dialog.querySelectorAll('.rb-ascii-diagram')].map((node) => node.textContent)).toEqual([before, after]);
+    expect(within(dialog).getByLabelText('Problem: high-level view')).toBeVisible();
     expect(within(dialog).queryByText(/Import reference:/)).not.toBeInTheDocument();
-    expect(within(dialog).queryByText('Business requirements captured for this review')).not.toBeInTheDocument();
-    expect(within(dialog).getByText('Acceptance criteria and source evidence').closest('details')).not.toHaveAttribute('open');
+    expect(within(dialog).queryByText('Acceptance criteria and source evidence')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Inspect perspective assessments' })).not.toBeInTheDocument();
   });
-  it('loads source-backed criteria on demand without requiring user confirmation or changing saved findings', async () => {
+  it('shows the high- and low-level diagrams the review drew for problem and solution', () => {
     const value = board();
-    delete value.run;
-    const contextDiscovery: NonNullable<ReviewBoard['contextDiscovery']> = {
-      status: 'loaded', headSha: 'head', graphGeneratedAt: 'graph', contextFingerprint: 'context',
-      generatedAt: '2026-11-02', summary: 'Retries should preserve one purchase.',
-      requirements: [
-        { text: 'One charge per purchase.', kind: 'documented', source: 'BUSINESS.md@base', quote: 'One charge per purchase.' },
-        { text: 'Reuse the operation key.', kind: 'inferred', source: 'captured-change:context', quote: 'operationKey' },
-      ], questions: ['How long are operation keys retained?'],
-    };
-    const loadContext = vi.fn(async () => ({ ...value, contextDiscovery }));
-    setup(value, true, {}, { loadContext });
-    expect(loadContext).not.toHaveBeenCalled();
+    value.problem = 'A retry could charge twice.\n\n```text\n[legacy]\n```';
+    value.solution = 'Keep the same operation key.';
+    value.analyses = { 'problem-solution': { rationale: [
+      { label: 'Problem high-level diagram', detail: '[Client] -> [API] -> [Payments]  <-- problem' },
+      { label: 'Problem low-level diagram', detail: 'retry()\n  |\n  v\ncharge(newKey)  <-- problem' },
+      { label: 'Problem example', detail: 'Two clicks create two charges.' },
+      { label: 'Solution low-level diagram', detail: 'retry() -> charge(sameKey)  <-- fix' },
+      { label: 'Solution example', detail: ' ' },
+    ] } } as unknown as ReviewBoard['analyses'];
+    setup(value);
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
-    fireEvent.click(screen.getByText('Acceptance criteria and source evidence'));
-    fireEvent.click(screen.getByRole('button', { name: 'Load context with metasession' }));
-    expect(await screen.findByText('Retries should preserve one purchase.')).toBeVisible();
-    expect(screen.getByText('Inferred criteria · best effort')).toBeVisible();
-    expect(screen.getByText('Documented requirements')).toBeVisible();
-    expect(screen.getByText('How long are operation keys retained?')).not.toBeVisible();
-    fireEvent.click(screen.getAllByText('Source evidence')[1]);
-    expect(screen.getByText('operationKey')).toBeVisible();
-    expect(screen.queryByRole('button', { name: /confirm in review options/ })).not.toBeInTheDocument();
-    expect(value.uniqueFindings).toHaveLength(1);
-    expect(value.run).toBeUndefined();
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText('Problem: high-level view')).toHaveTextContent('[Client] -> [API] -> [Payments]');
+    expect(within(dialog).getByLabelText('Problem: low-level view').textContent).toBe('retry()\n  |\n  v\ncharge(newKey)  <-- problem');
+    expect(within(dialog).getByLabelText('Solution: low-level view')).toHaveTextContent('charge(sameKey)');
+    expect(within(dialog).queryByLabelText('Solution: high-level view')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('[legacy]')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Two clicks create two charges.')).toBeVisible();
+    expect(within(dialog).getAllByRole('heading', { name: 'Example' })).toHaveLength(1);
   });
-
-  it('keeps earlier context when reloading fails, exposes empty results, and cancels loading on close', async () => {
+  it('says when a saved review has no diagrams and when they are still being drawn', () => {
     const value = board();
-    const loadContext = vi.fn()
-      .mockRejectedValueOnce(new Error('Model unavailable'))
-      .mockResolvedValueOnce({ ...value, contextDiscovery: {
-        status: 'empty', generatedAt: 'now', summary: '', requirements: [], questions: ['Add acceptance criteria.'],
-      } })
-      .mockImplementationOnce(() => new Promise(() => {}));
-    setup(value, true, {}, { loadContext });
+    value.problem = 'A retry could charge twice.';
+    value.solution = 'Keep the same operation key.';
+    const view = setup(value);
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
-    fireEvent.click(screen.getByText('Acceptance criteria and source evidence'));
-    fireEvent.click(screen.getByRole('button', { name: 'Load context with metasession' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Model unavailable');
-    fireEvent.click(screen.getByRole('button', { name: 'Load context with metasession' }));
-    expect(await screen.findByText('No source-backed criteria could be established. The review uses available code evidence and reports remaining limitations.')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Reload context with metasession' }));
-    expect(screen.getByRole('button', { name: 'Loading with metasession…' })).toBeDisabled();
+    expect(screen.getAllByText('This saved review has no diagrams. Run a new review to draw high- and low-level diagrams.')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(loadContext.mock.calls[2][0].aborted).toBe(true);
-  });
-
-  it('rejects context returned for another review and supports explicit cancellation', async () => {
-    const loadContext = vi.fn().mockResolvedValueOnce({ ...board(), featureId: 'other' })
-      .mockImplementationOnce(() => new Promise(() => {}));
-    setup(board(), true, {}, { loadContext });
+    view.rerender(<ReviewOverview board={value} complete={false} running resolutions={{}} publications={{}}
+      onPost={vi.fn()} onDiff={vi.fn()} onDisposition={vi.fn()} onReviewDetails={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
-    fireEvent.click(screen.getByText('Acceptance criteria and source evidence'));
-    fireEvent.click(screen.getByRole('button', { name: 'Load context with metasession' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Review changed');
-    fireEvent.click(screen.getByRole('button', { name: 'Load context with metasession' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel context loading' }));
-    expect(loadContext.mock.calls[1][0].aborted).toBe(true);
-    expect(screen.getByRole('button', { name: 'Load context with metasession' })).toBeEnabled();
+    expect(screen.getAllByText('Diagrams appear here when the problem and solution check finishes.')).toHaveLength(2);
   });
   it('does not fetch an unrelated skill inventory or invent attribution for legacy reviews', () => {
     const value = board();
@@ -397,15 +371,14 @@ describe('minimal Review Board overview', () => {
     expect(screen.queryByText('ⓘ')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
     const dialog = screen.getByRole('dialog', { name: 'Problem and solution' });
-    fireEvent.click(within(dialog).getByText('Original review text'));
+    expect(within(dialog).queryByText('Original review text')).toBeNull();
     expect(within(dialog).getByRole('heading', { name: 'Expected behavior' })).toBeVisible();
     expect(dialog.querySelectorAll('.rb-context-markdown li')).toHaveLength(2);
     expect(within(dialog).getByText('operationId').tagName).toBe('CODE');
     expect(within(dialog).queryByText('Business requirements captured for this review')).not.toBeInTheDocument();
     expect(dialog.querySelector('script')).toBeNull();
     expect(within(dialog).getByText('Unsafe link')).not.toHaveAttribute('href');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Inspect perspective assessments' }));
-    expect(onReviewDetails).toHaveBeenCalledOnce();
+    expect(onReviewDetails).not.toHaveBeenCalled();
   });
 
   it('formats changed-file lists and commit metadata while keeping raw evidence collapsed', () => {
@@ -469,34 +442,6 @@ describe('minimal Review Board overview', () => {
     await waitFor(() => expect(within(dialog).getByLabelText('Disposition reason')).toBeVisible());
     fireEvent.click(within(dialog).getByText('Review provenance'));
     expect(within(dialog).getByText('Security actual model: not reported')).toBeVisible();
-  });
-
-  it('keeps requirement traceability contextual, preserves source revisions, and links to original concerns', () => {
-    const value = board();
-    const requirement = { id: 'r1', text: 'Charge a purchase only once.', source: 'Reviewer-selected acceptance criteria',
-      fingerprint: 'requirements-rev', priority: 1 };
-    value.run!.context.requirements = [requirement];
-    value.uniqueFindings![0].observations = [finding, { ...second, requirementIds: ['r1'] }];
-    value.businessMatrix = [
-      { requirement, assessment: 'violated', explanation: 'A retried write creates a second charge.',
-        evidence: finding.evidence, findingIds: [second.id] },
-      { requirement: { ...requirement, id: 'r2', text: 'Receipt retention policy is undecided.' },
-        assessment: 'ambiguous', explanation: 'No retention period was supplied.', evidence: [], findingIds: [] },
-    ];
-    setup(value);
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
-    fireEvent.click(screen.getByText('Acceptance criteria and source evidence'));
-    const table = screen.getByRole('table', { name: 'Requirements and changed behavior in the captured review' });
-    expect(within(table).getByText('violated')).toBeInTheDocument();
-    expect(within(table).getByText('ambiguous')).toBeInTheDocument();
-    expect(within(table).getAllByText(/requirements-rev/)).toHaveLength(2);
-    expect(screen.getByText(/Suggested checks are not executed test results/)).toBeInTheDocument();
-    fireEvent.click(within(table).getByRole('button', { name: `Inspect finding ${second.id}` }));
-    expect(screen.getAllByRole('dialog')).toHaveLength(1);
-    expect(screen.getByRole('dialog', { name: finding.title })).toBeInTheDocument();
-    expect(screen.getByText('Charge a purchase only once.')).toBeInTheDocument();
-    expect(screen.getByText('Reviewer-selected acceptance criteria · revision requirements-rev')).toBeInTheDocument();
   });
 
   it('filters by file and durable disposition without removing observations from review inputs', async () => {
@@ -689,8 +634,8 @@ describe('minimal Review Board overview', () => {
     const view = setup(value, false);
     expect(screen.getByRole('status')).toHaveTextContent('Review incomplete.');
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
-    expect(screen.getByRole('heading', { name: 'Why this change is needed' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'How the change addresses it' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Problem' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Solution' })).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Business context' })).not.toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

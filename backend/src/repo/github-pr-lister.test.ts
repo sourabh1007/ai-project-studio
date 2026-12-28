@@ -155,6 +155,19 @@ describe('parseGithubPull', () => {
     expect(pull).toMatchObject({ number: 5, sourceBranch: 'b', author: null });
   });
 
+  it('maps the lifecycle state and merge/close time', () => {
+    const parse = (extra: Record<string, unknown>) =>
+      parseGithubPull(JSON.stringify({ number: 5, headRefName: 'b', ...extra }));
+    expect(parse({ state: 'MERGED', mergedAt: '2025-03-04T00:00:00Z', closedAt: '2025-03-04T00:00:01Z' }))
+      .toMatchObject({ state: 'merged', closedAt: '2025-03-04T00:00:00Z' });
+    expect(parse({ state: 'CLOSED', mergedAt: null, closedAt: '2025-05-06T00:00:00Z' }))
+      .toMatchObject({ state: 'closed', closedAt: '2025-05-06T00:00:00Z' });
+    expect(parse({ state: 'open' })?.state).toBe('open');
+    const unknown = parse({ state: 'DRAFTY' });
+    expect(unknown).not.toHaveProperty('state');
+    expect(unknown).not.toHaveProperty('closedAt');
+  });
+
   it('returns null for invalid JSON', () => {
     expect(parseGithubPull('nope')).toBeNull();
   });
@@ -281,7 +294,7 @@ describe('getGithubPull', () => {
       '--repo',
       'acme/app',
       '--json',
-      'number,title,url,headRefName,baseRefName,createdAt,author,reviewRequests,body',
+      'number,title,url,headRefName,baseRefName,createdAt,author,reviewRequests,body,state,mergedAt,closedAt',
     ]);
   });
 

@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join as pathJoin, delimiter as pathDelimiter, resolve as pathResolve } from 'node:path';
-import { access, open, opendir, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { access, open, opendir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { createSessionLaunchCwdResolver } from './session-worktree/session-launch-cwd.js';
 import {
   SESSION_WORKTREE_NAMESPACE, sessionWorktreeConfigSchema, sessionWorktreeDefaults,
@@ -168,7 +168,7 @@ import { createActiveProviderPolicy } from './provider/active-provider.js';
 import { createProviderSwitchDrain } from './provider/provider-switch-drain.js';
 import { createExclusiveMetaRunner } from './provider/exclusive-meta-runner.js';
 import {
-  PROVIDER_SELECTION_NAMESPACE, providerSelectionConfigSchema, providerSelectionDefaults,
+  PROVIDER_SELECTION_NAMESPACE, initialProviderSelection, providerSelectionConfigSchema, providerSelectionDefaults,
 } from './provider/provider-selection/config.js';
 import { copilotCommandProfile } from './provider/provider-command-profile.js';
 import { createProviderHistoryReader } from './copilot-history/provider-history-reader.js';
@@ -390,6 +390,8 @@ import { createCliSessionStore } from './provider/cli-store/cli-session-store.js
 import {
   createCliUsageStore,
 } from './provider/cli-store/cli-usage-store.js';
+import { createCliSessionTranscript } from './provider/cli-store/cli-session-transcript.js';
+import { createCliEventUsageSource, preferTranscriptUsage } from './provider/cli-store/cli-event-usage-source.js';
 import { createSessionImportService } from './session-import/session-import-service.js';
 import {
   SESSION_IMPORT_NAMESPACE,
@@ -474,6 +476,7 @@ import { createMcpAuthenticationJobs } from './mcp/mcp-authentication-jobs.js';
 import { createAgencyMcpBuiltinRuntime } from './mcp/agency-mcp-builtin-runtime.js';
 import { createAgencyMcpOptions } from './mcp/agency-mcp-options.js';
 import { createStudioMcpHealth, reconcileStudioMcpRegistrations } from './mcp/studio-mcp-health.js';
+import { loadStudioControlToken } from './mcp/studio-control-token.js';
 import { createMcpConfigWrites } from './mcp/mcp-config-writes.js';
 import { executableCandidates, resolveExecutable } from './terminal/executable-resolver.js';
 import { createCachedExists, createTtlMemo } from './kernel/cached-exists.js';
@@ -2221,6 +2224,12 @@ async function main(): Promise<void> {
   // own session-store.db (keyed by the same --session-id we launch with), so we
   // tail that instead of the OTel file exporter (which the CLI TUI never emits).
   const cliUsageStore = createCliUsageStore({ databasePath: cliStorePath });
+  const cliSessionTranscript = createCliSessionTranscript({
+    sessionStateDir: pathJoin(homedir(), copilotHistoryConfig.subdir, 'session-state'),
+    size: async (path) => (await stat(path).catch(() => null))?.size ?? null,
+    readFile: (path) => readFile(path, 'utf8'),
+    sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref?.(); }),
+  });
   const claudeHistoryAbort = new AbortController();
   let claudeHistoryRefresh: Promise<void> | null = null;
   let claudeHistoryError: string | null = null;
@@ -2297,9 +2306,20 @@ async function main(): Promise<void> {
       if (mcpCaptureIssue) throw new Error(mcpCaptureIssue);
     },
   });
+  const transcriptUsage = createCliEventUsageSource({
+    sessionStateDir: pathJoin(homedir(), copilotHistoryConfig.subdir, 'session-state'),
+    size: async (path) => (await stat(path).catch(() => null))?.size ?? null,
+    readFile: (path) => readFile(path, 'utf8'),
+    now: () => Date.now(),
+  });
+  const storeUsage = providerUsageRouter.readUsagePage.bind(providerUsageRouter);
+  // Warm Copilot/Agency workers rarely flush session-store.db while alive; their transcript is complete.
+  const warmCliUsage = preferTranscriptUsage(transcriptUsage.readUsagePage, storeUsage);
   const metaUsageCapture = createMetaUsageCapture({
     operations: metaOperationRepo,
-    read: (sessionId, operation, cursor, limit) => providerUsageRouter.readUsagePage(sessionId, {
+    read: (sessionId, operation, cursor, limit) => (operation.transport === 'warm-acp'
+      && (operation.providerId === COPILOT_NAMESPACE || operation.providerId === AGENCY_NAMESPACE)
+      ? warmCliUsage : storeUsage)(sessionId, {
       featureId: operation.featureId,
       provider: operation.providerId ?? '',
       requestedModel: operation.requestedModel ?? '',
@@ -2721,15 +2741,25 @@ async function main(): Promise<void> {
   if (!fallbackProvider) throw new Error('No eligible AI providers are enabled');
   let refreshProviderWorkers = (_resetCaches = false): void => {};
   let extraProviderBlockers = (): Array<{ kind: string; id: string; label: string }> => [];
+  const appDesktopPid = (config[RESOURCES_NAMESPACE] as ResourcesConfig).desktopPid;
+  const initialSelection = initialProviderSelection(
+    providerSelectionConfigSchema.parse(config[PROVIDER_SELECTION_NAMESPACE]), appDesktopPid);
   const executionPolicy = createActiveProviderPolicy({
     enabledProviderIds: () => enabledProviderIds,
     isEligible: isProviderEligible,
-    initialProviderId: providerSelectionConfigSchema.parse(config[PROVIDER_SELECTION_NAMESPACE]).providerId,
+    initialProviderId: initialSelection.providerId,
+    initialRemember: initialSelection.remember,
     defaultProviderId: fallbackProvider,
-    saveSelected: (providerId) => {
+    saveSelected: (providerId, selected) => {
       const previousProvider = executionPolicy.get().providerId;
-      configOverrideService.update(PROVIDER_SELECTION_NAMESPACE, { providerId });
-      config[PROVIDER_SELECTION_NAMESPACE] = { ...config[PROVIDER_SELECTION_NAMESPACE] as object, providerId };
+      // An unremembered choice survives a backend respawn by the same desktop process only.
+      const next = {
+        providerId,
+        sessionProviderId: appDesktopPid > 0 ? selected : null,
+        sessionOwnerPid: appDesktopPid > 0 ? appDesktopPid : null,
+      };
+      configOverrideService.update(PROVIDER_SELECTION_NAMESPACE, next);
+      config[PROVIDER_SELECTION_NAMESPACE] = { ...config[PROVIDER_SELECTION_NAMESPACE] as object, ...next };
       queueMicrotask(() => {
         if (executionPolicy.get().providerId !== previousProvider) refreshProviderWorkers(true);
       });
@@ -3704,6 +3734,8 @@ async function main(): Promise<void> {
         defaultModel: () => metaSettings.get().model,
         onCliFailure: (message, generation) => recovery?.observeFailure(message, {
           generation: generation ?? lanePool.counts().generation, aborted: false, purpose: 'cli-reply' }),
+        ...(providerId === COPILOT_NAMESPACE || providerId === AGENCY_NAMESPACE
+          ? { recoverReply: (providerSessionId: string) => cliSessionTranscript.finalReply(providerSessionId) } : {}),
       });
       return {
         stats: () => lanePool.stats(),
@@ -5350,7 +5382,13 @@ async function main(): Promise<void> {
   });
   // A different provider/model can succeed where the previous one kept failing.
   metaSettings.onChange(() => backgroundJobs.resetBackoff('quota-probes'));
-  const studioControlToken = randomUUID();
+  const studioControlTokenPath = pathJoin(currentDataDir, 'studio-control-token');
+  const studioControlToken = loadStudioControlToken({
+    read: () => existsSync(studioControlTokenPath) ? readFileSync(studioControlTokenPath, 'utf8') : null,
+    write: (token) => writeFileSync(studioControlTokenPath, token, { encoding: 'utf8', mode: 0o600 }),
+    generate: randomUUID,
+    warn: (message) => logger.warn(message),
+  });
   const ideControlSettings = (): IdeControlConfig => ideControlConfigSchema.parse(deepMerge(
     ideControlDefaults as unknown as ConfigObject, configOverrideService.getOverride(IDE_CONTROL_NAMESPACE)));
   const ideControl = createIdeControlService({
@@ -5743,6 +5781,7 @@ async function main(): Promise<void> {
       ideUsage: ideUsageService,
       usageRollups: usageRollupService,
       usageSessions: usageRollupReader,
+      usageOperations: usageRollupReader,
       metaUsageLookup: metaUsageRepo,
       usageActivityLimit: ideUsageConfig.activityLimit,
       planUsage: planUsageService,

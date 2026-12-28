@@ -10,8 +10,10 @@ import type {
   CreateAutomationInput,
 } from './automation-service.js';
 import {
+  captureCheckOutput,
   createAutomationScheduler,
   describeWaitingProgress,
+  MAX_RUN_OUTPUT_CHARS,
 } from './automation-scheduler.js';
 import { pendingUncertainRuns } from './automation-uncertainty.js';
 import type {
@@ -259,7 +261,8 @@ describe('automation-scheduler', () => {
       actionReturning(action),
     ).tick();
     const runs = repo.listRuns(a.id);
-    expect(runs[0]?.detail).toBe('Checked: pending output');
+    expect(runs[0]?.detail).toBe('Condition not met · pending output');
+    expect(runs[0]?.output).toBe('pending output');
     expect(service.get(a.id).progress).toBe(
       'Waiting for status "completed" · last result: pending output',
     );
@@ -340,7 +343,7 @@ describe('automation-scheduler', () => {
       expect.objectContaining({
         phase: 'finished',
         status: 'ok',
-        detail: 'Checked: in_progress',
+        detail: 'Condition not met · in_progress',
       }),
     );
     expect(localService.get(automation.id).status).toBe('paused');
@@ -424,6 +427,33 @@ describe('automation-scheduler', () => {
     expect(service.get(a.id).progress).toBe(progress);
   });
 
+  it('summarizes a non-triggering shell check by exit code and keeps its output', async () => {
+    const a = dueAutomation({ condition: { type: 'exit-code', equals: 0 } });
+    await scheduler(
+      checkReturning({
+        ...okResult,
+        code: 1,
+        status: '1',
+        text: '  build failed\n',
+      }),
+      actionReturning(action),
+    ).tick();
+    expect(repo.listRuns(a.id)[0]).toMatchObject({
+      detail: 'Condition not met · exit 1',
+      output: 'build failed',
+    });
+  });
+
+  it('captures check output as a trimmed tail', () => {
+    expect(captureCheckOutput('  \n ')).toBeNull();
+    expect(captureCheckOutput('  hello\n')).toBe('hello');
+    const long = `start${'x'.repeat(MAX_RUN_OUTPUT_CHARS)}end`;
+    const captured = captureCheckOutput(long);
+    expect(captured).toHaveLength(MAX_RUN_OUTPUT_CHARS + 1);
+    expect(captured?.startsWith('…x')).toBe(true);
+    expect(captured?.endsWith('end')).toBe(true);
+  });
+
   it('describes the always condition for defensive callers', () => {
     const a = dueAutomation({ condition: { type: 'always' } });
     expect(describeWaitingProgress(a, { ...okResult, status: 'pending' })).toBe(
@@ -445,6 +475,7 @@ describe('automation-scheduler', () => {
     const runs = repo.listRuns(a.id);
     expect(runs[0]?.triggered).toBe(true);
     expect(runs[0]?.sessionId).toBe('m1');
+    expect(runs[0]?.output).toBe('ok');
   });
 
   it('records successful action timestamps from the queued start when dispatch metadata is missing', async () => {
@@ -806,6 +837,7 @@ describe('automation-scheduler', () => {
     expect(after.status).toBe('needs-auth');
     expect(after.nextRunAt).toBeNull();
     expect(repo.listRuns(a.id)[0]?.detail).toContain('Sign-in required');
+    expect(repo.listRuns(a.id)[0]?.output).toBe('Unauthorized');
   });
 
   it('resume reschedules active automations with no next run', () => {
@@ -911,6 +943,7 @@ describe('automation-scheduler', () => {
         triggered: true,
         status: 'failed',
         detail: expect.stringContaining('Sign-in required:'),
+        output: 'ok',
       }),
     );
   });

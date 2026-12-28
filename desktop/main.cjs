@@ -1666,6 +1666,11 @@ async function ensureBackendDependencies(splash) {
   const { provisionDependencies } = require('./dependency-provision.cjs');
   const early = require('./early-tool-settings.cjs').readEarlyToolSettings(app.getPath('userData'));
   splash.update('provisioning');
+  // Finder/Dock launches on macOS miss the user's PATH; recover it before
+  // provisioning so system tools and installed CLIs are found, not re-downloaded.
+  process.env.PATH = await require('./shell-path.cjs').hydratePath({
+    log: (message) => safeWrite(process.stderr, `[desktop] ${message}\n`),
+  });
   const result = await provisionDependencies({
     platform: process.platform,
     arch: process.arch,

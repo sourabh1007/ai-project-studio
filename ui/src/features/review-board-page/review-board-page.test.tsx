@@ -358,6 +358,18 @@ describe('ReviewBoardPage sign-off identity', () => {
     retry.mockRestore();
   });
 
+  it('offers a full rerun when every perspective finished but the review is still incomplete', async () => {
+    const done = immutable(board('f-all-done-incomplete', 'sha-a'), 'done-run');
+    const value = { ...done, run: { ...done.run!, status: 'failed' as const } };
+    const c = client(vi.fn().mockResolvedValue(value)) as ApiClient;
+    render(<ApiProvider value={c}><ReviewBoardPage featureId={value.featureId} /></ApiProvider>);
+    const retry = vi.spyOn(reviewBoardRunStore, 'retryFailed').mockResolvedValue();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry incomplete review' }));
+    expect(retry).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Analyze current' })).toBeVisible();
+    retry.mockRestore();
+  });
+
   it('persists finding disposition, refreshes the board and invalidates prior run sign-off', async () => {
     let current = immutable(board('f-durable-disposition', 'sha-a'));
     const finding = { id: 'security/one', perspectiveId: 'security', title: 'Retry loses the key', detail: 'Keep the operation key.',

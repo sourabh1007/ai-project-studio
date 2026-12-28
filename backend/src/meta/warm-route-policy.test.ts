@@ -56,7 +56,7 @@ describe('warmPoolAvailability', () => {
     transport: 'acp' as const, warmProviderId: 'copilot', running: false, starting: false, failed: false };
 
   it.each([
-    [{ selectionRequired: true }, 'unavailable', 'Select a CLI'],
+    [{ selectionRequired: true }, 'unavailable', 'Choose a CLI'],
     [{ installed: false }, 'unavailable', 'not installed'],
     [{ providerId: 'agency', transport: undefined }, 'unavailable', 'on demand'],
     [{ warmProviderId: null }, 'unavailable', 'does not match'],
@@ -71,6 +71,7 @@ describe('warmPoolAvailability', () => {
     const result = warmPoolAvailability(input);
     expect(result).toMatchObject({ state, providerId: input.providerId });
     expect(result.message).toContain(message);
+    expect(result.selectionRequired).toBe(input.selectionRequired ? true : undefined);
   });
 });
 

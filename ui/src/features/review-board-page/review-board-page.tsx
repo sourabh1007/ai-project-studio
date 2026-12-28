@@ -523,11 +523,20 @@ export function ReviewBoardPage({
     },
     [featureId, runApi, pendingAnalyze, board, api],
   );
+  // Re-runs only unfinished perspectives; when every perspective already
+  // finished (the board is incomplete for another reason — stale analyses, a
+  // failed run, an unassessed business matrix) offer a full rerun instead of
+  // silently doing nothing.
   const retryIncomplete = useMemo(
-    () => () => board?.run && ['cancelled', 'interrupted'].includes(board.run.status)
-      ? setPendingAnalyze({ scope: 'all' })
-      : reviewBoardRunStore.retryFailed(featureId, runApi, { includeIncomplete: true }),
-    [featureId, runApi, board?.run],
+    () => () => {
+      if (board?.run && (['cancelled', 'interrupted'].includes(board.run.status) ||
+        board.perspectives.every((perspective) => state.progress[perspective.id]?.status === 'done'))) {
+        setPendingAnalyze({ scope: 'all' });
+        return undefined;
+      }
+      return reviewBoardRunStore.retryFailed(featureId, runApi, { includeIncomplete: true });
+    },
+    [featureId, runApi, board?.run, board?.perspectives, state.progress],
   );
   const reset = useMemo(
     () => () => reviewBoardRunStore.reset(featureId, runApi),
@@ -728,10 +737,10 @@ export function ReviewBoardPage({
       setGraphError(null);
       return;
     }
+    // Keep the previous graph visible while revalidating: clearing it on every
+    // board update made the diff and code-flow panes flicker mid-review.
     setGraphLoading(true);
     setGraphError(null);
-    setChangeGraph(null);
-    setGraphHeadSha(null);
     void runApi
       .getPrReview(featureId)
       .then((review) => {
@@ -748,6 +757,11 @@ export function ReviewBoardPage({
       cancelled = true;
     };
   }, [featureId, runApi, board?.generatedAt, graphAttempt]);
+  useEffect(() => {
+    setChangeGraph(null);
+    setGraphHeadSha(null);
+  }, [featureId]);
+  const graphPending = graphLoading && !changeGraph;
   const changedFiles = useMemo(() => (changeGraph?.nodes ?? [])
     .filter((node) => node.kind === 'changed')
     .map((node) => ({ path: node.path, diff: node.diff }))
@@ -1025,17 +1039,20 @@ export function ReviewBoardPage({
             </button>
           ) : needsLatestEvidence ? null : <button
             type="button"
-            className="rb-act rb-act-primary"
-            onClick={() => analyzed ? void retryIncomplete() : void analyze()}
-            disabled={analyzing || state.queued}
+            className={`rb-act rb-act-primary${analyzing ? ' is-running' : ''}`}
+            aria-busy={analyzing || undefined}
+            // A queued review starts now: confirming it takes it out of the auto-review queue.
+            onClick={() => analyzed && !state.queued ? void retryIncomplete() : void analyze()}
+            disabled={analyzing}
             title={
-              prep.active ? 'Preparing review context…' : analyzing
+              state.queued ? 'Waiting behind other automatic reviews. Click to start this review now.'
+              : prep.active ? 'Preparing review context…' : analyzing
                 ? 'Reviewing…'
                 : analyzed
                   ? 'Resume this saved review and recompute its final decision; use New review to capture fresh context'
                   : 'Start Review'
             }
-            aria-label={prep.active ? 'Preparing review' : analyzing ? 'Reviewing' : analyzed ? 'Retry incomplete review' : 'Start Review'}
+            aria-label={state.queued ? 'Start queued review now' : prep.active ? 'Preparing review' : analyzing ? 'Reviewing' : analyzed ? 'Retry incomplete review' : 'Start Review'}
           >
             {analyzing ? (
               <span className="spinner" aria-hidden="true" />
@@ -1043,7 +1060,7 @@ export function ReviewBoardPage({
               <AiMagicIcon size={15} />
             )}
             <span className="rb-act-label">
-              {state.queued ? 'Queued for review' : prep.active ? 'Preparing…' : analyzing ? 'Reviewing…' : analyzed ? 'Retry review' : 'Start review'}
+              {state.queued ? 'Queued · Start now' : prep.active ? 'Preparing…' : analyzing ? 'Reviewing…' : analyzed ? 'Retry review' : 'Start review'}
             </span>
           </button>}
           <details className="rb-header-menu"><summary className="rb-icon-btn" aria-label="More review actions" title="More review actions"><MoreIcon size={15} /></summary>
@@ -1235,12 +1252,10 @@ export function ReviewBoardPage({
       )}
 
       <ReviewOverview board={board} complete={reviewComplete} running={analyzing || state.queued}
-        loadContext={loadReviewContext}
         loadRepositorySkills={loadRepositorySkills}
         resolutions={resolutions} publications={publicationStates} resolutionReasons={state.resolutionReasons}
         discussion={liveContext.discussion} onRefreshDiscussion={liveContext.refresh}
         onReviewDetails={() => setDetailsOpen(true)}
-        onEvidence={(entry) => openEvidence({ path: entry.location?.path ?? evidencePath(entry.source) ?? undefined })}
         onManage={board.run ? async (input) => {
           await api.manageReviewBoardFindings(featureId, input);
           await reviewBoardRunStore.load(featureId, runApi);
@@ -1310,7 +1325,7 @@ export function ReviewBoardPage({
         <span>
           <strong>{liveSummary.suggestions}</strong> suggestions
         </span>
-        <ReviewContextSummary board={board} graph={changeGraph} loading={graphLoading} error={graphError}
+        <ReviewContextSummary board={board} graph={changeGraph} loading={graphPending} error={graphError}
           onOpenFiles={() => { setDetailsOpen(false); setDiffTarget({ title: 'Changed files', detail: null, files: [], allFiles: true }); }} />
       </div>
       </details>
@@ -1793,7 +1808,7 @@ export function ReviewBoardPage({
                             <button
                               type="button"
                               className="rb-finding-act rb-finding-act-resolve"
-                              disabled={graphLoading || state.running || prep.active || state.publications[f.id] === 'posted'}
+                              disabled={graphPending || state.running || prep.active || state.publications[f.id] === 'posted'}
                               onClick={() => { setDetailsOpen(false); setPostTarget({
                                 featureId, finding: f, board,
                                 anchors: changeGraph?.status === 'ready' && graphHeadSha === board.pull.headSha
@@ -1902,18 +1917,18 @@ export function ReviewBoardPage({
               </button>
             </header>
             <div className="rb-diff-modal-body">
-              {diffTarget.allFiles && graphLoading && <p role="status">Loading changed files…</p>}
+              {diffTarget.allFiles && graphPending && <p role="status">Loading changed files…</p>}
               {diffTarget.allFiles && graphError && <div role="alert">
                 {graphError} <button type="button" onClick={() => setGraphAttempt((value) => value + 1)}><RefreshIcon size={13} /> Retry loading files</button>
               </div>}
-              {diffTarget.allFiles && !graphLoading && !graphError && visibleDiffFiles.length !== board.changedFiles &&
+              {diffTarget.allFiles && !graphPending && !graphError && visibleDiffFiles.length !== board.changedFiles &&
                 <p role="status">Showing {visibleDiffFiles.length} of {board.changedFiles} changed files captured in the change graph.</p>}
               {diffTarget.detail && (
                 <div className="rb-diff-modal-detail">
                   <FindingDetail detail={diffTarget.detail} />
                 </div>
               )}
-              {visibleDiffFiles.length === 0 && !graphLoading && !graphError && (
+              {visibleDiffFiles.length === 0 && !graphPending && !graphError && (
                 <p className="rb-checked-hint">
                   No file diff was captured for this reference. Run the analysis
                   (or take the latest) to build the change graph, then reopen.

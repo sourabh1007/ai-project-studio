@@ -13,7 +13,6 @@ import {
   formatCredits,
   formatDateTime,
   formatTokens,
-  nanoAiuToAic,
 } from '../../lib/format.js';
 import { formatCount } from '../../lib/usage-chart.js';
 import { AiIcon, ClockIcon, McpIcon, UsageIcon, WorkspaceContextIcon } from '../../components/icons.js';
@@ -25,6 +24,8 @@ import { OperationInsights } from '../meta-operations/operation-insights.js';
 import { Kpi, UsageBarRow, UsageSection } from './usage-charts.js';
 import { PromptUsage, type PromptUsageTarget } from './prompt-usage.js';
 import { BrandedLoader, LoadingStatus } from '../../components/loading.js';
+import { ActivityAic, AicSplit } from './aic-breakdown.js';
+import { formatKnownAic, knownNanoAiu, unavailableCharges } from './aic-value.js';
 
 type Scope = 'workspace' | 'ide';
 
@@ -115,6 +116,7 @@ export function UsageView({ signal, promptTarget }: { signal: number; promptTarg
       {rollup ? (
         <>
           <Totals rollup={rollup} />
+          {state.workspace && state.ide && <AicSplit workspace={state.workspace} ide={state.ide} />}
           <PeriodBreakdown periods={rollup.periods} granularity={state.granularity} />
         </>
       ) : !state.error && (
@@ -151,6 +153,7 @@ export function UsageView({ signal, promptTarget }: { signal: number; promptTarg
         <><Insights title="Operation timing and model comparisons">{() => <OperationInsights scope={{
           from: `${state.window.from}T00:00:00.000Z`, to: `${state.window.to}T00:00:00.000Z`,
         }} signal={signal} />}</Insights>
+        <ActivityAic window={state.window} signal={signal} />
         <ActivityFeed records={state.activity?.records ?? []} /></>
       )}
 
@@ -164,7 +167,7 @@ const trendOf = (periods: UsagePeriod[], pick: (period: UsagePeriod) => number |
 function Totals({ rollup }: { rollup: UsageRollup }) {
   const t = rollup.totals;
   const trends = useMemo(() => ({
-    aic: trendOf(rollup.periods, (p) => p.nanoAiu),
+    aic: trendOf(rollup.periods, knownNanoAiu),
     credits: trendOf(rollup.periods, (p) => p.credits),
     sessions: trendOf(rollup.periods, (p) => p.sessions),
     input: trendOf(rollup.periods, (p) => p.inputTokens),
@@ -174,7 +177,9 @@ function Totals({ rollup }: { rollup: UsageRollup }) {
   const exact = (value: number | null) => formatTokens(Math.round(value!));
   return (
     <section className="dash-kpis usage-kpis" aria-label="Usage totals">
-      <Kpi value={t.nanoAiu} format={formatAic} label="AI credits (AIC)" accent="var(--accent)" trend={trends.aic} />
+      <Kpi value={knownNanoAiu(t)} format={(value) => formatKnownAic({ ...t, nanoAiu: t.nanoAiu === null ? null : value, knownNanoAiu: value ?? undefined })}
+        label="AI credits (AIC)" accent="var(--accent)" trend={trends.aic}
+        detail={unavailableCharges(t) > 0 ? `+ ${formatCount(unavailableCharges(t))} unreported` : undefined} />
       <Kpi value={t.credits} format={formatCredits} label="Vendor credits" accent="var(--chart-4)" trend={trends.credits} />
       {t.usdEstimate !== undefined && t.usdEstimate !== null && (
         <Kpi value={t.usdEstimate} format={(value) => `$${value!.toFixed(4)}`} label="USD estimate (not AIC)" accent="var(--chart-4)" />
@@ -194,7 +199,7 @@ function PeriodBreakdown({
   granularity: UsageGranularity;
 }) {
   const max = useMemo(
-    () => periods.reduce((m, p) => Math.max(m, p.nanoAiu ?? 0), 0),
+    () => periods.reduce((m, p) => Math.max(m, knownNanoAiu(p) ?? 0), 0),
     [periods],
   );
   if (periods.length === 0) {
@@ -212,8 +217,8 @@ function PeriodBreakdown({
     >
       <div className="usage-bars">
         {periods.map((p) => (
-          <UsageBarRow key={p.key} label={p.label} title={`${p.start} → ${p.end}`} value={p.nanoAiu} max={max}
-            display={<>{nanoAiuToAic(p.nanoAiu)?.toFixed(2) ?? 'Unavailable'} AIC</>}
+          <UsageBarRow key={p.key} label={p.label} title={`${p.start} → ${p.end}`} value={knownNanoAiu(p)} max={max}
+            display={<>{formatKnownAic(p)} AIC</>}
             sub={`${formatCount(p.sessions)} ${p.sessions === 1 ? 'session' : 'sessions'}`} />
         ))}
       </div>
@@ -239,7 +244,7 @@ function ModelTable({ rows }: { rows: ModelBreakdown[] }) {
             {rows.map((r) => (
               <tr key={r.model}>
                 <td title={r.model}>{r.model}</td>
-                <td className="dash-num">{formatAic(r.nanoAiu)}</td>
+                <td className="dash-num">{formatKnownAic(r)}</td>
                 <td className="dash-num">
                   {formatTokens(r.inputTokens + r.outputTokens + r.reasoningOutputTokens)}
                 </td>
@@ -254,7 +259,7 @@ function ModelTable({ rows }: { rows: ModelBreakdown[] }) {
 
 function ProviderTable({ rows }: { rows: ProviderBreakdown[] }) {
   const maxNanoAiu = useMemo(
-    () => rows.reduce((max, r) => Math.max(max, r.nanoAiu ?? 0), 0),
+    () => rows.reduce((max, r) => Math.max(max, knownNanoAiu(r) ?? 0), 0),
     [rows],
   );
   return (
@@ -265,7 +270,7 @@ function ProviderTable({ rows }: { rows: ProviderBreakdown[] }) {
         <>
           <div className="usage-bars usage-provider-graph">
             {rows.map((r) => (
-              <UsageBarRow key={r.provider} label={r.provider} value={r.nanoAiu} max={maxNanoAiu} display={formatAic(r.nanoAiu)} />
+              <UsageBarRow key={r.provider} label={r.provider} value={knownNanoAiu(r)} max={maxNanoAiu} display={formatKnownAic(r)} />
             ))}
           </div>
           <table className="usage-table">
@@ -280,7 +285,7 @@ function ProviderTable({ rows }: { rows: ProviderBreakdown[] }) {
               {rows.map((r) => (
                 <tr key={r.provider}>
                   <td>{r.provider}</td>
-                  <td className="dash-num">{formatAic(r.nanoAiu)}</td>
+                  <td className="dash-num">{formatKnownAic(r)}</td>
                   <td className="dash-num">{r.sessions}</td>
                 </tr>
               ))}

@@ -300,6 +300,10 @@ describe('immutable review runs', () => {
     expect((await service.configure!('f9', {})).run!.context).toMatchObject({ baseSha: 'live-base', targetBranch: 'main', warnings: [] });
     deps.currentRevisions = async () => ({ ...live, headSha: 'other' });
     await expect(service.configure!('f9', {})).rejects.toThrow('remote head');
+    deps.currentRevisions = async () => ({ ...live, headSha: 'other', active: false });
+    await expect(service.configure!('f9', {})).rejects.toThrow(/no longer active \(it was merged or closed\)/);
+    deps.currentRevisions = async () => ({ ...live, active: false });
+    expect((await service.configure!('f9', {})).run!.context).toMatchObject({ baseSha: 'live-base' });
     let reads = 0;
     deps.currentRevisions = async () => ({ ...live, baseSha: ++reads === 1 ? 'live-base' : 'moved' });
     await expect(service.configure!('f9', {})).rejects.toThrow('target changed');

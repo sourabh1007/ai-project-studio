@@ -188,16 +188,104 @@ export function nextRunLabel(
   if (deltaMs <= 0) {
     return 'due now';
   }
-  const seconds = Math.round(deltaMs / 1000);
+  const seconds = Math.ceil(deltaMs / 1000);
   if (seconds < 60) {
     return `in ${seconds}s`;
   }
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) {
-    return `in ${minutes}m`;
+  if (seconds < 3600) {
+    const minutes = Math.floor(seconds / 60);
+    const rest = seconds % 60;
+    return rest === 0 ? `in ${minutes}m` : `in ${minutes}m ${rest}s`;
   }
-  const hours = Math.round(minutes / 60);
-  return `in ${hours}h`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return minutes === 0 ? `in ${hours}h` : `in ${hours}h ${minutes}m`;
+}
+
+/** Whether an active monitor's scheduled check time has already passed. */
+export function isOverdue(automation: Automation, nowMs: number): boolean {
+  if (automation.status !== 'active' || !automation.nextRunAt) {
+    return false;
+  }
+  const nextMs = Date.parse(automation.nextRunAt);
+  return !Number.isNaN(nextMs) && nextMs <= nowMs;
+}
+
+/**
+ * The in-flight run phase of an active monitor, derived from the progress line
+ * the scheduler stamps while it queues, checks and acts; null when idle.
+ */
+export function inFlightPhase(
+  automation: Automation,
+): 'queued' | 'checking' | 'acting' | null {
+  if (automation.status !== 'active') {
+    return null;
+  }
+  switch (automation.progress) {
+    case 'Queued to check':
+    case 'Queued to run now':
+      return 'queued';
+    case 'Checking now':
+      return 'checking';
+    case 'Running action':
+      return 'acting';
+    default:
+      return null;
+  }
+}
+
+/** A short label for an in-flight phase, shown in place of the countdown. */
+export function inFlightLabel(phase: 'queued' | 'checking' | 'acting'): string {
+  switch (phase) {
+    case 'queued':
+      return 'Queued…';
+    case 'checking':
+      return 'Checking…';
+    case 'acting':
+      return 'Running action…';
+  }
+}
+
+/**
+ * The last `lines` non-empty lines of a run's captured output for a compact
+ * card preview, or null when nothing was captured.
+ */
+export function outputPreview(
+  output: string | null | undefined,
+  lines = 3,
+): string | null {
+  if (!output) {
+    return null;
+  }
+  const kept = output
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== '');
+  return kept.length === 0 ? null : kept.slice(-lines).join('\n');
+}
+
+/** The newest run that captured check output (runs arrive newest first). */
+export function latestOutputRun(
+  runs: readonly AutomationRun[] | null,
+): AutomationRun | null {
+  return runs?.find((run) => Boolean(run.output)) ?? null;
+}
+
+/** How long a finished run took (dispatch → end), e.g. `1.2s` or `2m`. */
+export function runDurationLabel(run: AutomationRun): string | null {
+  if (!run.endedAt) {
+    return null;
+  }
+  const start = Date.parse(run.dispatchedAt ?? run.startedAt);
+  const end = Date.parse(run.endedAt);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) {
+    return null;
+  }
+  const ms = end - start;
+  if (ms < 10_000) {
+    return `${(ms / 1000).toFixed(1)}s`;
+  }
+  return formatDuration(ms);
 }
 
 /** A run-count label, respecting an optional cap. */
@@ -410,8 +498,9 @@ export function runSummary(run: AutomationRun): string {
   if (run.phase === 'uncertain') {
     return run.detail ?? 'Outcome uncertain';
   }
-  if (run.report) {
-    return run.detail ?? 'Report generated';
+  if (run.triggered || run.report) {
+    const detail = run.detail ?? (run.report ? 'Report generated' : null);
+    return detail ? `Condition met → ${detail}` : 'Condition met';
   }
   if (run.detail?.startsWith('Check failed:')) {
     return describeCheckFailure(run.detail);
@@ -420,8 +509,8 @@ export function runSummary(run: AutomationRun): string {
     return 'Check answered no; no action was run.';
   }
   if (run.detail?.startsWith('Checked:')) {
-    return run.detail;
+    // Rows persisted before the "Condition not met · <signal>" wording.
+    return `Condition not met · ${run.detail.slice('Checked:'.length).trim()}`;
   }
-  const outcome = run.triggered ? 'Triggered' : 'Checked';
-  return run.detail ? `${outcome} · ${run.detail}` : outcome;
+  return run.detail ?? 'Condition not met';
 }

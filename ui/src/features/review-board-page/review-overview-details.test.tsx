@@ -349,29 +349,10 @@ describe('ReviewOverview for run-backed boards', () => {
 });
 
 describe('ReviewOverview explanations', () => {
-  it('flags a solution that only repeats the problem and links business findings', () => {
-    const onEvidence = vi.fn();
-    const target = finding({ id: 'x1', title: 'Linked finding' });
-    const value = baseBoard({
-      problem: 'Retries charge twice.', solution: 'Retries charge twice.\n\nMore detail.',
-      perspectives: [{ id: 'security', name: 'Security', findings: [target] }] as unknown as ReviewBoard['perspectives'],
-      businessMatrix: [{ requirement: { id: 'r', text: 'Rule', source: 's', fingerprint: 'f', priority: 1 }, assessment: 'violated',
-        explanation: '', evidence: [{ source: 'src/a.ts', reason: 'why', confidence: 1, direct: true }], findingIds: ['missing', 'x1'] }] as unknown as ReviewBoard['businessMatrix'],
-    });
-    const view = renderOverview(value, { onEvidence });
+  it('flags a solution that only repeats the problem', () => {
+    renderOverview(baseBoard({ problem: 'Retries charge twice.', solution: 'Retries charge twice.\n\nMore detail.' }));
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
     expect(within(dialog()).getByText('This review did not capture a distinct explanation of the implemented fix.')).toBeInTheDocument();
-    fireEvent.click(within(dialog()).getByRole('button', { name: 'Inspect finding missing' }));
-    fireEvent.click(within(dialog()).getByRole('button', { name: 'src/a.ts' }));
-    expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ source: 'src/a.ts' }));
-
-    view.rerender(<ReviewOverview {...view.props} onEvidence={undefined} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
-    fireEvent.click(within(dialog()).getByRole('button', { name: 'src/a.ts' }));
-    expect(view.onReviewDetails).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
-    fireEvent.click(within(dialog()).getByRole('button', { name: 'Inspect finding x1' }));
-    expect(within(dialog()).getByRole('heading', { name: 'Linked finding' })).toBeInTheDocument();
   });
 
   it('explains missing problems and skipped walkthroughs while analysis runs', () => {
@@ -380,7 +361,7 @@ describe('ReviewOverview explanations', () => {
     }), { running: true });
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
     expect(within(dialog()).getByText('The problem has not been explained yet.')).toBeInTheDocument();
-    expect(within(dialog()).getAllByText('The scenario example is still being analysed.')).toHaveLength(2);
+    expect(within(dialog()).getAllByText('Diagrams appear here when the problem and solution check finishes.')).toHaveLength(2);
     expect(within(dialog()).queryByText('ignored')).not.toBeInTheDocument();
   });
 
@@ -390,8 +371,8 @@ describe('ReviewOverview explanations', () => {
       analyses: { 'problem-solution': { rationale: [{ label: 'Problem example', detail: 'Retries charge twice.' }] } } as unknown as ReviewBoard['analyses'],
     }));
     fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
-    expect(within(dialog()).getAllByText('No scenario example was recorded for this saved review.')).toHaveLength(2);
-    expect(within(dialog()).getByLabelText('Before and after review diagram')).toHaveTextContent('AFTER: the described change');
+    expect(within(dialog()).getAllByText('Retries charge twice.')).toHaveLength(1);
+    expect(within(dialog()).queryByRole('heading', { name: 'Example' })).not.toBeInTheDocument();
   });
 
   it('lists structured captured files and their gaps in the solution view', () => {

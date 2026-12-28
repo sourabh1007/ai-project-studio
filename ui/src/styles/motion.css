@@ -370,6 +370,69 @@ details > summary ~ * {
   box-shadow: var(--focus-ring);
 }
 
+/* Every button-like control: a pointer on hover, a faint tint so it reads as
+   clickable, a size-aware press (lib/press-feedback.ts sets --press-scale so
+   wide rows and small icons both move ~2px) and a ripple from the press point.
+   Zero-specificity :where() keeps any feature's own styling in charge. */
+:where(button, [role='button'], summary, a.btn):where(:not(:disabled):not([aria-disabled='true'])) {
+  cursor: pointer;
+}
+
+:where(button, [role='button'], summary):where(:not(:disabled):not([aria-disabled='true'])):hover {
+  box-shadow: inset 0 0 0 999px color-mix(in srgb, currentColor 6%, transparent);
+}
+
+:where(button, [role='button'], summary):where(:not(:disabled):not([aria-disabled='true'])):active {
+  transform: scale(var(--press-scale, 0.98));
+}
+
+:where(button:disabled, [role='button'][aria-disabled='true']) {
+  cursor: not-allowed;
+  opacity: 0.5;
+  filter: saturate(0.4);
+}
+
+.btn:not(:disabled):active,
+.ghost-button:not(:disabled):active,
+.primary-button:not(:disabled):active,
+.tree-action:not(:disabled):active,
+.icon-button:not(:disabled):active {
+  transform: scale(var(--press-scale, 0.97));
+}
+
+.press-ripple {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.press-ripple::after {
+  content: '';
+  position: absolute;
+  left: var(--press-x, 50%);
+  top: var(--press-y, 50%);
+  width: var(--press-size, 0px);
+  height: var(--press-size, 0px);
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0);
+  animation: press-ripple var(--motion-press-ripple) var(--ease-enter) forwards;
+}
+
+@keyframes press-ripple {
+  0% {
+    opacity: 0.2;
+    transform: translate(-50%, -50%) scale(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
 .btn-primary:hover:not(:disabled) {
   border-color: transparent;
   background: color-mix(in srgb, var(--accent) 88%, white);
@@ -899,4 +962,51 @@ textarea.input:focus {
 
 .notif-item-dismiss {
   transition: opacity var(--motion-hover) var(--ease-standard);
+}
+/* -- Monitors ------------------------------------------------------------ */
+
+/* The "Checking…" dot breathes while a monitor's check is due or running;
+   the global reduced-motion rules leave it as a steady dot. */
+.automation-checking-dot {
+  animation: automation-checking 1.2s var(--ease-standard) infinite;
+}
+
+@keyframes automation-checking {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+/* ── Running primary action ───────────────────────────────────────────── */
+
+/* A review in progress keeps the primary button legible (not the dimmed
+   disabled look), shows a contrast spinner and sweeps a soft shimmer across
+   it. The global reduced-motion rules stop both animations. */
+.rb-act-primary.is-running:disabled {
+  position: relative;
+  overflow: hidden;
+  opacity: 1;
+  filter: none;
+  cursor: progress;
+  background: color-mix(in srgb, var(--accent) 82%, var(--surface));
+}
+
+.rb-act-primary.is-running .spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-color: color-mix(in srgb, var(--accent-contrast) 30%, transparent);
+  border-top-color: var(--accent-contrast);
+}
+
+.rb-act-primary.is-running::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--accent-contrast) 22%, transparent) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: rb-act-shimmer 1.6s var(--ease-standard, ease-in-out) infinite;
+  pointer-events: none;
+}
+
+@keyframes rb-act-shimmer {
+  to { transform: translateX(100%); }
 }

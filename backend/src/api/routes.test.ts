@@ -340,6 +340,7 @@ describe('createApiRoutes', () => {
       'get /usage/sessions',
       'get /usage/rollup',
       'get /usage/ide/rollup',
+      'get /usage/ide/operations',
       'get /usage/ide/activity',
       'get /features/:featureId/usage/rollup',
       'get /usage/plan',

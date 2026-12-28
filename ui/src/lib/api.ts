@@ -48,6 +48,7 @@ import type {
   GithubAccount,
   IdeUsage,
   IdeActivityFeed,
+  ActivityUsage,
   UsageGranularity,
   UsageRollup,
   SkillUsageSnapshot,
@@ -1361,6 +1362,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
     getIdeUsageRollup: (granularity: UsageGranularity, window?: { from: string; to: string }) =>
       request<UsageRollup>(`/usage/ide/rollup?granularity=${granularity}${window ? `&${new URLSearchParams(window)}` : ''}`),
     getIdeActivity: () => request<IdeActivityFeed>('/usage/ide/activity'),
+    getIdeOperationUsage: (window: { from: string; to: string }) =>
+      request<{ activities: ActivityUsage[] }>(`/usage/ide/operations?${new URLSearchParams(window)}`),
     getSkillUsage: (scope: 'feature' | 'internal', window?: { from: string; to: string }) =>
       request<SkillUsageSnapshot>(`/usage/skills?scope=${scope}${window ? `&${new URLSearchParams(window)}` : ''}`),
     getFeatureSkillUsage: (featureId: string, window?: { from: string; to: string }) =>

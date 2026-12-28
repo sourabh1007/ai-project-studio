@@ -24,9 +24,17 @@ tokens. Separately labelled USD estimates are not AIC.
 - Tabs: **Workspace** (your development work) and **IDE metasessions** (the
   app's own AI work).
 - Time frame: **Day / Week / Month / Year** (UTC periods).
+- **AIC: you vs background** (both tabs) splits AIC between user-invoked
+  workspace sessions and background IDE metasessions: an overall split meter
+  with percentages plus a stacked bar per period.
 - Sections include **By period**, **By model**, **By provider**, **MCP
   servers**, prompt usage, skill telemetry, an activity calendar, and (IDE scope)
-  recent metasession captures and operation timing.
+  **AIC by activity**, recent metasession captures and operation timing.
+- **AIC by activity** groups background operations by what they were for
+  (Review board, summaries, Task Tracker, agents…), with run counts, tokens and
+  expandable per-step AIC (`GET /api/usage/ide/operations?from=&to=`).
+- When some charges are unreported, AIC shows the known amount as a lower bound
+  (`2.40+`) with the number of unreported charges, instead of hiding the total.
 - KPI cards count up to compact values (for example `671.1M`; hover for the
   exact figure) with a per-period sparkline. Prompt usage shows summary tiles,
   a per-day activity column chart and smooth request charts with hover
@@ -58,6 +66,10 @@ Every AI call is either:
 - a **user session** — your interactive development work, or
 - an **IDE metasession** — work the app runs for you: summaries, Task Tracker AI and
   tracking, repository analysis, PR reviews, agents and AI monitors.
+
+Warm (pooled ACP) metasessions bill from the CLI's `session.usage_record`
+events in `~/.copilot/session-state/<id>/events.jsonl` when the CLI session
+store hasn't flushed them yet, so live warm work still gets AIC.
 
 Metasession usage is itemized per operation and reported as **IDE AI**,
 separate from feature development cost. Agent and automation usage is also

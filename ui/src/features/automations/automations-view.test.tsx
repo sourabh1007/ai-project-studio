@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import type { ApiClient } from '../../lib/api.js';
@@ -264,15 +264,50 @@ describe('AutomationsView', () => {
     renderView(api);
     await screen.findByText('Watch CI');
     fireEvent.click(screen.getByRole('button', { name: /pause/i }));
+    await waitFor(() => expect(api.pauseAutomation).toHaveBeenCalledWith('a1'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /run now/i })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: /run now/i }));
+    await waitFor(() => expect(api.runAutomation).toHaveBeenCalledWith('a1', undefined));
+    await waitFor(() => expect(screen.getByRole('button', { name: /stop/i })).toBeEnabled());
+
     fireEvent.click(screen.getByRole('button', { name: /stop/i }));
-    fireEvent.click(screen.getByRole('button', { name: /delete/i }));
-    await waitFor(() => {
-      expect(api.pauseAutomation).toHaveBeenCalledWith('a1');
-      expect(api.runAutomation).toHaveBeenCalledWith('a1', undefined);
-      expect(api.cancelAutomation).toHaveBeenCalledWith('a1');
-      expect(api.deleteAutomation).toHaveBeenCalledWith('a1');
+    let dialog = await screen.findByRole('dialog', { name: 'Stop this monitor?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.cancelAutomation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /stop/i }));
+    dialog = await screen.findByRole('dialog', { name: 'Stop this monitor?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop monitor' }));
+    await waitFor(() => expect(api.cancelAutomation).toHaveBeenCalledWith('a1'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /delete watch ci/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /delete watch ci/i }));
+    dialog = await screen.findByRole('dialog', { name: 'Delete this monitor?' });
+    expect(within(dialog).getByText(/run history will be removed/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(api.deleteAutomation).toHaveBeenCalledWith('a1'));
+  });
+
+  it('disables every card action while one is in flight', async () => {
+    let finishPause!: () => void;
+    const api = client([automation({ status: 'active' })], {
+      pauseAutomation: vi.fn(() => new Promise<Automation>((resolve) => { finishPause = () => resolve(automation()); })),
     });
+    renderView(api);
+    await screen.findByText('Watch CI');
+    fireEvent.click(screen.getByRole('button', { name: /pause/i }));
+    const pausing = await screen.findByRole('button', { name: /pausing/i });
+    expect(pausing).toBeDisabled();
+    for (const name of [/run now/i, /stop/i, /delete watch ci/i]) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('title', 'Wait for the current action on this monitor to finish.');
+    }
+    expect(screen.getByLabelText(/Poll frequency/i)).toBeDisabled();
+    expect(screen.getByRole('button', { name: /logs/i })).toBeEnabled();
+    finishPause();
+    await waitFor(() => expect(screen.getByRole('button', { name: /run now/i })).toBeEnabled());
   });
 
   it('resumes a paused monitor', async () => {
@@ -357,7 +392,7 @@ describe('AutomationsView', () => {
     renderView(api);
     await screen.findByText('Watch CI');
     fireEvent.click(screen.getByRole('button', { name: /logs/i }));
-    expect(await screen.findByText(/Triggered · went green/)).toBeInTheDocument();
+    expect(await screen.findByText(/Condition met → went green/)).toBeInTheDocument();
     expect(api.getAutomation).toHaveBeenCalledWith('a1');
     expect(screen.getByText('Action completed')).toBeInTheDocument();
   });
@@ -412,7 +447,7 @@ describe('AutomationsView', () => {
       subagents: [],
     });
 
-    expect(await screen.findByText(/Triggered · went green/)).toBeInTheDocument();
+    expect(await screen.findByText(/Condition met → went green/)).toBeInTheDocument();
   });
 
   it('renders queued and uncertain run phases truthfully in the logs', async () => {
@@ -501,7 +536,7 @@ describe('AutomationsView', () => {
     expect(await screen.findByText('Running action')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^logs$/i }));
     fireEvent.click(screen.getByRole('button', { name: /logs/i }));
-    expect(await screen.findByText(/Triggered · went green/)).toBeInTheDocument();
+    expect(await screen.findByText(/Condition met → went green/)).toBeInTheDocument();
     expect(getAutomation).toHaveBeenCalledTimes(3);
   });
 
@@ -587,7 +622,10 @@ describe('AutomationsView', () => {
     renderView(api);
     await screen.findByText('Watch CI');
     fireEvent.click(screen.getByRole('button', { name: /delete watch ci/i }));
-    expect(await screen.findByText('delete boom')).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Delete this monitor?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(await within(dialog).findByText('delete boom')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Delete this monitor?' })).toBeInTheDocument();
   });
 
   it('renders a failure message when a monitor failed without uncertainty', async () => {
@@ -963,5 +1001,86 @@ describe('AutomationsView', () => {
     fireEvent(details, new Event('toggle'));
     expect(await screen.findByRole('region', { name: 'Automation occurrences' })).toBeInTheDocument();
     expect(screen.getByText('Loading logs…')).toBeInTheDocument();
+  });
+
+  it('ticks the countdown, shows Checking… once due, and silently refreshes while overdue', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const api = client([automation({ nextRunAt: '2026-01-01T00:00:06.000Z' })]);
+      renderView(api);
+      await screen.findByText('Watch CI');
+      expect(screen.getByText(/Next check in 6s/)).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(1_000); });
+      expect(screen.getByText(/Next check in 5s/)).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(4_000); });
+      expect(screen.getByText(/Next check in 1s/)).toBeInTheDocument();
+      expect(api.listAutomations).toHaveBeenCalledTimes(1);
+      await act(async () => { vi.advanceTimersByTime(1_000); });
+      expect(document.querySelector('.automation-checking')).toHaveTextContent('Checking…');
+      expect(api.listAutomations).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('button', { name: /^Refresh$/ })).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(1_000); });
+      expect(api.listAutomations).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('labels and disables Run now while a check is in flight', async () => {
+    const api = client([automation({ progress: 'Checking now', nextRunAt: '2020-01-01T00:00:00.000Z' })]);
+    renderView(api);
+    await screen.findByText('Watch CI');
+    const runNow = screen.getByRole('button', { name: /Checking…/ });
+    expect(runNow).toBeDisabled();
+    expect(runNow).toHaveAttribute('title', 'A check is already in progress; its result will appear here.');
+    expect(screen.getByRole('button', { name: /pause/i })).toBeEnabled();
+  });
+
+  it('previews the latest output on the card and shows full output in the logs', async () => {
+    const api = client([automation({ lastCheckedAt: '2024-01-01T00:00:01.000Z' })], {
+      getAutomation: vi.fn().mockResolvedValue({
+        automation: automation(),
+        runs: [
+          run({ triggered: false, detail: 'Condition not met · exit 0', output: 'one\ntwo\n\nthree\nfour\n' }),
+          run({ id: 'r0', triggered: false, detail: 'Condition not met · exit 1', output: null }),
+          run({ id: 'r-1', phase: 'checking', status: 'skipped', endedAt: null, output: null }),
+        ],
+        subagents: [],
+      }),
+    });
+    const { container } = renderView(api);
+    expect(await screen.findByText('Last output')).toBeInTheDocument();
+    expect(container.querySelector('.automation-output-text')?.textContent).toBe('two\nthree\nfour');
+
+    fireEvent.click(screen.getByRole('button', { name: 'View output' }));
+    expect(screen.queryByText('Last output')).toBeNull();
+    expect(screen.getByRole('button', { name: /logs/i })).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByText('Condition not met · exit 0')).toBeInTheDocument();
+    const outputs = container.querySelectorAll('.automation-run-output-details');
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0]).toHaveAttribute('open');
+    expect(outputs[0].querySelector('pre')?.textContent).toBe('one\ntwo\n\nthree\nfour\n');
+    expect(screen.getAllByText('No output captured')).toHaveLength(1);
+    expect(screen.getAllByText(/· 1\.0s/).length).toBe(2);
+  });
+
+  it('creates a monitor from a template via the header and the empty state', async () => {
+    const created = automation({ id: 'new', name: 'Build passes' });
+    const api = client([], { createAutomation: vi.fn().mockResolvedValue(created) });
+    renderView(api);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create from a template' }));
+    let dialog = await screen.findByRole('dialog', { name: 'New monitor' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: /New monitor/ }));
+    dialog = await screen.findByRole('dialog', { name: 'New monitor' });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Command succeeds/ }));
+    fireEvent.change(within(dialog).getByLabelText('Command'), { target: { value: 'npm test' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create monitor' }));
+    await waitFor(() => expect(api.createAutomation).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(api.listAutomations).toHaveBeenCalledTimes(2));
   });
 });

@@ -150,6 +150,24 @@ describe('usage-rollup-controller', () => {
     expect(calls).toContain('ide:month');
   });
 
+  it('serves background AIC folded by activity within a validated window', async () => {
+    const windows: unknown[] = [];
+    const routes = createUsageRollupRoutes({
+      rollups: {} as UsageRollupService, metaUsage: { listRecent: () => [] }, activityLimit: 25,
+      microsoftSignedIn: () => true,
+      operations: { ideOperations: (window) => { windows.push(window); return [
+        { purpose: 'review', label: 'Review board · lens', agentId: null, operations: 2, billed: 1, nanoAiu: 7, inputTokens: 1, outputTokens: 2 },
+      ]; } },
+    });
+    const handler = pick(routes, 'get', '/usage/ide/operations');
+    const res = await handler(req({ query: { from: '2026-01-01', to: '2026-02-01' } }));
+    expect(res).toMatchObject({ status: 200, body: { activities: [{ activity: 'Review board', unavailable: 1, nanoAiu: 7 }] } });
+    expect(windows).toEqual([{ from: '2026-01-01', to: '2026-02-01' }]);
+    expect(await handler(req({ query: { from: 'bad' } }))).toMatchObject({ status: 400 });
+    expect(await pick(makeDeps().routes, 'get', '/usage/ide/operations')(req({ query: { from: '2026-01-01', to: '2026-02-01' } })))
+      .toMatchObject({ status: 503 });
+  });
+
   it('serves the IDE activity feed bounded by the configured limit', async () => {
     const { routes, calls, record } = makeDeps();
     const res = await pick(routes, 'get', '/usage/ide/activity')(req());

@@ -202,6 +202,8 @@ export interface AutomationRun {
   acknowledgedSnapshotRunIds?: string[] | null;
   /** Run id that durably reconciled this uncertain attempt, when known. */
   resolvedByRunId?: string | null;
+  /** Tail of the check's captured output (stdout+stderr, HTTP body, AI reply or CI status), at most 8000 chars. */
+  output?: string | null;
 }
 
 export interface AutomationUncertainty {

@@ -44,6 +44,12 @@ function renderSection(api: ApiClient, embedded = false) {
   return render(<ApiProvider value={api}><MetasessionPoolsSection embedded={embedded} /></ApiProvider>);
 }
 
+async function openAdvanced() {
+  const advanced = (await screen.findByText(/^Advanced:/)).closest('details')!;
+  advanced.open = true;
+  fireEvent(advanced, new Event('toggle'));
+}
+
 describe('Metasession details and controls', () => {
   it('recycles idle sessions, stops busy turns and reports failures', async () => {
     const busy = session('s2', {
@@ -57,7 +63,7 @@ describe('Metasession details and controls', () => {
       stopMetaSession: vi.fn().mockRejectedValue(new Error('Stop refused')),
     });
     renderSection(api);
-    fireEvent.click(await screen.findByLabelText('Metasession s1: Idle, 0 turns. View details'));
+    fireEvent.click(await screen.findByLabelText(/^Metasession s1: Idle, 0 turns,/));
     let dialog = within(screen.getByRole('dialog', { name: 'Metasession s1' }));
     expect(dialog.getByText('Never leased yet')).toBeInTheDocument();
     expect(dialog.getByText(/No turns served yet/)).toBeInTheDocument();
@@ -73,7 +79,7 @@ describe('Metasession details and controls', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    fireEvent.click(screen.getByLabelText('Metasession s2: Busy, 1 turns. View details'));
+    fireEvent.click(screen.getByLabelText(/^Metasession s2: Busy, 1 turns,/));
     dialog = within(screen.getByRole('dialog', { name: 'Metasession s2' }));
     expect(dialog.getByText(/Waiting for the assistant to respond/)).toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Recycle session' })).toHaveAttribute('title', 'Replace this session after its current turn');
@@ -98,7 +104,7 @@ describe('Metasession details and controls', () => {
         activity: ['read_file src/a.ts', 'grep TODO'], startedAt: 0 },
     });
     renderSection(makeApi({ getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: pool({ idle: 1, busy: 1, sessions: [session('s1'), busy] }) }) }));
-    fireEvent.click(await screen.findByLabelText('Metasession s2: Busy, 1 turns. View details'));
+    fireEvent.click(await screen.findByLabelText(/^Metasession s2: Busy, 1 turns,/));
     const console = within(screen.getByRole('region', { name: 'Metasession console' }));
     expect(console.getByText('Review lens · Security')).toBeInTheDocument();
     expect(console.getByText('Prompt sent (16 chars)')).toBeInTheDocument();
@@ -117,7 +123,7 @@ describe('Metasession details and controls', () => {
         response: 'Found 2 issues', responseChars: 50_000, startedAt: 0 },
     });
     renderSection(makeApi({ getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: pool({ idle: 1, busy: 1, sessions: [session('s1'), busy] }) }) }));
-    fireEvent.click(await screen.findByLabelText('Metasession s2: Busy, 1 turns. View details'));
+    fireEvent.click(await screen.findByLabelText(/^Metasession s2: Busy, 1 turns,/));
     const console = within(screen.getByRole('region', { name: 'Metasession console' }));
     expect(console.getByText(`Prompt sent (${(30_000).toLocaleString()} chars)`)).toBeInTheDocument();
     expect(console.getByText('Showing the first 16 characters.')).toBeInTheDocument();
@@ -133,7 +139,7 @@ describe('Metasession details and controls', () => {
         .mockRejectedValueOnce('raw failure'),
     });
     renderSection(api);
-    fireEvent.click(await screen.findByLabelText('Metasession s1: Idle, 0 turns. View details'));
+    fireEvent.click(await screen.findByLabelText(/^Metasession s1: Idle, 0 turns,/));
     const console = within(screen.getByRole('region', { name: 'Metasession console' }));
     expect(console.getByText(/No command running/)).toBeInTheDocument();
     expect(console.getByRole('status')).toHaveTextContent('Idle · ready for a prompt');
@@ -177,7 +183,7 @@ describe('Metasession details and controls', () => {
 
   it('says when a session is being replaced instead of offering controls', async () => {
     renderSection(makeApi({ getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: pool({ sessions: [session('s1', { retiring: true }), session('s2')] }) }) }));
-    fireEvent.click(await screen.findByLabelText('Metasession s1: Idle, 0 turns. View details'));
+    fireEvent.click(await screen.findByLabelText(/^Metasession s1: Idle, 0 turns,/));
     const dialog = within(screen.getByRole('dialog', { name: 'Metasession s1' }));
     expect(dialog.getByText('Being replaced — a fresh session takes its place.')).toBeInTheDocument();
     expect(dialog.queryByRole('button', { name: 'Recycle session' })).toBeNull();
@@ -193,21 +199,26 @@ describe('Metasession pool sizing', () => {
         bootFailure: { sessionId: 's9', message: 'Timed out', at: 0, consecutive: 1, retryInMs: 500 },
       }) }),
     }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('s9 could not start: Timed out. Retrying in 1s');
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    expect(screen.getByDisplayValue('1')).toBeInTheDocument();
-    expect(document.querySelector('.metapool-live-applied')).not.toBeNull();
-    expect(document.querySelector('.metapool-target.is-pulse')).not.toBeNull();
-    expect(screen.getByText(/Pool will shrink by/)).toBeInTheDocument();
-    expect(screen.getByTitle('s3 · Idle · 0 served · retires on save')).toHaveClass('metasession-chip-surplus');
-    await waitFor(() => expect(document.querySelector('.metapool-live-applied')).toBeNull(), { timeout: 2000 });
+    expect(await screen.findByRole('alert')).toHaveTextContent('s9 failed to startTimed out · retry in 1s');
+    fireEvent.click(screen.getByRole('button', { name: 'Use suggested size 1' }));
+    expect(screen.getByRole('status', { name: 'Agent sessions target' })).toHaveTextContent('1');
+    expect(document.querySelector('.mf-delta-shrink')).toHaveTextContent('-2');
+    expect(document.querySelectorAll('.mf-slot.is-surplus')).toHaveLength(2);
+    const surplus = screen.getByLabelText(/^Metasession s3: .*, retires on save\. View details$/);
+    expect(surplus).toHaveClass('is-surplus');
+    fireEvent.focus(surplus);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Above the new target: retires when you save.');
+    fireEvent.blur(surplus);
+    const shrink = document.querySelector<HTMLElement>('.mf-delta-shrink')!;
+    fireEvent.focus(shrink);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('2 sessions will retire when you save.');
   });
 
   it('shows the pool growing toward a saved size', async () => {
     renderSection(makeApi({
       getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: pool({ idle: 1, sessions: [session('s1'), session('s2', { state: 'warming' })] }) }),
     }));
-    expect(await screen.findByText(/Metasessions increasing to/)).toBeInTheDocument();
+    expect(await screen.findByRole('status', { name: 'Starting sessions up to 2' })).toBeInTheDocument();
   });
 
   it('shows the pool shrinking and animates a retired session out', async () => {
@@ -218,24 +229,10 @@ describe('Metasession pool sizing', () => {
       getConfig: vi.fn().mockResolvedValue({ current: { meta: { warmPool: { enabled: true, size: 1 } } } }),
       getMetaPools,
     }));
-    expect(await screen.findByText(/Metasessions decreasing to/)).toBeInTheDocument();
-    await waitFor(() => expect(document.querySelector('.metasession-chip-exit')).not.toBeNull(), { timeout: 3000 });
-    fireEvent.click(document.querySelector('.metasession-chip-exit')!);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    await waitFor(() => expect(document.querySelector('.metasession-chip-exit')).toBeNull(), { timeout: 2000 });
-  });
-
-  it('cancels a pending exit animation when the section closes', async () => {
-    const getMetaPools = vi.fn()
-      .mockResolvedValueOnce({ enabled: true, pool: pool({ size: 1, live: 2 }) })
-      .mockResolvedValue({ enabled: true, pool: pool({ size: 1, live: 1, idle: 1, sessions: [session('s1')] }) });
-    const view = renderSection(makeApi({
-      getConfig: vi.fn().mockResolvedValue({ current: { meta: { warmPool: { enabled: true, size: 1 } } } }),
-      getMetaPools,
-    }));
-    await waitFor(() => expect(document.querySelector('.metasession-chip-exit')).not.toBeNull(), { timeout: 3000 });
-    view.unmount();
-    expect(document.querySelector('.metasession-chip-exit')).toBeNull();
+    expect(await screen.findByRole('status', { name: 'Retiring sessions down to 1' })).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.mf-slot.is-exit')).not.toBeNull(), { timeout: 3000 });
+    expect(document.querySelector('.mf-slot.is-exit')).toBeDisabled();
+    await waitFor(() => expect(document.querySelector('.mf-slot.is-exit')).toBeNull(), { timeout: 2000 });
   });
 });
 describe('On-demand and stopped metasessions', () => {
@@ -244,12 +241,13 @@ describe('On-demand and stopped metasessions', () => {
     purpose: null, featureId: null, featureName: null, projectName: null, operationId: null, provider: null, model: null,
   };
 
-  it.each([['starting', 'Starting…'], ['failed', 'Startup failed']] as const)('labels a %s pool', async (state, label) => {
+  it('shows a failed CLI start as a broken flow', async () => {
     renderSection(makeApi({
-      getMetaPools: vi.fn().mockResolvedValue({ enabled: false, availability: { state, providerId: 'copilot', message: 'Pool message.' } }),
+      getMetaPools: vi.fn().mockResolvedValue({ enabled: false, availability: { state: 'failed', providerId: 'copilot', message: 'Pool message.' } }),
       getActiveSessions: vi.fn().mockResolvedValue({ sampledAt: 0, pollMs: 60000, entries: [] }),
     }));
-    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('CLI failed to startPool message.');
+    expect(screen.getByRole('group', { name: 'Copilot: failing' })).toBeInTheDocument();
   });
 
   it('shows unreported live details, retries failed debug reads and notices finished sessions', async () => {
@@ -265,7 +263,7 @@ describe('On-demand and stopped metasessions', () => {
       getActiveSessions, getActiveSessionDebug,
     }));
     const chip = await screen.findByLabelText('Metasession Summarize: running. View live details');
-    expect(chip).toHaveClass('metasession-chip-busy');
+    expect(chip).toHaveClass('mf-slot-busy');
     expect(chip).toHaveAttribute('title', 'meta:x · unknown provider · Summarize · running');
     fireEvent.click(chip);
     const dialog = within(screen.getByRole('dialog', { name: 'IDE metasession · Summarize' }));
@@ -309,6 +307,7 @@ describe('Metasession model picker', () => {
       updateMetaSettings,
     });
     renderSection(api);
+    await openAdvanced();
     const model = await screen.findByRole('combobox', { name: 'Model' });
     await waitFor(() => expect(model).toHaveValue('gpt-x'));
     expect(screen.getByRole('option', { name: 'GPT X · 2x · high · unavailable' })).toBeInTheDocument();
@@ -338,6 +337,7 @@ describe('Metasession model picker', () => {
     const getMetaSettings = vi.fn().mockRejectedValueOnce(new Error('busy'))
       .mockResolvedValue({ providerId: 'copilot', model: 'auto', warmPoolEnabled: false });
     renderSection(makeApi({ getMetaSettings }));
+    await openAdvanced();
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: 'Apply model' })).toBeDisabled();
     cleanup();
@@ -349,6 +349,7 @@ describe('Metasession model picker', () => {
       getMetaModels: vi.fn(() => new Promise((resolve) => { models = resolve; })),
     });
     const view = renderSection(late);
+    await openAdvanced();
     await waitFor(() => expect(late.getMetaModels).toHaveBeenCalled());
     view.unmount();
     await act(async () => {
@@ -361,7 +362,15 @@ describe('Metasession model picker', () => {
 describe('Metasession pools section states', () => {
   it('reports failed configuration and pool reads, including reasonless failures', async () => {
     renderSection(makeApi({ getConfig: vi.fn().mockRejectedValue(new Error('config offline')), getMetaPools: vi.fn().mockRejectedValue(null) }));
-    await waitFor(() => expect(screen.getAllByRole('alert').length).toBeGreaterThanOrEqual(2));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: /: failing$/ })).toBeNull();
+    cleanup();
+    const getMetaPools = vi.fn().mockRejectedValueOnce(null).mockResolvedValue({ enabled: true, pool: pool() });
+    renderSection(makeApi({ getMetaPools }));
+    const fault = (await screen.findByText('Live status unavailable')).closest('li')!;
+    expect(fault).toHaveAttribute('role', 'alert');
+    fireEvent.click(within(fault).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByText('Live status unavailable')).toBeNull());
   });
 
   it.each([new Error('Config locked'), 'disk full'])('reports a failed save (%s)', async (failure) => {
@@ -370,26 +379,20 @@ describe('Metasession pools section states', () => {
     expect(await screen.findByText(String(failure instanceof Error ? failure.message : failure))).toBeInTheDocument();
   });
 
-  it('refreshes after a health fix and shows the full health panel under Advanced when embedded', async () => {
+  it('fixes health from the fault list and shows the full health panel under Advanced when embedded', async () => {
     const api = makeApi({
       getMetaPools: vi.fn().mockResolvedValue({ enabled: true, pool: pool({ ready: false }), health: health(), availability: { state: 'running', providerId: 'copilot', message: '' } }),
     });
-    const view = renderSection(api);
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry now' }));
+    renderSection(api, true);
+    const fault = (await screen.findByText('Degraded')).closest('li')!;
+    expect(fault).toHaveTextContent('One session failed.');
+    fireEvent.click(within(fault).getByRole('button', { name: 'Retry now' }));
     await waitFor(() => expect(api.recoverMetaPool).toHaveBeenCalledOnce());
     await waitFor(() => expect(vi.mocked(api.getMetaPools).mock.calls.length).toBeGreaterThan(1));
-    view.unmount();
-
-    renderSection(api, true);
-    expect(await screen.findByText(/Pool warming\. Open Advanced/)).toBeInTheDocument();
-    expect(document.querySelector('.mh-source')).toBeNull();
-    const advanced = screen.getByText(/Advanced: credentials, worker status/).closest('details')!;
-    advanced.open = true;
-    fireEvent(advanced, new Event('toggle'));
+    expect(screen.queryByLabelText('Credential')).toBeNull();
+    await openAdvanced();
     expect(await screen.findByLabelText('Credential')).toBeInTheDocument();
-    const polls = vi.mocked(api.getMetaPools).mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Retry now' }));
-    await waitFor(() => expect(vi.mocked(api.getMetaPools).mock.calls.length).toBeGreaterThan(polls));
+    expect(screen.getByRole('slider', { name: 'Memory per session (MB)' })).toBeInTheDocument();
   });
 });
 
@@ -398,13 +401,13 @@ describe('Metasession pool edge cases', () => {
     const getMetaPools = vi.fn().mockResolvedValueOnce({ enabled: true, pool: pool() })
       .mockResolvedValue({ enabled: true, pool: pool({ live: 1, idle: 1, size: 2, sessions: [session('s1'), session('s3', { state: 'warming' })] }) });
     renderSection(makeApi({ getMetaPools }));
-    fireEvent.click(await screen.findByLabelText('Metasession s2: Idle, 0 turns. View details'));
+    fireEvent.click(await screen.findByLabelText(/^Metasession s2: Idle, 0 turns,/));
     expect(screen.getByRole('dialog', { name: 'Metasession s2' })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Metasession s2' })).toBeNull(), { timeout: 6000 });
   }, 10000);
 
   it('keeps trying to load the model catalog, tolerates missing provider lists and labels unknown price buckets', async () => {
-    const getMetaModels = vi.fn().mockRejectedValueOnce(new Error('warming'))
+    const getMetaModels = vi.fn().mockRejectedValueOnce(new Error('warming')).mockResolvedValueOnce([])
       .mockResolvedValue([{ id: 'odd', name: 'Odd', description: 'Odd', usageMultiplier: null, usageLabel: null, priceCategory: 'premium', enabled: true }]);
     const api = makeApi({
       getMetaSettings: vi.fn().mockResolvedValue({ model: 'odd', warmPoolEnabled: false }),
@@ -413,14 +416,15 @@ describe('Metasession pool edge cases', () => {
       updateMetaSettings: vi.fn().mockResolvedValue({ providerId: 'copilot', model: 'auto', warmPoolEnabled: false }),
     });
     renderSection(api);
-    expect(await screen.findByText('premium', { selector: '.metamodel-badge' }, { timeout: 4000 })).toBeInTheDocument();
-    expect(getMetaModels).toHaveBeenCalledTimes(2);
+    await openAdvanced();
+    expect(await screen.findByText('premium', { selector: '.metamodel-badge' }, { timeout: 6000 })).toBeInTheDocument();
+    expect(getMetaModels).toHaveBeenCalledTimes(3);
     const provider = screen.getByRole('combobox', { name: 'Provider' });
     fireEvent.change(provider, { target: { value: 'other' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Model' }), { target: { value: 'auto' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply model' }));
     await waitFor(() => expect(api.updateMetaSettings).toHaveBeenCalledWith({ providerId: undefined, model: 'auto' }));
-  }, 10000);
+  }, 15000);
 
   it('reports a reasonless configuration failure and a configuration without a warm pool', async () => {
     renderSection(makeApi({ getConfig: vi.fn().mockRejectedValue(null) }));
@@ -430,8 +434,15 @@ describe('Metasession pool edge cases', () => {
     expect(await screen.findByText('Warm pool configuration is unavailable.')).toBeInTheDocument();
   });
 
-  it('summarizes a ready pool when embedded', async () => {
-    renderSection(makeApi(), true);
-    expect(await screen.findByText(/Pool ready\. Open Advanced/)).toBeInTheDocument();
+  it('closes Advanced again and keeps the editor without a live pool chart', async () => {
+    renderSection(makeApi({ getMetaPools: vi.fn().mockResolvedValue({ enabled: false }),
+      getActiveSessions: vi.fn().mockResolvedValue({ sampledAt: 0, pollMs: 60000, entries: [] }) }), true);
+    await openAdvanced();
+    expect(await screen.findByText('Memory per session')).toBeInTheDocument();
+    expect(screen.queryByText('Capacity trends')).toBeNull();
+    const advanced = screen.getByText(/^Advanced:/).closest('details')!;
+    advanced.open = false;
+    fireEvent(advanced, new Event('toggle'));
+    expect(screen.queryByText('Memory per session')).toBeNull();
   });
 });

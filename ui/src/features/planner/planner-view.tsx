@@ -1254,19 +1254,21 @@ export function PlannerView({
             <div className="planner-summary-downloads">
               <button
                 type="button"
-                className="planner-export-btn"
+                className="history-detail-tool is-icon tone-markdown"
                 onClick={() => downloadSummaryMarkdown(summary)}
                 title="Download the summary as Markdown"
+                aria-label="Download the summary as Markdown"
               >
-                <DownloadMarkdownIcon size={14} /> .md
+                <DownloadMarkdownIcon size={15} />
               </button>
               <button
                 type="button"
-                className="planner-export-btn"
+                className="history-detail-tool is-icon tone-html"
                 onClick={() => downloadSummaryHtml(summary)}
                 title="Download the summary as HTML"
+                aria-label="Download the summary as HTML"
               >
-                <DownloadHtmlIcon size={14} /> .html
+                <DownloadHtmlIcon size={15} />
               </button>
             </div>
           )}

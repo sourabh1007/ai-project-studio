@@ -111,8 +111,30 @@ function cancelledDetail(run: AutomationRun): string {
     : 'Run cancelled before completion';
 }
 
-function activeRunSummary(checkResult: CheckResult): string {
-  return `Checked: ${checkResult.status ?? checkResult.text}`;
+/** Longest check-output tail persisted on a run. */
+export const MAX_RUN_OUTPUT_CHARS = 8000;
+
+/** Trimmed tail of a check's output for the run log, or null when empty. */
+export function captureCheckOutput(text: string): string | null {
+  const trimmed = text.trim();
+  if (trimmed === '') {
+    return null;
+  }
+  return trimmed.length > MAX_RUN_OUTPUT_CHARS
+    ? `…${trimmed.slice(-MAX_RUN_OUTPUT_CHARS)}`
+    : trimmed;
+}
+
+function checkSignal(automation: Automation, checkResult: CheckResult): string {
+  return automation.check.type === 'shell' &&
+    checkResult.status !== null &&
+    /^-?\d+$/.test(checkResult.status)
+    ? `exit ${checkResult.status}`
+    : (checkResult.status ?? checkResult.text);
+}
+
+function activeRunSummary(automation: Automation, checkResult: CheckResult): string {
+  return `Condition not met · ${checkSignal(automation, checkResult)}`;
 }
 
 function interruptedDetail(_run: AutomationRun): string {
@@ -197,13 +219,7 @@ export function describeWaitingProgress(
             : automation.condition.type === 'ai-verdict'
               ? 'an affirmative AI verdict'
               : 'the condition';
-  const signal =
-    automation.check.type === 'shell' &&
-    checkResult.status !== null &&
-    /^-?\d+$/.test(checkResult.status)
-      ? `exit ${checkResult.status}`
-      : (checkResult.status ?? checkResult.text);
-  return `Waiting for ${condition} · last result: ${signal}`;
+  return `Waiting for ${condition} · last result: ${checkSignal(automation, checkResult)}`;
 }
 
 /**
@@ -841,6 +857,7 @@ export function createAutomationScheduler(
         endedAt: deps.clock.isoNow(),
         occurrenceKey: checkResult.occurrenceKey,
         detail,
+        output: captureCheckOutput(checkResult.text),
         status: 'ok',
       },
       automation:
@@ -882,6 +899,7 @@ export function createAutomationScheduler(
   const enterNeedsAuth = (
     run: AutomationRun,
     message: string,
+    checkResult?: CheckResult,
   ): void => {
     finishRun(run.id, (currentRun, automation) => ({
       run: {
@@ -889,6 +907,10 @@ export function createAutomationScheduler(
         phase: 'finished',
         endedAt: deps.clock.isoNow(),
         detail: `Sign-in required: ${message}`,
+        output:
+          checkResult === undefined
+            ? currentRun.output
+            : captureCheckOutput(checkResult.text),
         status: 'failed',
       },
       automation:
@@ -925,6 +947,7 @@ export function createAutomationScheduler(
         occurrenceKey: checkResult.occurrenceKey,
         triggered: true,
         detail,
+        output: captureCheckOutput(checkResult.text),
       };
       deps.repo.saveRun(nextRun);
       const nextAutomation = stampAutomation({
@@ -1113,7 +1136,7 @@ export function createAutomationScheduler(
 
       const authMessage = detectAuthFromResult(checkResult);
       if (authMessage !== null) {
-        enterNeedsAuth(claimed.run, authMessage);
+        enterNeedsAuth(claimed.run, authMessage, checkResult);
         return;
       }
 
@@ -1132,7 +1155,7 @@ export function createAutomationScheduler(
       });
 
       if (!fire) {
-        persistCompletedCheck(claimed.run, checkResult, activeRunSummary(checkResult));
+        persistCompletedCheck(claimed.run, checkResult, activeRunSummary(latestAutomation, checkResult));
         return;
       }
 

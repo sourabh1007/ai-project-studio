@@ -37,6 +37,7 @@ files:
   - provision-io.cjs
   - tool-provision.cjs
   - dependency-provision.cjs
+  - shell-path.cjs
   - early-tool-settings.cjs
   - startup/**/*
   - owned-attachments.cjs

@@ -2,6 +2,7 @@ import type { GhRunner } from '../github-auth/github-auth-service.js';
 import type {
   RemotePullRequest,
   PullFilter,
+  PullState,
 } from './remote-pr-contract.js';
 
 interface GhReviewRequest {
@@ -19,14 +20,25 @@ interface GhPullJson {
   createdAt?: string;
   author?: { login?: string; name?: string } | null;
   reviewRequests?: GhReviewRequest[] | null;
+  state?: string;
+  mergedAt?: string | null;
+  closedAt?: string | null;
 }
 
 /** The `--json` fields requested from `gh` for a pull request. */
 const PULL_JSON_FIELDS =
   'number,title,url,headRefName,baseRefName,createdAt,author,reviewRequests,body';
 
-/** Single-PR fetch also pulls the description body for the problem statement. */
-const PULL_VIEW_JSON_FIELDS = PULL_JSON_FIELDS;
+/** Single-PR fetch also pulls the lifecycle state so merged/closed PRs are explained. */
+const PULL_VIEW_JSON_FIELDS = `${PULL_JSON_FIELDS},state,mergedAt,closedAt`;
+
+function mapGithubState(state: string | undefined): PullState | undefined {
+  const value = state?.toUpperCase();
+  if (value === 'MERGED') return 'merged';
+  if (value === 'CLOSED') return 'closed';
+  if (value === 'OPEN') return 'open';
+  return undefined;
+}
 
 function mapPull(item: GhPullJson, currentUser?: string): RemotePullRequest | null {
   const number = item?.number;
@@ -56,6 +68,8 @@ function mapPull(item: GhPullJson, currentUser?: string): RemotePullRequest | nu
     authorAvatarUrl: login ? `https://github.com/${login}.png` : null,
     isAuthor,
     isReviewer,
+    ...(mapGithubState(item.state) ? { state: mapGithubState(item.state) } : {}),
+    ...(item.mergedAt || item.closedAt ? { closedAt: item.mergedAt || item.closedAt } : {}),
     ...(item.body === undefined
       ? {}
       : { body: item.body.trim() ? item.body : null }),

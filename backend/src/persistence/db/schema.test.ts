@@ -1466,13 +1466,15 @@ describe('db schema/connection', () => {
           'acknowledged_run_ids',
           'acknowledged_snapshot_run_ids',
           'resolved_by_run_id',
+          'output',
         ]),
       );
       expect(
         db
           .prepare(
             `SELECT source, phase, scheduled_for_at, occurrence_key, dedupe_key, dispatched_at,
-                    report, acknowledged_run_ids, acknowledged_snapshot_run_ids, resolved_by_run_id
+                    report, acknowledged_run_ids, acknowledged_snapshot_run_ids, resolved_by_run_id,
+                    output
              FROM automations.automation_runs WHERE id = 'r1'`,
           )
           .get(),
@@ -1487,6 +1489,7 @@ describe('db schema/connection', () => {
         acknowledged_run_ids: null,
         acknowledged_snapshot_run_ids: null,
         resolved_by_run_id: null,
+        output: null,
       });
       db.close();
     } finally {

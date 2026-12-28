@@ -1146,6 +1146,11 @@ export function createReviewBoardService(
           throw new ValidationError('Required core perspectives cannot be excluded.');
         }
         const live = await deps.currentRevisions?.(featureId);
+        if (live && live.active === false && live.headSha !== expectedHead) {
+          throw new ValidationError('This pull request is no longer active (it was merged or closed) and its final ' +
+            'commit differs from the one captured here, so it can\'t be reviewed again. Its source branch is usually ' +
+            'deleted, so the latest code can\'t be fetched either. The existing review results are kept.');
+        }
         if (live && live.headSha !== expectedHead) throw new ValidationError('The remote head changed. Pull the latest evidence before reviewing.');
         const context: ReviewContextSnapshot = deps.context ? await deps.context.collect(
           live ? { ...review, baseBranch: live.baseSha, pinTargetRef: live.targetBranch } : review, options, signal) : {

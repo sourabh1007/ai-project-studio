@@ -2,14 +2,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiProvider } from '../../app/api-context.js';
 import type { ApiClient } from '../../lib/api.js';
-import type { MetaHealth, MetaPoolStat, MetaPoolsStatus } from '../../lib/types.js';
+import type { MetaHealth, MetaPoolsStatus } from '../../lib/types.js';
 import { clearToasts, getToasts } from '../../lib/toasts.js';
 import { getNotificationCenter } from '../../lib/notification-center.js';
 import { OPEN_METASESSIONS_EVENT } from '../../lib/metasession-view.js';
 import { resetMetasessionHealth, useMetasessionHealthAlerts } from '../../hooks/use-metasession-health.js';
 import {
-  CliLoginModal, MetasessionCapacityChart, MetasessionHealthBanner, MetasessionHealthPanel, MetasessionLane,
-  MetasessionLaneLegend, MetasessionOtherCli, MetasessionUsagePanel,
+  CliLoginModal, MetasessionCapacityChart, MetasessionHealthBanner, MetasessionHealthPanel, MetasessionUsagePanel,
 } from './metasession-health.js';
 
 afterEach(() => {
@@ -113,46 +112,6 @@ describe('CliLoginModal', () => {
   });
 });
 
-describe('metasession lanes', () => {
-  const session = (id: string, extra: Partial<MetaPoolStat['sessions'][number]> = {}) => ({
-    id, state: 'idle' as const, served: 0, startedAt: 0, lastActiveAt: null, inputTokens: 0, outputTokens: 0, history: [], ...extra,
-  });
-
-  it('labels each lane with its tag, purpose and live counts', () => {
-    const stats = { size: 3, live: 3, idle: 1, busy: 1, waiting: 2,
-      sessions: [session('ide1'), session('ide2', { state: 'busy' }), session('ide3', { state: 'warming' }), session('ide4', { retiring: true })] };
-    render(<MetasessionLane lane="ide" stats={stats}><span>chips</span></MetasessionLane>);
-    const lane = screen.getByRole('region', { name: 'IDE pool' });
-    expect(lane).toHaveTextContent('IDE');
-    expect(lane).toHaveTextContent('1 busy1 idle1 starting3/3 reserved2 queued');
-    expect(lane).toHaveTextContent('Reserved for IDE background jobs');
-    expect(lane).toHaveTextContent('chips');
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it('explains when resources hold the agent pool below its maximum and what to do', () => {
-    render(<MetasessionLane lane="agent" stats={{ size: 10, live: 4, idle: 4, busy: 0, sessions: [session('s1')],
-      capacityLimit: { kind: 'memory', reason: 'Only 900 MB free.', actions: ['Close other apps.', 'Lower the limit.'], since: 0 } }}>
-      {null}
-    </MetasessionLane>);
-    expect(screen.getByRole('region', { name: 'Agent pool' })).toHaveTextContent('1/10 max');
-    const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('Running 1 of 10: not enough resources to add more.');
-    expect(alert).toHaveTextContent('Only 900 MB free.');
-    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Close other apps.', 'Lower the limit.']);
-  });
-
-  it('counts other CLI processes and keys every colour', () => {
-    const { rerender } = render(<MetasessionOtherCli otherCli={{ interactive: 1, headless: 2 }} />);
-    expect(screen.getByRole('region', { name: 'Other CLI' })).toHaveTextContent('1 interactive terminal2 one-shot runs');
-    rerender(<MetasessionOtherCli otherCli={{ interactive: 3, headless: 1 }} />);
-    expect(screen.getByRole('region', { name: 'Other CLI' })).toHaveTextContent('3 interactive terminals1 one-shot run');
-    rerender(<MetasessionLaneLegend reserved other />);
-    expect(screen.getByRole('note', { name: 'Metasession colour key' })).toHaveTextContent('IDE poolAgent poolOther CLIidlebusystarting');
-    rerender(<MetasessionLaneLegend reserved={false} other={false} />);
-    expect(screen.getByRole('note', { name: 'Metasession colour key' })).not.toHaveTextContent('IDE pool');
-  });
-});
 describe('usage and capacity', () => {
   it('draws usage per service, switching measure and window', async () => {
     const client = api();

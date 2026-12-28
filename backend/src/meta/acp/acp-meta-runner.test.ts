@@ -127,6 +127,23 @@ describe('createAcpMetaRunner', () => {
     await expect(runner.runDetailed({ featureId: 'f', prompt: 'p' })).rejects.toThrow('The AI CLI failed: 401 Unauthorized');
     expect(onCliFailure).toHaveBeenCalledWith('401 Unauthorized', undefined);
   });
+  it('recovers a reply the CLI committed without streaming it, and ignores a failed recovery', async () => {
+    const recoverReply = vi.fn(async () => '```json\n{}\n```');
+    const notices: string[] = [];
+    const runner = createAcpMetaRunner(deps({ run: async () => result('  ') }, { recoverReply }));
+    await expect(runner.runDetailed({ featureId: 'f', prompt: 'p', onActivity: (line) => notices.push(line) }))
+      .resolves.toMatchObject({ text: '```json\n{}\n```' });
+    expect(recoverReply).toHaveBeenCalledWith('acp-internal');
+    expect(notices.join('')).toContain('recovered from the CLI session transcript');
+    for (const recover of [async () => null, async () => { throw new Error('io'); }]) {
+      const empty = createAcpMetaRunner(deps({ run: async () => result('') }, { recoverReply: recover }));
+      await expect(empty.runDetailed({ featureId: 'f', prompt: 'p' })).resolves.toMatchObject({ text: '' });
+    }
+    const streamed = vi.fn(async () => 'never');
+    await createAcpMetaRunner(deps({ run: async () => result('streamed') }, { recoverReply: streamed }))
+      .runDetailed({ featureId: 'f', prompt: 'p' });
+    expect(streamed).not.toHaveBeenCalled();
+  });
   it('does not publish a synthetic warm attempt if bootstrap fails before a provider session exists', async () => {
     const onStart = vi.fn();
     const runner = createAcpMetaRunner(deps({

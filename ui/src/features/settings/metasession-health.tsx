@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { progressFill } from '../../lib/progress.js';
 import { useVisibleInterval } from '../../hooks/use-visible-interval.js';
 import { useApi } from '../../app/api-context.js';
@@ -10,11 +10,11 @@ import { copyText } from '../../hooks/clipboard-write.js';
 import { useAsync } from '../../hooks/use-async.js';
 import { refreshMetasessionHealth, useMetasessionHealth } from '../../hooks/use-metasession-health.js';
 import {
-  ACTION_LABEL, HEALTH_TITLE, HEALTH_TONE, LANE_INFO, SOURCE_LABEL, attemptLine, capacityPaths, cliLoginCommand, compactNumber,
+  ACTION_LABEL, HEALTH_TITLE, HEALTH_TONE, SOURCE_LABEL, attemptLine, capacityPaths, cliLoginCommand, compactNumber,
   serviceColor, usageBars, type UsageMetric,
 } from '../../lib/metasession-view.js';
 import { formatDuration } from '../../lib/metasession-format.js';
-import type { MetaCredentialSource, MetaHealth, MetaPoolStat, MetaPoolsStatus, MetaRecoveryAction } from '../../lib/types.js';
+import type { MetaCredentialSource, MetaHealth, MetaPoolsStatus, MetaRecoveryAction } from '../../lib/types.js';
 import './metasession-health.css';
 
 const SINCE = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -48,6 +48,64 @@ export function CliLoginModal({ providerId, onClose, onDone }: {
   );
 }
 
+function useHealthRunner(onChanged: (next?: MetaPoolsStatus) => void) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (key: string, work: () => Promise<MetaPoolsStatus>) => {
+    if (busy) return;
+    setBusy(key);
+    setError(null);
+    try {
+      onChanged(await work());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return { busy, error, run };
+}
+
+/** The one-click fixes the health state asks for — sign-in, retry, restart — with their dialogs. */
+export function MetasessionHealthActions({ health, providerId, onChanged }: {
+  health: MetaHealth;
+  providerId: string | undefined;
+  onChanged: (next?: MetaPoolsStatus) => void;
+}) {
+  const api = useApi();
+  const { busy, error, run } = useHealthRunner(onChanged);
+  const [signIn, setSignIn] = useState<'github' | 'cli' | null>(null);
+  const act = (action: MetaRecoveryAction) => {
+    if (action === 'sign-in-github') setSignIn('github');
+    else if (action === 'open-cli-login') setSignIn('cli');
+    else if (action === 'restart') void run(action, () => api.restartMetaPool());
+    else void run(action, () => api.recoverMetaPool());
+  };
+  return (
+    <>
+      {health.actions.map((action) => (
+        <Button key={action} variant={action === 'retry' || action === 'restart' ? 'ghost' : 'primary'}
+          loading={busy === action} disabled={busy !== null} onClick={() => act(action)}>
+          {ACTION_LABEL[action]}
+        </Button>
+      ))}
+      <ErrorText error={error} />
+      {signIn === 'github' && (
+        <GithubSignInModal onClose={() => setSignIn(null)} onAuthenticated={() => {
+          setSignIn(null);
+          void run('recover', () => api.recoverMetaPool());
+        }} />
+      )}
+      {signIn === 'cli' && (
+        <CliLoginModal providerId={providerId} onClose={() => setSignIn(null)} onDone={() => {
+          setSignIn(null);
+          void run('recover', () => api.recoverMetaPool());
+        }} />
+      )}
+    </>
+  );
+}
+
 /**
  * The pool's self-healing state: what is wrong (if anything), what the IDE
  * already tried, and the one-click fixes — sign-in, retry, restart — plus the
@@ -61,28 +119,7 @@ export function MetasessionHealthPanel({ health, providerId, compact = false, on
   onChanged: (next?: MetaPoolsStatus) => void;
 }) {
   const api = useApi();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [signIn, setSignIn] = useState<'github' | 'cli' | null>(null);
-
-  const run = async (key: string, work: () => Promise<MetaPoolsStatus>) => {
-    if (busy) return;
-    setBusy(key);
-    setError(null);
-    try {
-      onChanged(await work());
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(null);
-    }
-  };
-  const act = (action: MetaRecoveryAction) => {
-    if (action === 'sign-in-github') setSignIn('github');
-    else if (action === 'open-cli-login') setSignIn('cli');
-    else if (action === 'restart') void run(action, () => api.restartMetaPool());
-    else void run(action, () => api.recoverMetaPool());
-  };
+  const { busy, error, run } = useHealthRunner(onChanged);
 
   if (!health) return null;
   const tone = HEALTH_TONE[health.state];
@@ -102,12 +139,7 @@ export function MetasessionHealthPanel({ health, providerId, compact = false, on
           )}
         </div>
         <div className="mh-actions">
-          {health.actions.map((action) => (
-            <Button key={action} variant={action === 'retry' || action === 'restart' ? 'ghost' : 'primary'}
-              loading={busy === action} disabled={busy !== null} onClick={() => act(action)}>
-              {ACTION_LABEL[action]}
-            </Button>
-          ))}
+          <MetasessionHealthActions health={health} providerId={providerId} onChanged={onChanged} />
           {health.state === 'healthy' && (
             <>
               <Button variant="ghost" loading={busy === 'recover'} disabled={busy !== null}
@@ -162,98 +194,10 @@ export function MetasessionHealthPanel({ health, providerId, compact = false, on
           </ol>
         </details>
       )}
-
-      {signIn === 'github' && (
-        <GithubSignInModal onClose={() => setSignIn(null)} onAuthenticated={() => {
-          setSignIn(null);
-          void run('recover', () => api.recoverMetaPool());
-        }} />
-      )}
-      {signIn === 'cli' && (
-        <CliLoginModal providerId={providerId} onClose={() => setSignIn(null)} onDone={() => {
-          setSignIn(null);
-          void run('recover', () => api.recoverMetaPool());
-        }} />
-      )}
     </section>
   );
 }
 
-type LaneStats = Pick<MetaPoolStat, 'size' | 'live' | 'idle' | 'busy' | 'sessions' | 'capacityLimit' | 'waiting'>;
-
-/**
- * One kind of CLI capacity (IDE pool or agent pool): a coloured frame with its
- * tag, plain-language purpose, live counts and, when resources hold it back,
- * why and what to do. The session chips are passed in as children.
- */
-export function MetasessionLane({ lane, stats, children }: {
-  lane: 'ide' | 'agent';
-  stats: LaneStats;
-  children: ReactNode;
-}) {
-  const info = LANE_INFO[lane];
-  const active = stats.sessions.filter((session) => !session.retiring);
-  const warming = active.filter((session) => session.state === 'warming').length;
-  const limit = stats.capacityLimit;
-  return (
-    <section className={`mh-lane mh-lane-${lane}`} aria-label={info.title}>
-      <header className="mh-lane-head">
-        <span className="mh-lane-tag">{info.tag}</span>
-        <strong className="mh-lane-title">{info.title}</strong>
-        <span className="mh-lane-counts">
-          <span><b>{stats.busy}</b> busy</span>
-          <span><b>{stats.idle}</b> idle</span>
-          {warming > 0 && <span><b>{warming}</b> starting</span>}
-          <span><b>{active.length}</b>/{stats.size} {lane === 'agent' ? 'max' : 'reserved'}</span>
-          {(stats.waiting ?? 0) > 0 && <span><b>{stats.waiting}</b> queued</span>}
-        </span>
-      </header>
-      <p className="mh-lane-desc">{info.description}</p>
-      {limit && (
-        <div className="mh-lane-limit" role="alert">
-          <strong>Running {active.length} of {stats.size}: not enough resources to add more.</strong>
-          <span>{limit.reason}</span>
-          <ul>{limit.actions.map((action) => <li key={action}>{action}</li>)}</ul>
-        </div>
-      )}
-      {children}
-    </section>
-  );
-}
-
-/** CLI processes outside the warm pools, so every consumer of the machine is visible. */
-export function MetasessionOtherCli({ otherCli }: { otherCli: NonNullable<MetaPoolsStatus['otherCli']> }) {
-  const info = LANE_INFO.other;
-  return (
-    <section className="mh-lane mh-lane-other" aria-label={info.title}>
-      <header className="mh-lane-head">
-        <span className="mh-lane-tag">{info.tag}</span>
-        <strong className="mh-lane-title">{info.title}</strong>
-        <span className="mh-lane-counts">
-          <span><b>{otherCli.interactive}</b> interactive terminal{otherCli.interactive === 1 ? '' : 's'}</span>
-          <span><b>{otherCli.headless}</b> one-shot run{otherCli.headless === 1 ? '' : 's'}</span>
-        </span>
-      </header>
-      <p className="mh-lane-desc">{info.description}</p>
-    </section>
-  );
-}
-
-/** Colour key: what each lane colour and each status dot means. */
-export function MetasessionLaneLegend({ reserved, other }: { reserved: boolean; other: boolean }) {
-  return (
-    <div className="mh-lane-legend" role="note" aria-label="Metasession colour key">
-      {reserved && <span className="mh-key mh-key-ide"><i />{LANE_INFO.ide.title}</span>}
-      <span className="mh-key mh-key-agent"><i />{LANE_INFO.agent.title}</span>
-      {other && <span className="mh-key mh-key-other"><i />{LANE_INFO.other.title}</span>}
-      <span className="mh-key-sep" aria-hidden="true" />
-      <span className="mh-key"><i className="metasession-chip-dot metasession-dot-idle" />idle</span>
-      <span className="mh-key"><i className="metasession-chip-dot metasession-dot-busy" />busy</span>
-      <span className="mh-key"><i className="metasession-chip-dot metasession-dot-warming" />starting</span>
-      <span className="metapool-legend-hint">Click a session for live details</span>
-    </div>
-  );
-}
 const WINDOWS: Array<{ hours: number; label: string }> = [
   { hours: 24, label: '24 h' }, { hours: 168, label: '7 days' }, { hours: 720, label: '30 days' },
 ];

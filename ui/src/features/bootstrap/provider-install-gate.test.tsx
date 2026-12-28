@@ -35,13 +35,14 @@ const bootstrap = (
 
 function mount(
   probe: () => Promise<ProviderBootstrapInfo> = async () => bootstrap('copilot', false),
+  forceChoose = false,
 ) {
   const api = createApiClient();
   const status = vi.spyOn(api, 'getProviderBootstrap').mockImplementation(probe);
   const select = vi.spyOn(api, 'selectProvider').mockImplementation(async (id) => bootstrap(id, false));
   const view = render(
     <ApiProvider value={api}>
-      <ProviderInstallGate><p>Application ready</p></ProviderInstallGate>
+      <ProviderInstallGate forceChoose={forceChoose}><p>Application ready</p></ProviderInstallGate>
     </ApiProvider>,
   );
   return { status, select, ...view };
@@ -67,14 +68,14 @@ afterEach(() => {
 
 describe('ProviderInstallGate', () => {
   it('keeps installed startup choices enabled and switches only after consent to drain workers', async () => {
-    const info = { ...bootstrap('copilot', true), selectionRequired: true, revision: 3,
+    const info = { ...bootstrap('copilot', true), selectionRequired: false, revision: 3,
       blockers: [{ kind: 'warm-pool', id: 'p1', label: 'startup pool' }],
       providers: [{ id: 'copilot', installed: true }, { id: 'agency', installed: true }] };
     const api = createApiClient();
     vi.spyOn(api, 'getProviderBootstrap').mockResolvedValue(info);
     const select = vi.spyOn(api, 'selectProvider');
     const switchCli = vi.spyOn(api, 'switchProvider').mockResolvedValue({ ...info, defaultProvider: 'agency', selectionRequired: false, blockers: [] });
-    render(<ApiProvider value={api}><ProviderInstallGate><p>Application ready</p></ProviderInstallGate></ApiProvider>);
+    render(<ApiProvider value={api}><ProviderInstallGate forceChoose><p>Application ready</p></ProviderInstallGate></ApiProvider>);
     await flush();
     const choice = screen.getByRole('button', { name: 'Use installed CLI — Agency' });
     expect(choice).toBeEnabled();
@@ -86,6 +87,25 @@ describe('ProviderInstallGate', () => {
     expect(switchCli).toHaveBeenCalledOnce();
     expect(switchCli).toHaveBeenCalledWith({ providerId: 'agency', remember: false, expectedRevision: 3 });
     expect(select).not.toHaveBeenCalled();
+    expect(screen.getByText('Application ready')).toBeInTheDocument();
+  });
+  it('treats the first choice as a plain selection even while startup probes run', async () => {
+    const info: ProviderBootstrapInfo = { defaultProvider: 'copilot', selectionRequired: true, revision: 0,
+      blockers: [{ kind: 'process', id: 'cold-processes', label: '1 AI CLI processes' }],
+      providers: [{ id: 'copilot', installed: true }, { id: 'claude', installed: false }] };
+    const api = createApiClient();
+    vi.spyOn(api, 'getProviderBootstrap').mockResolvedValue(info);
+    const select = vi.spyOn(api, 'selectProvider').mockResolvedValue({ ...info, selectionRequired: false, blockers: [] });
+    const switchCli = vi.spyOn(api, 'switchProvider');
+    render(<ApiProvider value={api}><ProviderInstallGate><p>Application ready</p></ProviderInstallGate></ApiProvider>);
+    await flush();
+    expect(screen.queryByText(/Stop 1 AI CLI processes/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Install and use — Claude Code' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use installed CLI — Copilot' }));
+    expect(screen.queryByRole('button', { name: 'Stop CLI work and switch' })).toBeNull();
+    await flush();
+    expect(select).toHaveBeenCalledWith('copilot', { remember: false });
+    expect(switchCli).not.toHaveBeenCalled();
     expect(screen.getByText('Application ready')).toBeInTheDocument();
   });
   it('does not navigate consumers away until an explicitly selected CLI finishes installing', async () => {
@@ -386,10 +406,10 @@ describe('ProviderInstallGate', () => {
 
   it('shows metadata and disables unavailable installers and live-work switches', async () => {
     mount(async () => ({
-      defaultProvider: 'copilot', selectionRequired: true,
+      defaultProvider: 'copilot', selectionRequired: false,
       blockers: [{ kind: 'session', id: 's1', label: 'running terminal' }],
       providers: [{ id: 'copilot', installed: false, installCommand: 'npm install example', installAvailable: false }],
-    }));
+    }), true);
     await flush();
     expect(screen.getByText('npm install example')).toBeTruthy();
     expect(screen.getByText(/Stop running terminal/)).toBeTruthy();
@@ -441,14 +461,14 @@ describe('ProviderInstallGate', () => {
   });
 
   it('stops idle workers on request, then refreshes blockers, and can cancel a switch', async () => {
-    const info: ProviderBootstrapInfo = { defaultProvider: 'copilot', selectionRequired: true,
+    const info: ProviderBootstrapInfo = { defaultProvider: 'copilot', selectionRequired: false,
       blockers: [{ kind: 'probe', id: 'p', label: 'model probe' }],
       providers: [{ id: 'copilot', installed: true }, { id: 'agency', installed: true }, { id: 'claude', installed: false }] };
     const api = createApiClient();
     const status = vi.spyOn(api, 'getProviderBootstrap').mockResolvedValue(info);
     const stop = vi.spyOn(api, 'stopIdleProviderWorkers').mockResolvedValue(undefined as never);
     const switchCli = vi.spyOn(api, 'switchProvider').mockResolvedValue({ ...info, defaultProvider: 'agency', selectionRequired: false });
-    const view = render(<ApiProvider value={api}><ProviderInstallGate><p>Application ready</p></ProviderInstallGate></ApiProvider>);
+    const view = render(<ApiProvider value={api}><ProviderInstallGate forceChoose><p>Application ready</p></ProviderInstallGate></ApiProvider>);
     await flush();
     status.mockResolvedValue({ ...info, blockers: [] });
     fireEvent.click(screen.getByRole('button', { name: 'Stop idle background CLI workers' }));
@@ -461,7 +481,7 @@ describe('ProviderInstallGate', () => {
 
     status.mockResolvedValue(info);
     stop.mockRejectedValueOnce(new Error('Workers busy')).mockRejectedValueOnce('still busy');
-    render(<ApiProvider value={api}><ProviderInstallGate><p>Application ready</p></ProviderInstallGate></ApiProvider>);
+    render(<ApiProvider value={api}><ProviderInstallGate forceChoose><p>Application ready</p></ProviderInstallGate></ApiProvider>);
     await flush();
     fireEvent.click(screen.getByRole('button', { name: 'Stop idle background CLI workers' }));
     await flush();
@@ -476,13 +496,13 @@ describe('ProviderInstallGate', () => {
   });
 
   it('asks before interrupting running CLI work such as a restored terminal, and can cancel', async () => {
-    const info: ProviderBootstrapInfo = { defaultProvider: 'copilot', selectionRequired: true,
+    const info: ProviderBootstrapInfo = { defaultProvider: 'copilot', selectionRequired: false,
       blockers: [{ kind: 'warm', id: 'w', label: 'warm pool' }, { kind: 'terminal', id: 't', label: 'terminal session' }],
       providers: [{ id: 'copilot', installed: true }, { id: 'agency', installed: true }] };
     const api = createApiClient();
     vi.spyOn(api, 'getProviderBootstrap').mockResolvedValue(info);
     const switchCli = vi.spyOn(api, 'switchProvider').mockResolvedValue({ ...info, defaultProvider: 'agency', selectionRequired: false, blockers: [] });
-    render(<ApiProvider value={api}><ProviderInstallGate><p>Application ready</p></ProviderInstallGate></ApiProvider>);
+    render(<ApiProvider value={api}><ProviderInstallGate forceChoose><p>Application ready</p></ProviderInstallGate></ApiProvider>);
     await flush();
     fireEvent.click(screen.getByRole('button', { name: 'Use installed CLI — Agency' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -495,13 +515,13 @@ describe('ProviderInstallGate', () => {
   });
 
   it('does not start a switch while idle workers are still stopping', async () => {
-    const info: ProviderBootstrapInfo = { defaultProvider: 'copilot', selectionRequired: true,
+    const info: ProviderBootstrapInfo = { defaultProvider: 'copilot', selectionRequired: false,
       blockers: [{ kind: 'warm', id: 'w', label: 'warm pool' }], providers: [{ id: 'agency', installed: true }] };
     const api = createApiClient();
     vi.spyOn(api, 'getProviderBootstrap').mockResolvedValue(info);
     vi.spyOn(api, 'stopIdleProviderWorkers').mockImplementation(() => new Promise(() => undefined));
     const switchCli = vi.spyOn(api, 'switchProvider');
-    render(<ApiProvider value={api}><ProviderInstallGate><p>Application ready</p></ProviderInstallGate></ApiProvider>);
+    render(<ApiProvider value={api}><ProviderInstallGate forceChoose><p>Application ready</p></ProviderInstallGate></ApiProvider>);
     await flush();
     fireEvent.click(screen.getByRole('button', { name: 'Stop idle background CLI workers' }));
     expect(screen.getByRole('button', { name: 'Use installed CLI — Agency' })).toBeDisabled();

@@ -18,6 +18,23 @@ export interface UsageSessionPage {
   nextCursor: string | null;
 }
 
+/** Background operations grouped by what they were for, within a window. */
+export interface OperationUsageRow {
+  purpose: string | null;
+  label: string | null;
+  agentId: string | null;
+  operations: number;
+  /** Operations whose AIC has been captured; the rest are unavailable, not zero. */
+  billed: number;
+  nanoAiu: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface UsageOperationReader {
+  ideOperations(window: UsageWindow): OperationUsageRow[];
+}
+
 export interface UsageSessionReader {
   workspaceSessions(query: { from: string; to: string; after: string | null; limit: number; excludeProviderId?: string }): UsageSessionPage;
 }

@@ -111,6 +111,16 @@ describe('rollupUsage', () => {
       expect(totals.usdEstimate).toBeGreaterThanOrEqual(2);
     }
   });
+  it('carries known partial AIC when some charges are unavailable', () => {
+    const partial = row({ cost: null, credits: null, nanoAiu: null, knownCost: 1, knownCredits: 1, knownNanoAiu: 50, unavailableCharges: 2 });
+    const totals = rollupUsage([row({}), partial, row({ model: 'other' })], 'month', 'ide').totals;
+    expect(totals).toMatchObject({ credits: null, knownCredits: 5, knownNanoAiu: 250, knownCost: 1, unavailableCharges: 2 });
+    const bare = rollupUsage([row({ cost: null, credits: null, nanoAiu: null, unavailableCharges: 1 })], 'month', 'ide').totals;
+    expect(bare).toMatchObject({ knownCredits: 0, knownNanoAiu: 0, knownCost: 0, unavailableCharges: 1 });
+    expect(rollupUsage([row({})], 'month', 'ide').totals).not.toHaveProperty('unavailableCharges');
+    const legacy = row({ cost: null, credits: null, nanoAiu: null });
+    expect(rollupUsage([legacy, partial], 'month', 'ide').totals).toMatchObject({ knownCredits: 1, unavailableCharges: 2 });
+  });
   it('sums grand totals across every row', () => {
     const result = rollupUsage(
       [row({ credits: 2, nanoAiu: 100 }), row({ credits: 3, nanoAiu: 50 })],

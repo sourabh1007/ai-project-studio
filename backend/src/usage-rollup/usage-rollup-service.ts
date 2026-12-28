@@ -23,6 +23,20 @@ const EMPTY_TOTALS: UsageTotals = {
   nanoAiu: 0,
 };
 
+const unavailable = (totals: UsageTotals): number => totals.unavailableCharges ?? 0;
+
+/** Carries known partial AIC so a single unavailable charge never hides the rest. */
+function partialTotals(base: UsageTotals, row: UsageTotals): Partial<UsageTotals> {
+  const unavailableCharges = unavailable(base) + unavailable(row);
+  if (unavailableCharges === 0) return {};
+  return {
+    knownCost: (base.knownCost ?? base.cost ?? 0) + (row.knownCost ?? row.cost ?? 0),
+    knownCredits: (base.knownCredits ?? base.credits ?? 0) + (row.knownCredits ?? row.credits ?? 0),
+    knownNanoAiu: (base.knownNanoAiu ?? base.nanoAiu ?? 0) + (row.knownNanoAiu ?? row.nanoAiu ?? 0),
+    unavailableCharges,
+  };
+}
+
 function addTotals(base: UsageTotals, row: UsageTotals): UsageTotals {
   return {
     sessions: base.sessions + row.sessions,
@@ -32,6 +46,7 @@ function addTotals(base: UsageTotals, row: UsageTotals): UsageTotals {
     cost: base.cost === null || row.cost === null ? null : base.cost + row.cost,
     credits: base.credits === null || row.credits === null ? null : base.credits + row.credits,
     nanoAiu: base.nanoAiu === null || row.nanoAiu === null ? null : base.nanoAiu + row.nanoAiu,
+    ...partialTotals(base, row),
     ...(base.usdEstimate === undefined && row.usdEstimate === undefined ? {} :
       { usdEstimate: (base.usdEstimate ?? 0) + (row.usdEstimate ?? 0) }),
   };

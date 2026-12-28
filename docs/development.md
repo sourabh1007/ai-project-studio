@@ -469,6 +469,14 @@ Actions.
 Root/backend engines require **Node.js ≥ 24.20.0**; use the pinned CI version for
 reproducible builds. The desktop provisions the backend runtime independently of
 system Node. Explicit desktop runtime overrides must also meet **24.20.0**.
+Startup probes of Node, Git and `gh` run asynchronously so a slow first run
+(for example a macOS Gatekeeper scan) never freezes the splash.
+
+On macOS and Linux the desktop recovers the user's login-shell `PATH` before
+provisioning (`desktop/shell-path.cjs`; one `$SHELL -ilc` read bounded to 4 s,
+plus Homebrew, `/usr/local/bin`, `~/.local/bin` and `~/.npm-global/bin`).
+Finder/Dock launches otherwise inherit launchd's minimal `PATH`, hiding
+installed CLIs from the backend.
 
 On macOS, the backend's installation hook restores executable permission on
 `node-pty`'s native spawn helper (the 1.1.0 npm tarball ships it as `0644`).

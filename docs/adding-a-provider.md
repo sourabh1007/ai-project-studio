@@ -239,7 +239,10 @@ and checks blockers synchronously, persists successfully, and only then changes
 the active provider. HTTP 409 conflicts return
 `{ error: { kind, message, blockers: [{ kind, id, label }] } }`; read
 `error.blockers`, not internal `ConflictError.details`. No work is
-silently killed. Bootstrap adds `selectionRequired`, `revision`, and `blockers`.
+silently killed. Blockers only refuse a change away from an active provider:
+while no provider is selected (`selectionRequired`), the first selection or
+switch ignores the app's own startup processes and skips the drain.
+Bootstrap adds `selectionRequired`, `revision`, and `blockers`.
 Provider lists, bootstrap, and model catalogs apply the same availability policy.
 Agency appears only when the internal-network probe succeeds. The bounded TCP
 probe sends no credentials or HTTP data; `agencyBootstrap.microsoftNetworkHost`,
@@ -254,8 +257,11 @@ Copilot and Claude work without Agency or internal credentials.
 
 Selection also accepts an optional `remember` boolean (legacy callers default
 to `true`). Startup's **Remember me** checkbox is initially unchecked. An
-unchecked choice remains active for the backend's lifetime but clears any
-previous saved choice, so the next startup asks again. Legacy persisted
+unchecked choice clears any previous saved choice, so the next app launch asks
+again. It is also stored with the desktop process id
+(`providerSelection.sessionProviderId`/`sessionOwnerPid`), so a backend the
+desktop respawns after a crash or watchdog restart keeps the choice; a new app
+launch has a different process id and asks again. Legacy persisted
 provider selections remain remembered.
 
 `POST /providers/switch` requires `{ providerId, remember, expectedRevision }`.

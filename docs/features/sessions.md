@@ -19,7 +19,9 @@ Tools & CLIs**.
 
 - A detected CLI offers **Use CLI**; a missing one offers **Install and use** —
   nothing is installed until you choose it.
-- **Remember me** keeps the choice across backend restarts.
+- **Remember me** keeps the choice across app launches. Without it the choice
+  lasts until the app quits, including when the backend is restarted after a
+  crash. If no CLI is active, Settings › Metasession offers **Choose CLI**.
 - Switching asks for confirmation and safely shuts down affected interactive
   work; running background work can block the switch.
 - Agency appears only on the Microsoft network and still needs its own sign-in.

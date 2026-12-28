@@ -264,6 +264,19 @@ describe('ReviewBusinessDetails and context loading', () => {
     rerender(<ReviewContextLoader board={board} running={false} />);
     expect(screen.getByText('Available context · g1. Existing assessments still refer to their captured review.')).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    rerender(<ReviewContextLoader board={{ ...base, contextDiscovery: {
+      status: 'loaded', generatedAt: 'g1', summary: '', questions: ['Add acceptance criteria.'],
+      requirements: [
+        { text: 'One charge per purchase.', kind: 'documented', source: 'BUSINESS.md@base', quote: 'Charge once.' },
+        { text: 'Reuse the operation key.', kind: 'inferred', source: 'captured-change:context', quote: 'operationKey' },
+      ],
+    } } as unknown as ReviewBoard} running={false} />);
+    expect(screen.getByRole('heading', { name: 'Documented requirements' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Inferred criteria · best effort' })).toBeInTheDocument();
+    expect(screen.getByText('BUSINESS.md@base')).toBeInTheDocument();
+    expect(screen.getByText('operationKey')).toBeInTheDocument();
+    expect(screen.getByText('Evidence limitations (1)')).toBeInTheDocument();
+    expect(screen.getByText('Add acceptance criteria.')).toBeInTheDocument();
   });
 
   it('loads context, rejects stale results and reports opaque failures', async () => {

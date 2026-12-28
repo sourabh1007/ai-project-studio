@@ -5,6 +5,7 @@ import type {
 import type {
   RemotePullRequest,
   PullFilter,
+  PullState,
 } from './remote-pr-contract.js';
 
 const API_VERSION = '7.1';
@@ -120,6 +121,15 @@ interface AdoPull {
   targetRefName?: string;
   createdBy?: AdoIdentity | null;
   reviewers?: AdoIdentity[] | null;
+  status?: string;
+  closedDate?: string;
+}
+
+function mapAzureState(status: string | undefined): PullState | undefined {
+  if (status === 'completed') return 'merged';
+  if (status === 'abandoned') return 'closed';
+  if (status === 'active') return 'open';
+  return undefined;
 }
 
 function stripRefsHeads(ref: string): string {
@@ -180,6 +190,8 @@ function mapPull(
     authorAvatarUrl: pull.createdBy?.imageUrl ?? null,
     isAuthor,
     isReviewer,
+    ...(mapAzureState(pull.status) ? { state: mapAzureState(pull.status) } : {}),
+    ...(pull.closedDate ? { closedAt: pull.closedDate } : {}),
     ...(pull.description === undefined
       ? {}
       : { body: pull.description.trim() ? pull.description : null }),

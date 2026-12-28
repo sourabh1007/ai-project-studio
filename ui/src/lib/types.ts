@@ -1905,6 +1905,23 @@ export interface UsageTotals {
 
 export type UsageOrigin = 'ide' | 'user' | 'agent';
 
+/** One labelled step of a background activity, with known AIC. */
+export interface ActivityUsageDetail {
+  label: string;
+  operations: number;
+  /** Operations without reported AIC (unknown, not zero). */
+  unavailable: number;
+  nanoAiu: number;
+}
+
+/** AIC spent by one kind of background activity (e.g. Review board). */
+export interface ActivityUsage extends ActivityUsageDetail {
+  activity: string;
+  inputTokens: number;
+  outputTokens: number;
+  details: ActivityUsageDetail[];
+}
+
 export interface GroupInfo {
   id: string;
   name: string;
@@ -2526,6 +2543,7 @@ export interface MetaPoolsStatus {
     state: 'disabled' | 'unavailable' | 'starting' | 'running' | 'failed';
     providerId: string;
     message: string;
+    selectionRequired?: true;
   };
   history?: {
     error: string | null;
@@ -2915,6 +2933,8 @@ export interface AutomationRun {
   detail: string | null;
   sessionId: string | null;
   report?: string | null;
+  /** Tail (≤8000 chars, may start with "…") of the check's captured output. */
+  output?: string | null;
 }
 
 export interface AutomationUncertainty {

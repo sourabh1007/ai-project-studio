@@ -1562,6 +1562,13 @@ describe('createApiClient', () => {
     expect(calls[0][0]).toBe('/api/usage/ide/activity');
   });
 
+  it('reads background AIC by activity for a window', async () => {
+    const { fetchImpl, calls } = mockFetch(jsonResponse({ activities: [] }));
+    const client = createApiClient({ fetchImpl });
+    await client.getIdeOperationUsage({ from: '2026-01-01', to: '2026-02-01' });
+    expect(calls[0][0]).toBe('/api/usage/ide/operations?from=2026-01-01&to=2026-02-01');
+  });
+
   it('reads a feature usage rollup at a granularity', async () => {
     const { fetchImpl, calls } = mockFetch(jsonResponse({ periods: [] }));
     const client = createApiClient({ fetchImpl });

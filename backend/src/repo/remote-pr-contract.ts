@@ -53,7 +53,18 @@ export interface RemotePullRequest {
   isAuthor?: boolean;
   /** True when the authenticated IDE user is a requested reviewer. */
   isReviewer?: boolean;
+  /**
+   * Lifecycle state from the provider, when reported (single-PR fetches):
+   * `merged` (GitHub MERGED / Azure completed), `closed` (GitHub CLOSED /
+   * Azure abandoned) or `open`. Merged/closed PRs can't be reviewed because
+   * their source branch is usually gone.
+   */
+  state?: PullState;
+  /** ISO-8601 time the PR was merged or closed, when the provider reports it. */
+  closedAt?: string | null;
 }
+
+export type PullState = 'open' | 'merged' | 'closed';
 
 /** Which subset of a repository's pull requests to list. */
 export type PullFilter = 'mine' | 'assigned' | 'all';

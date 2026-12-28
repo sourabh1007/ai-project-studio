@@ -66,7 +66,10 @@ CLI setup question". To avoid getting stuck:
 
 `backend/src/ide-control/` holds the capability catalog (`IDE_CAPABILITIES`),
 the config trio (`ideControl` namespace) and the service. A console's MCP tool
-calls `POST /api/ide/commands` with the per-launch control token. The service
+calls `POST /api/ide/commands` with the Studio control token. The token is
+stored in the app data directory (`studio-control-token`, user-only) and reused
+across launches, so CLIs that loaded `mcp-config.json` before an app restart
+keep working. The service
 validates arguments and switches and publishes an `ide.command` event on the
 event stream. The IDE window's command host
 (`ui/src/features/ide-control/ide-command-host.tsx`) acknowledges it, waits for

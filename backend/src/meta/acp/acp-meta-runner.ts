@@ -48,6 +48,11 @@ interface AcpMetaRunnerDeps {
    */
   onCliFailure?: (message: string, generation: number | undefined) => void;
   /**
+   * Reads a completed turn's reply from the provider's own session transcript,
+   * for turns whose reply the CLI committed without streaming it over ACP.
+   */
+  recoverReply?: (providerSessionId: string) => Promise<string | null>;
+  /**
    * Mints the session id reported to callers for a warm turn. The ACP path does
    * not write the normal per-session usage file keyed by session id, so this id
    * is a durable bookkeeping handle the app persists alongside the warm result.
@@ -127,6 +132,13 @@ export function createAcpMetaRunner(
       } catch (error) {
         phase?.('failed');
         throw error;
+      }
+      if (result.text.trim().length === 0 && deps.recoverReply) {
+        const recovered = await deps.recoverReply(result.sessionId).catch(() => null);
+        if (recovered !== null) {
+          result = { ...result, text: recovered };
+          emit?.('📄 Reply recovered from the CLI session transcript');
+        }
       }
       // The CLI reports its own failures (for example "Auto couldn't pick a
       // model") as the turn's reply. Raise them as provider errors so callers

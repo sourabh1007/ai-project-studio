@@ -2,7 +2,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { IdeUsageConfig } from '../ide-usage/config.js';
 import { attachMcpTools, mcpRollupSource, mcpToolRollupSource, toMcpBreakdown, type McpRollupRow, type McpToolRollupRow } from './mcp-rollup.js';
 import type {
+  OperationUsageRow,
   UsageDayRow,
+  UsageOperationReader,
   UsageRollupReader,
   UsageWindow,
   UsageSessionReader,
@@ -19,6 +21,10 @@ interface DayRow {
   cost: number | null;
   credits: number | null;
   nanoAiu: number | bigint | null;
+  knownCost: number;
+  knownCredits: number;
+  knownNanoAiu: number | bigint;
+  unavailableCharges: number | bigint;
   usdEstimate: number | null;
 }
 
@@ -34,6 +40,10 @@ function toDayRow(row: DayRow): UsageDayRow {
     cost: row.cost === null ? null : Number(row.cost),
     credits: row.credits === null ? null : Number(row.credits),
     nanoAiu: row.nanoAiu === null ? null : Number(row.nanoAiu),
+    ...(Number(row.unavailableCharges) > 0 ? {
+      knownCost: Number(row.knownCost), knownCredits: Number(row.knownCredits),
+      knownNanoAiu: Number(row.knownNanoAiu), unavailableCharges: Number(row.unavailableCharges),
+    } : {}),
     ...(row.usdEstimate === null ? {} : { usdEstimate: row.usdEstimate }),
   };
 }
@@ -74,6 +84,10 @@ function grouped(union: string): string {
       CASE WHEN COUNT(*) = COUNT(cost) THEN COALESCE(SUM(cost), 0) END AS cost,
       CASE WHEN COUNT(*) = COUNT(credits) THEN COALESCE(SUM(credits), 0) END AS credits,
       CASE WHEN COUNT(*) = COUNT(nano_aiu) THEN COALESCE(SUM(nano_aiu), 0) END AS nanoAiu,
+      COALESCE(SUM(cost), 0) AS knownCost,
+      COALESCE(SUM(credits), 0) AS knownCredits,
+      COALESCE(SUM(nano_aiu), 0) AS knownNanoAiu,
+      COUNT(*) - COUNT(credits) AS unavailableCharges,
       SUM(usd_estimate) AS usdEstimate
     FROM (${union})
     GROUP BY day, provider, model
@@ -91,7 +105,7 @@ function grouped(union: string): string {
 export function createUsageRollupRepo(
   db: DatabaseSync,
   ideUsageConfig: IdeUsageConfig,
-): UsageRollupReader & UsageSessionReader {
+): UsageRollupReader & UsageSessionReader & UsageOperationReader {
   const metaKinds = ideUsageConfig.metaKinds;
   const metaKindPlaceholders = metaKinds.map(() => '?').join(', ');
 
@@ -156,7 +170,24 @@ export function createUsageRollupRepo(
       .all(...observedArgs, ...bounds) as unknown as McpToolRollupRow[]);
   };
 
+  const operationsStmt = db.prepare(`SELECT purpose, label,
+      json_extract(correlation_json, '$.agentId') AS agentId,
+      COUNT(*) AS operations,
+      COUNT(json_extract(usage_json, '$.nanoAiu')) AS billed,
+      COALESCE(SUM(json_extract(usage_json, '$.nanoAiu')), 0) AS nanoAiu,
+      COALESCE(SUM(json_extract(usage_json, '$.inputTokens')), 0) AS inputTokens,
+      COALESCE(SUM(json_extract(usage_json, '$.outputTokens')), 0) AS outputTokens
+    FROM meta_operations
+    WHERE created_at >= ? AND created_at < ? AND outcome <> 'not-dispatched'
+    GROUP BY purpose, label, agentId`);
+
   return {
+    ideOperations(window) {
+      return (operationsStmt.all(window.from, window.to) as unknown as OperationUsageRow[]).map((row) => ({
+        ...row, operations: Number(row.operations), billed: Number(row.billed), nanoAiu: Number(row.nanoAiu),
+        inputTokens: Number(row.inputTokens), outputTokens: Number(row.outputTokens),
+      }));
+    },
     workspaceSessions(query) {
       const excluded = query.excludeProviderId === undefined ? '' : ' AND u.provider <> ?';
       const args = query.excludeProviderId === undefined ? [] : [query.excludeProviderId];

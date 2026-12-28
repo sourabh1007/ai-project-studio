@@ -144,6 +144,7 @@
   --motion-toast-enter: 240ms;
   --motion-toast-exit: 200ms;
   --motion-press: 80ms;
+  --motion-press-ripple: 320ms;
   --motion-hover: 120ms;
   --motion-side-panel: 240ms;
   /* Dashboard entrances stay at or under 240ms; chart wipes use the top step. */

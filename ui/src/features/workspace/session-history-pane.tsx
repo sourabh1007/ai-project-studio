@@ -187,45 +187,41 @@ function ResponseToolbar({
     <div className="history-detail-toolbar">
       <button
         type="button"
-        className="history-detail-tool"
+        className={`history-detail-tool is-icon tone-copy${copied ? ' is-done' : ''}`}
         onClick={copy}
-        title="Copy response as Markdown"
+        title={copied ? 'Copied' : 'Copy response as Markdown'}
         aria-label={copied ? 'Response copied' : 'Copy response as Markdown'}
       >
-        {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-        <span>{copied ? 'Copied' : 'Copy'}</span>
+        {copied ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
       </button>
       <span className="sr-only" role="status">{copied ? 'Response copied to clipboard' : ''}</span>
       {copyError && <span role="alert" className="history-copy-error">Could not copy: {copyError}</span>}
       <button
         type="button"
-        className="history-detail-tool"
+        className="history-detail-tool is-icon tone-markdown"
         onClick={() => download('md')}
         title="Download response as Markdown (.md)"
         aria-label="Download response as Markdown"
       >
-        <DownloadMarkdownIcon size={13} />
-        <span>.md</span>
+        <DownloadMarkdownIcon size={15} />
       </button>
       <button
         type="button"
-        className="history-detail-tool"
+        className="history-detail-tool is-icon tone-html"
         onClick={() => download('html')}
         title="Download response as HTML (.html)"
         aria-label="Download response as HTML"
       >
-        <DownloadHtmlIcon size={13} />
-        <span>.html</span>
+        <DownloadHtmlIcon size={15} />
       </button>
       <button
         type="button"
-        className="history-detail-tool"
+        className="history-detail-tool is-icon tone-view"
         onClick={onToggleFullscreen}
         title={fullscreen ? 'Exit response full screen' : 'Open response full screen'}
         aria-label={fullscreen ? 'Exit response full screen' : 'Open response full screen'}
       >
-        {fullscreen ? <RestoreIcon size={13} /> : <ExpandIcon size={13} />}
-        <span>{fullscreen ? 'Restore' : 'Full screen'}</span>
+        {fullscreen ? <RestoreIcon size={15} /> : <ExpandIcon size={15} />}
       </button>
     </div>
   );

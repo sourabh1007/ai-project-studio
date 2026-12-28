@@ -152,7 +152,12 @@ const AUTOMATION_RUN_COLUMNS = [
   'acknowledged_run_ids',
   'acknowledged_snapshot_run_ids',
   'resolved_by_run_id',
+  'output',
 ] as const;
+
+const PRE_RUN_OUTPUT_AUTOMATION_RUN_COLUMNS = AUTOMATION_RUN_COLUMNS.filter(
+  (column) => column !== 'output',
+);
 
 const SUBAGENT_COLUMNS = [
   'id',
@@ -853,7 +858,8 @@ const AUTOMATION_TABLES: readonly TableSchema[] = [
     report TEXT,
     acknowledged_run_ids TEXT,
     acknowledged_snapshot_run_ids TEXT,
-    resolved_by_run_id TEXT
+    resolved_by_run_id TEXT,
+    output TEXT
   )`,
   },
   {
@@ -1244,6 +1250,12 @@ const ADDED_COLUMNS: readonly {
     schema: 'automations',
     column: 'report',
     ddl: 'ALTER TABLE automations.automation_runs ADD COLUMN report TEXT',
+  },
+  {
+    table: 'automation_runs',
+    schema: 'automations',
+    column: 'output',
+    ddl: 'ALTER TABLE automations.automation_runs ADD COLUMN output TEXT',
   },
   {
     table: 'usage_capture_state',
@@ -2181,6 +2193,10 @@ const RELOCATION_MIGRATIONS: readonly ManagedMigration[] = [
     ['id'],
     [
       defineVersion('current', AUTOMATION_RUN_COLUMNS),
+      defineVersion('pre-run-output', PRE_RUN_OUTPUT_AUTOMATION_RUN_COLUMNS, [
+        ...PRE_RUN_OUTPUT_AUTOMATION_RUN_COLUMNS,
+        'NULL',
+      ]),
       defineVersion(
         'pre-wp07-durable-occurrences',
         [
@@ -2208,6 +2224,7 @@ const RELOCATION_MIGRATIONS: readonly ManagedMigration[] = [
           'status',
           'detail',
           'session_id',
+          'NULL',
           'NULL',
           'NULL',
           'NULL',

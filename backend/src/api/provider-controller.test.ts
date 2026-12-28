@@ -180,7 +180,7 @@ describe('provider-controller', () => {
     expect(await handler(req({ body: { providerId: 'claude', remember: false, expectedRevision: 0 } }))).toMatchObject({
       status: 200, body: { defaultProvider: 'claude', remember: false, revision: 1 },
     });
-    expect(saveSelected).toHaveBeenCalledWith(null);
+    expect(saveSelected).toHaveBeenCalledWith(null, 'claude');
     expect(drainProviderWork).toHaveBeenCalledTimes(1);
     expect(await handler(req({ body: { providerId: 'copilot', remember: true, expectedRevision: 0 } }))).toMatchObject({
       status: 409, body: { error: { blockers: [] } },

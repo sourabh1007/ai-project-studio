@@ -10,6 +10,7 @@ import {
   createReviewLinkedRequirementReader,
   reviewContextConfigSchema,
   createReviewContextCollector,
+  isGuidance,
   resolveReviewContextConfig,
   reviewContextDefaults,
   reviewContextFingerprint,
@@ -704,6 +705,28 @@ describe('pinned review context', () => {
     expect(selected.skills).toHaveLength(1);
   });
 
+  it('bounds untrusted applyTo lists: nested groups split correctly and oversized or costly lists never apply', async () => {
+    const contents = {
+      '.github/instructions/nested.instructions.md': '---\napplyTo: "{docs/x.md,{src/a/b.ts,y}},"\n---\nNested',
+      '.github/instructions/named.instructions.md': '---\napplyTo: "AGENTS.md"\n---\nNamed',
+      '.github/instructions/long.instructions.md': `---\napplyTo: "src/**,${'x'.repeat(1100)}"\n---\nLong`,
+      '.github/instructions/many.instructions.md': `---\napplyTo: "${Array(33).fill('src/**').join(',')}"\n---\nMany`,
+      '.github/instructions/costly.instructions.md': `---\napplyTo: "${'*'.repeat(500)}z,src/**"\n---\nCostly`,
+    };
+    const port = source({
+      listFiles: async () => ({ files: Object.keys(contents).map((path) => ({ path })) }),
+      readFile: async (_cwd, _ref, path) => ({ content: contents[path as keyof typeof contents] }),
+    });
+    const changed = [node('src/a/b.ts'), node('pkg/AGENTS.md'),
+      ...Array.from({ length: 200 }, (_, i) => node(`lib/${'q'.repeat(100)}${i}.ts`))];
+    const started = performance.now();
+    const snapshot = await collect({ source: port }, review(changed));
+    expect(snapshot.skills.map((entry) => entry.source).sort()).toEqual([
+      `.github/instructions/named.instructions.md@${base}`, `.github/instructions/nested.instructions.md@${base}`,
+    ]);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it('automatically selects task skills by applicable paths or meaningful metadata, not generic terms', async () => {
     const contents = {
       '.github/skills/parity/SKILL.md': '---\napplyTo: "src/**/*.ts"\n---\nCheck protocol parity.',
@@ -1052,5 +1075,39 @@ describe('pinned review context', () => {
       await expect(createReviewContextCollector(deps).collect(current, phase === 'defaults' ? {} : { skillIds: ['selected'] }, controller.signal))
         .rejects.toThrow(`stop ${phase}`);
     }
+  });
+});
+
+describe('guidance glob matching', () => {
+  it('matches braces, nested braces, segment and name wildcards without expanding them', () => {
+    expect(isGuidance('ui/src/a.tsx', ['ui/**/*.{ts,tsx}'])).toBe(true);
+    expect(isGuidance('ui/a.ts', ['ui/**/*.{ts,tsx}'])).toBe(true);
+    expect(isGuidance('ui/a.js', ['ui/**/*.{ts,tsx}'])).toBe(false);
+    expect(isGuidance('src/c.md', ['src/{a,{b,c}}.md'])).toBe(true);
+    expect(isGuidance('src/{}.md', ['src/{}.md'])).toBe(true);
+    expect(isGuidance('a{b.md', ['a{b.md'])).toBe(true);
+    expect(isGuidance('x}y.md', ['x}y.md'])).toBe(true);
+    expect(isGuidance('a/b/deep/c', ['a/**'])).toBe(true);
+    expect(isGuidance('a/x/b.md', ['a/*.md'])).toBe(false);
+    expect(isGuidance('pkg/AGENTS.md', ['AGENTS.md'])).toBe(true);
+    expect(isGuidance('docs/x.md', ['docs/{a,}x.md'])).toBe(true);
+    expect(isGuidance('docs', ['docs/**'])).toBe(false);
+  });
+
+  it('recompiles after the pattern cache fills', () => {
+    for (let i = 0; i < 1030; i += 1) expect(isGuidance(`f${i}`, [`f${i}`])).toBe(true);
+  });
+
+  it('stays fast for many brace groups and repeated segment wildcards from untrusted applyTo', () => {
+    const groups = Array.from({ length: 24 }, (_, i) => `{a${i},b${i}}`).join('');
+    const nested = '**/'.repeat(12);
+    const started = performance.now();
+    for (let i = 0; i < 200; i += 1) {
+      expect(isGuidance(`dir/${'b0'}${Array.from({ length: 23 }, (_, j) => `a${j + 1}`).join('')}`, [groups])).toBe(false);
+      expect(isGuidance(`${'x/'.repeat(40)}y`, [`${nested}z`])).toBe(false);
+      expect(isGuidance('a'.repeat(60), [`${'*a'.repeat(30)}z`])).toBe(false);
+    }
+    expect(isGuidance(Array.from({ length: 24 }, (_, j) => `b${j}`).join(''), [groups])).toBe(true);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 });

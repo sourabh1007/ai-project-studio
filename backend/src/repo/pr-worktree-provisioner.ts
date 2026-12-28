@@ -126,8 +126,9 @@ export function describeFetchFailure(
   if (input.provider === 'azure-devops' && /couldn't find remote ref/i.test(text)) {
     const base =
       `Couldn't fetch pull request #${input.number}: its source branch ` +
-      `"${input.sourceBranch}" isn't published on the server, so Azure DevOps ` +
-      `won't serve it over git.`;
+      `"${input.sourceBranch}" isn't available on the server — either it was ` +
+      `deleted because the pull request was completed or abandoned, or it ` +
+      `isn't published, so Azure DevOps won't serve it over git.`;
     if (favouriteNote) {
       return (
         `${base} Auto-favourite result: ${favouriteNote}. If the branch still ` +

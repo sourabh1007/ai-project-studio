@@ -16,7 +16,7 @@
 // ABI, so only a matching major is acceptable; bumping CI's Node means bumping
 // this constant so the provisioned runtime keeps matching the shipped addon.
 
-const { spawnSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
 const { httpGetText, downloadToFile, extractArchive, sha256File, checksumFor } = require('./provision-io.cjs');
@@ -68,15 +68,19 @@ function isAcceptableMajor(version) {
 const isSupportedRuntime = (version) => version != null &&
   (version.major > 24 || (version.major === 24 && version.minor >= 20));
 
-/** Returns the installed version of a node binary via `node --version`, or null. */
-function readNodeVersion(binPath, runImpl = spawnSync) {
-  try {
-    const result = runImpl(binPath, ['--version'], { encoding: 'utf8', timeout: 10000 });
-    if (result.error || result.status !== 0) return null;
-    return parseVersion(result.stdout);
-  } catch {
-    return null;
-  }
+/**
+ * Resolves the installed version of a node binary via `node --version`, or null.
+ * Asynchronous so a slow first run (macOS Gatekeeper scan) never freezes the splash.
+ */
+function readNodeVersion(binPath, runImpl = execFile) {
+  return new Promise((resolve) => {
+    try {
+      runImpl(binPath, ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true },
+        (error, stdout) => resolve(error ? null : parseVersion(String(stdout))));
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 /**
@@ -113,10 +117,10 @@ function createNodeProvisioner(deps) {
   // lives directly under it (not under the archive's own folder name).
   const managedBinary = pathImpl.join(managedDir, platform === 'win32' ? 'node.exe' : pathImpl.join('bin', 'node'));
 
-  function overrideBinary() {
+  async function overrideBinary() {
     const override = env.CW_NODE_BIN;
     if (!override) return null;
-    const version = runVersion(override);
+    const version = await runVersion(override);
     // An explicit override is a power-user/dev escape hatch: accept any Node new
     // enough for the supported source runtime, trusting the operator to match the native ABI.
     if (isSupportedRuntime(version)) {
@@ -127,9 +131,9 @@ function createNodeProvisioner(deps) {
     return null;
   }
 
-  function managedBinaryIfValid() {
+  async function managedBinaryIfValid() {
     if (!fsImpl.existsSync(managedBinary)) return null;
-    const version = runVersion(managedBinary);
+    const version = await runVersion(managedBinary);
     if (isAcceptableMajor(version) && version.raw.replace(/^v/, '') === PINNED_VERSION) {
       return managedBinary;
     }
@@ -155,8 +159,8 @@ function createNodeProvisioner(deps) {
     }
   }
 
-  function systemBinary() {
-    const version = runVersion('node');
+  async function systemBinary() {
+    const version = await runVersion('node');
     if (isAcceptableMajor(version) && isSupportedRuntime(version)) {
       log(`using system Node on PATH (v${version.raw.replace(/^v/, '')})`);
       return 'node';
@@ -202,7 +206,7 @@ function createNodeProvisioner(deps) {
     fsImpl.rmSync(stagingDir, { recursive: true, force: true });
     try { fsImpl.rmSync(archivePath, { force: true }); } catch { /* best effort */ }
 
-    const version = runVersion(managedBinary);
+    const version = await runVersion(managedBinary);
     if (!isAcceptableMajor(version)) {
       throw new Error('Provisioned Node runtime failed to run');
     }
@@ -212,10 +216,10 @@ function createNodeProvisioner(deps) {
   }
 
   async function ensureNode() {
-    const override = overrideBinary();
+    const override = await overrideBinary();
     if (override) return override;
 
-    const existing = managedBinaryIfValid();
+    const existing = await managedBinaryIfValid();
     if (existing) {
       log(`reusing managed Node v${PINNED_VERSION}`);
       return existing;
@@ -223,7 +227,7 @@ function createNodeProvisioner(deps) {
 
     pruneStaleRuntimes();
 
-    const system = systemBinary();
+    const system = await systemBinary();
     if (system) return system;
 
     return installPinned();

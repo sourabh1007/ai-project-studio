@@ -14,19 +14,24 @@
 // silently. A tool whose spec can't be resolved for this platform returns null
 // (the caller treats it as "best effort, not available") rather than throwing.
 
-const { spawnSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const nodeFs = require('node:fs');
 const nodePath = require('node:path');
 const io = require('./provision-io.cjs');
 
-/** Runs `<bin> <probeArgs>` and returns true when it exits cleanly. */
-function runsOk(binPath, probeArgs, runImpl = spawnSync) {
-  try {
-    const result = runImpl(binPath, probeArgs, { encoding: 'utf8', timeout: 15000 });
-    return !result.error && result.status === 0;
-  } catch {
-    return false;
-  }
+/**
+ * Resolves true when `<bin> <probeArgs>` exits cleanly. Asynchronous so a slow
+ * first launch (macOS Gatekeeper scans, the Xcode `git` shim) never freezes the
+ * Electron main thread and its splash.
+ */
+function runsOk(binPath, probeArgs, runImpl = execFile) {
+  return new Promise((resolve) => {
+    try {
+      runImpl(binPath, probeArgs, { encoding: 'utf8', timeout: 15000, windowsHide: true }, (error) => resolve(!error));
+    } catch {
+      resolve(false);
+    }
+  });
 }
 
 /**
@@ -66,17 +71,17 @@ function createToolProvisioner(spec, deps = {}) {
   const toolDir = resolved ? pathImpl.join(runtimeDir, `${spec.id}-v${resolved.version}`) : null;
   const managedBinary = resolved ? pathImpl.join(toolDir, resolved.binSubPath) : null;
 
-  function overrideBinary() {
+  async function overrideBinary() {
     const override = spec.overrideEnv ? env[spec.overrideEnv] : undefined;
-    if (override && runProbe(override)) {
+    if (override && await runProbe(override)) {
       log(`using ${spec.overrideEnv} override at ${override}`);
       return { binary: override, binDir: pathImpl.dirname(override) };
     }
     return null;
   }
 
-  function managedIfValid() {
-    if (managedBinary && fsImpl.existsSync(managedBinary) && runProbe(managedBinary)) {
+  async function managedIfValid() {
+    if (managedBinary && fsImpl.existsSync(managedBinary) && await runProbe(managedBinary)) {
       return { binary: managedBinary, binDir: pathImpl.dirname(managedBinary) };
     }
     return null;
@@ -102,8 +107,8 @@ function createToolProvisioner(spec, deps = {}) {
     }
   }
 
-  function systemBinary() {
-    if (runProbe(spec.command)) {
+  async function systemBinary() {
+    if (await runProbe(spec.command)) {
       log(`using system ${spec.command} on PATH`);
       return { binary: spec.command, binDir: null };
     }
@@ -149,7 +154,7 @@ function createToolProvisioner(spec, deps = {}) {
     fsImpl.rmSync(stagingDir, { recursive: true, force: true });
     try { fsImpl.rmSync(archivePath, { force: true }); } catch { /* best effort */ }
 
-    if (!runProbe(managedBinary)) {
+    if (!await runProbe(managedBinary)) {
       throw new Error(`Provisioned ${spec.label} failed to run`);
     }
     log(`provisioned ${spec.label} v${resolved.version} at ${managedBinary}`);
@@ -158,10 +163,10 @@ function createToolProvisioner(spec, deps = {}) {
   }
 
   async function ensure() {
-    const override = overrideBinary();
+    const override = await overrideBinary();
     if (override) return override;
 
-    const existing = managedIfValid();
+    const existing = await managedIfValid();
     if (existing) {
       log(`reusing managed ${spec.label} v${resolved.version}`);
       return existing;
@@ -169,7 +174,7 @@ function createToolProvisioner(spec, deps = {}) {
 
     pruneStale();
 
-    const system = systemBinary();
+    const system = await systemBinary();
     if (system) return system;
 
     // Nothing on the system and no installable spec for this platform.

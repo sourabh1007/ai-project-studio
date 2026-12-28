@@ -222,6 +222,8 @@ export interface MetaPoolsStatus {
     state: 'disabled' | 'unavailable' | 'starting' | 'running' | 'failed';
     providerId: string;
     message: string;
+    /** No CLI is active (e.g. it was not remembered); the user must choose one. */
+    selectionRequired?: true;
   };
   history?: { samples: import('./capacity-history.js').CapacityPoint[]; error: string | null };
   /** Self-healing state: incidents, attempts and the actions the user can take. */

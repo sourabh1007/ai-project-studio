@@ -1,13 +1,15 @@
 import type { MetaUsageRepo } from '../meta/meta-usage-contract.js';
 import type { UsageRollupService } from '../usage-rollup/usage-rollup-service.js';
 import { parseGranularity } from '../usage-rollup/usage-rollup-service.js';
-import type { UsageRollup, UsageSessionReader } from '../usage-rollup/usage-rollup-contract.js';
+import type { UsageOperationReader, UsageRollup, UsageSessionReader } from '../usage-rollup/usage-rollup-contract.js';
+import { foldActivityUsage } from '../usage-rollup/activity-usage.js';
 import { isProviderExposed } from '../provider/default-provider-selection.js';
 import type { Route } from './http-contract.js';
 import { z } from 'zod';
 
 interface UsageRollupControllerDeps {
   sessions?: UsageSessionReader;
+  operations?: UsageOperationReader;
   rollups: UsageRollupService;
   metaUsage: Pick<MetaUsageRepo, 'listRecent'>;
   /** Upper bound on rows returned by the IDE activity feed. */
@@ -81,6 +83,16 @@ export function createUsageRollupRoutes(
       path: '/usage/ide/rollup',
       handler: (req) => read(req.query, (window) =>
         deps.rollups.ide(parseGranularity(req.query.granularity), window)),
+    },
+    {
+      method: 'get',
+      path: '/usage/ide/operations',
+      handler: (req) => {
+        const parsed = windowSchema.safeParse({ from: req.query.from, to: req.query.to });
+        if (!parsed.success) return { status: 400, body: { error: 'Expected valid UTC from/to dates, exclusive to, at most 366 days.' } };
+        if (!deps.operations) return { status: 503, body: { error: 'Operation usage index unavailable.' } };
+        return { status: 200, body: { activities: foldActivityUsage(deps.operations.ideOperations(parsed.data)) } };
+      },
     },
     {
       method: 'get',

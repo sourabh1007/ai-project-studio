@@ -131,6 +131,16 @@ re-check every 2 s. Unhealthy workers are retired and replaced.
   with `queue-full`.
 
 Settings ▸ Metasession and `GET /meta/pools` show live ready/warming/busy counts.
+The settings page is one live flow diagram: requests travel as dots along the
+wires CLI → process gate → IDE pool (`reservedSize`) / agent pool (`size`), each
+session is a slot coloured warming/idle/busy, and every stage has a tone
+(off/idle/live/warn/fail). The first failing stage breaks its incoming wire and
+heads a fault list (boot failures, held-back capacity, closed admission, CLI or
+health problems, unreachable status) with the fix beside it. The **Keep
+metasessions warm** switch and the lane size steppers sit on the diagram;
+memory per session, credentials, history and model are under Advanced. When no
+CLI is active, availability reports `selectionRequired: true` and the fault
+offers **Choose CLI**.
 Each busy session's `live` turn carries a bounded view: the first 2,000 prompt
 characters (`prompt`, full length in `promptChars`), the last 16,000 streamed
 reply characters (`response`, total in `responseChars`) and the last 200
@@ -177,6 +187,16 @@ explicit custom path must match its configured provider. Agency runs
 `agency copilot -- --acp` with its native MCP and authentication policy, never
 a substituted Copilot provider. Prewarming can initialize native MCP servers or
 require sign-in; Studio never answers authentication for you.
+
+For Copilot and Agency warm turns that finish with no streamed text (some
+routed models write the final answer to the session transcript without
+streaming it over ACP), the runner recovers the last top-level assistant
+message after the latest user message from
+`~/.copilot/session-state/<id>/events.jsonl`
+(`provider/cli-store/cli-session-transcript.ts`) and logs
+"Reply recovered from the CLI session transcript". The same transcript's
+`session.usage_record` events supply warm-turn AIC when the CLI session store
+hasn't been flushed yet (`cli-event-usage-source.ts`).
 
 ## Review Board fan-out
 

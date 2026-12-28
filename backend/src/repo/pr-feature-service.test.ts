@@ -573,4 +573,47 @@ describe('pr-feature-service', () => {
       expect(provisioned).toEqual([]);
     });
   });
+
+  describe('merged or closed pull requests', () => {
+    it('explains a merged PR instead of fetching it (pull latest)', async () => {
+      const { svc, provisioned, refreshed } = harness({
+        getPull: () => Promise.resolve({ ...pull, state: 'merged', closedAt: '2025-03-04T10:00:00Z' }),
+      });
+      await expect(svc.pullLatest('f1')).rejects.toThrow(
+        /Pull request #12 was already merged on 2025-03-04, so there are no open changes left to review/,
+      );
+      expect(provisioned).toEqual([]);
+      expect(refreshed).toEqual([]);
+    });
+
+    it('explains a merged PR without a date on import', async () => {
+      const { svc, provisioned, created } = harness({
+        getPull: () => Promise.resolve({ ...pull, state: 'merged' }),
+      });
+      await expect(svc.createFromPull('r1', 12)).rejects.toThrow(
+        /^Pull request #12 was already merged, so/,
+      );
+      expect(provisioned).toEqual([]);
+      expect(created).toEqual([]);
+    });
+
+    it('explains a closed PR on convert', async () => {
+      const { svc, provisioned } = harness({
+        getPull: () => Promise.resolve({ ...pull, state: 'closed', closedAt: '2025-05-06T00:00:00Z' }),
+        find: () => null,
+      });
+      await expect(svc.convertToPrFeature('r1', 12, 'existing-f')).rejects.toThrow(
+        "Pull request #12 was closed without merging on 2025-05-06, so it can't be reviewed.",
+      );
+      expect(provisioned).toEqual([]);
+    });
+
+    it('reviews an open PR normally', async () => {
+      const { svc, refreshed } = harness({
+        getPull: () => Promise.resolve({ ...pull, state: 'open' }),
+      });
+      await svc.pullLatest('f1');
+      expect(refreshed).toEqual(['f1']);
+    });
+  });
 });

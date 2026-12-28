@@ -1,4 +1,4 @@
-import { NotFoundError } from '../kernel/error-types.js';
+import { NotFoundError, ValidationError } from '../kernel/error-types.js';
 import type { Feature } from '../feature/feature-contract.js';
 import type { FeatureService } from '../feature/feature-service.js';
 import type { Repository } from './repo-contract.js';
@@ -11,6 +11,29 @@ import type { ProvisionedWorktree, ProvisionStatusListener } from './pr-worktree
 import type { PrReview } from '../pr-review/pr-review-contract.js';
 import type { PrReviewService } from '../pr-review/pr-review-service.js';
 import type { ReviewOptions } from '../review-board/review-run-contract.js';
+
+/**
+ * Rejects a merged or closed pull request with a plain-language reason before
+ * any git fetch runs. Once a PR completes its source branch is usually deleted,
+ * so the fetch would otherwise fail with an opaque "couldn't find remote ref".
+ */
+export function assertReviewablePull(pull: RemotePullRequest): void {
+  if (pull.state !== 'merged' && pull.state !== 'closed') return;
+  const day = pull.closedAt ? pull.closedAt.slice(0, 10) : null;
+  const when = day ? ` on ${day}` : '';
+  if (pull.state === 'merged') {
+    throw new ValidationError(
+      `Pull request #${pull.number} was already merged${when}, so there are no ` +
+        'open changes left to review. Its source branch is usually deleted on ' +
+        'merge, so the code can no longer be fetched. Review a newer pull ' +
+        'request, or reopen this one to review it again.',
+    );
+  }
+  throw new ValidationError(
+    `Pull request #${pull.number} was closed without merging${when}, so it can't ` +
+      'be reviewed. Reopen it on the server to review it again.',
+  );
+}
 
 export interface PrImportOptions {
   autoReview?: boolean;
@@ -144,6 +167,7 @@ export function createPrFeatureService(
           `Pull request #${number} not found in ${repo.name}`,
         );
       }
+      assertReviewablePull(pull);
       const worktree = await deps.provisionWorktree(repo, pull, onStatus);
       const feature = await deps.features.create({
         name: `PR #${pull.number}: ${pull.title}`,
@@ -226,6 +250,7 @@ export function createPrFeatureService(
           `Pull request #${number} not found in ${repo.name}`,
         );
       }
+      assertReviewablePull(pull);
       const worktree = await deps.provisionWorktree(repo, pull);
       // Repoint the same feature's sessions onto the PR worktree so it behaves
       // like any other PR feature, without changing its id (which preserves the
@@ -262,6 +287,7 @@ export function createPrFeatureService(
       // current head, so the worktree the review reruns against is the latest
       // remote state. The refresh then rebuilds every step from that worktree,
       // recording the new head SHA so the board shows the commit under review.
+      assertReviewablePull(pull);
       const worktree = await deps.provisionWorktree(repo, pull);
       return deps.reviews.refresh(featureId, worktree.headSha);
     },

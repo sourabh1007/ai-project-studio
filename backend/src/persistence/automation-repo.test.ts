@@ -187,6 +187,7 @@ describe('automation-repo', () => {
       acknowledgedRunIds: null,
       acknowledgedSnapshotRunIds: null,
       resolvedByRunId: null,
+      output: null,
     });
     expect(repo.findOpenRun('a1')?.id).toBe('queued');
     expect(repo.listOpenRuns().map((item) => item.id)).toEqual(['queued']);
@@ -201,6 +202,7 @@ describe('automation-repo', () => {
       endedAt: '2026-01-01T00:00:02.000Z',
       detail: 'done',
       report: 'saved report',
+      output: 'exit 0\nall green',
     });
 
     expect(repo.findOpenRun('a1')).toBeNull();
@@ -209,6 +211,7 @@ describe('automation-repo', () => {
       occurrenceKey: 'manual-1',
       status: 'ok',
       report: 'saved report',
+      output: 'exit 0\nall green',
     });
     db.close();
   });

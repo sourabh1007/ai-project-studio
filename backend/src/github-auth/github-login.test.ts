@@ -13,10 +13,41 @@ function fixture() {
     identify: vi.fn().mockResolvedValue('new-account'),
     readToken: vi.fn<(login?: string) => Promise<CredentialRead>>().mockResolvedValue(ready),
     run: vi.fn().mockResolvedValue(ok).mockResolvedValueOnce({ ...ok, stdout: 'existing-account\n' }),
+    sleep: vi.fn().mockResolvedValue(undefined),
   };
 }
 
 describe('GitHub keyring activation recovery', () => {
+  it('retries once and succeeds when the keyring failure was transient', async () => {
+    const deps = fixture();
+    deps.login.mockResolvedValueOnce(failure).mockResolvedValueOnce({ code: 0, stderr: '' });
+    expect(await createGithubLogin(deps)(token)).toEqual({ code: 0, stderr: '' });
+    expect(deps.run).not.toHaveBeenCalled();
+  });
+
+  it('surfaces gh reason with token-like text redacted, or a plain message when gh gives none', async () => {
+    const deps = fixture();
+    deps.run.mockReset().mockResolvedValue({ code: 1, stdout: '', stderr: '' });
+    deps.login.mockResolvedValue({ code: 1, stderr: 'failed to move active token in keyring: denied for gho_abc123\nmore' });
+    const result = await createGithubLogin(deps)(token);
+    expect(result.stderr).toMatch(/Credential store reported: denied for \[redacted\]$/);
+    deps.login.mockResolvedValue({ code: 1, stderr: 'failed to move active token in keyring' });
+    expect((await createGithubLogin(deps)(token)).stderr).not.toContain('reported');
+  });
+
+  it('uses a real timer between attempts by default', async () => {
+    vi.useFakeTimers();
+    try {
+      const { sleep: _sleep, ...deps } = fixture();
+      deps.login.mockResolvedValueOnce(failure).mockResolvedValueOnce({ code: 0, stderr: '' });
+      const pending = createGithubLogin(deps)(token);
+      await vi.advanceTimersByTimeAsync(750);
+      expect(await pending).toEqual({ code: 0, stderr: '' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([{ code: 0, stderr: '' }, { code: 1, stderr: 'network unavailable' }])('leaves normal login results alone: %j', async (result) => {
     const deps = fixture();
     deps.login.mockResolvedValue(result);
@@ -35,7 +66,8 @@ describe('GitHub keyring activation recovery', () => {
       [['config', 'set', '--host', 'github.com', 'user', 'new-account']],
     ]);
     expect(JSON.stringify(deps.run.mock.calls)).not.toContain(token);
-    expect(deps.login).toHaveBeenCalledTimes(1);
+    expect(deps.login).toHaveBeenCalledTimes(2);
+    expect(deps.sleep).toHaveBeenCalledWith(750);
   });
 
   it.each([
@@ -44,7 +76,7 @@ describe('GitHub keyring activation recovery', () => {
   ])('does not mutate unknown existing account metadata: %j', async (current) => {
     const deps = fixture();
     deps.run.mockReset().mockResolvedValue({ ...current, stderr: '' });
-    expect(await createGithubLogin(deps)(token)).toMatchObject({ code: 1, stderr: expect.stringContaining('credential-store error') });
+    expect(await createGithubLogin(deps)(token)).toMatchObject({ code: 1, stderr: expect.stringContaining('Credential store reported: Not enough memory resources') });
     expect(deps.identify).not.toHaveBeenCalled();
     expect(deps.run).toHaveBeenCalledTimes(1);
   });

@@ -528,7 +528,7 @@ describe('automation-scheduler persistence', () => {
       expect.objectContaining({
         phase: 'finished',
         status: 'ok',
-        detail: 'Checked: completed',
+        detail: 'Condition not met · completed',
       }),
     );
   });

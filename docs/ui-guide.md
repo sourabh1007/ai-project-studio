@@ -428,9 +428,15 @@ Background jobs), **Advanced** (Configuration — schema-driven module config).
   default, `y`, or off; `lib/provider-selection.ts`), **Show unavailable IDE
   features (experimental)**.
 - **Metasession** (`metasession-pools-section.tsx`, `metasession-health.tsx`):
-  health banner with fixes, credential source, IDE/Agent/Other CLI lanes,
-  limits, capacity and usage charts. The same health feeds the status-bar dot
-  and a sticky **Fix** notification. Clicking a session chip opens its details
+  one animated live flow diagram (`metasession-flow.tsx`, pure model
+  `lib/metasession-flow.ts`) is the whole page: Requests → CLI → process gate →
+  IDE/Agent lanes, with traffic dots per wire, a tone per stage
+  (off/idle/live/warn/fail), a broken wire (✕) into the first failing stage and
+  a fault list (upstream first) with inline fixes (**Choose CLI**, **Retry**,
+  health actions). The warm switch and lane size steppers live on the diagram;
+  **Advanced** holds memory per session, credentials/health, capacity history,
+  usage and the provider/model picker. The same health feeds the status-bar dot
+  and a sticky **Fix** notification. Clicking a session slot opens its details
   with a mini **console** (`metasession-console.tsx`): the running command,
   collapsible prompt, streamed tool activity and reply (auto-follows unless
   scrolled up), and a prompt box (Ctrl+Enter) that runs a turn on that idle
@@ -468,11 +474,14 @@ Background jobs), **Advanced** (Configuration — schema-driven module config).
   `gh auth token --user`, never by switching the default.
 - `features/bootstrap/provider-install-gate.tsx` is the first-run CLI gate:
   detects without installing, requires an explicit choice, status checks are
-  bounded (15 s) and **Continue without waiting** is always available. When the
-  only blockers are the app's own idle startup workers (warm pool, model
-  probe), choosing a CLI stops them and switches without a confirmation;
-  **Switch active CLI?** appears only when user work (for example a restored
-  terminal) would be interrupted.
+  bounded (15 s) and **Continue without waiting** is always available. While no
+  CLI is active yet, running processes can only be the app's own startup probes,
+  so the first choice is a plain selection: no blockers are listed and no
+  confirmation appears (the backend neither drains nor refuses it). When
+  switching away from an active CLI and the only blockers are the app's own idle
+  workers (warm pool, model probe), choosing a CLI stops them and switches
+  without a confirmation; **Switch active CLI?** appears only when user work
+  (for example a running terminal) would be interrupted.
 - `features/bootstrap/cli-selector.tsx` switches the active CLI after
   confirmation; it preserves every provider's sessions and history.
 
@@ -620,6 +629,17 @@ motion tokens from the Appearance preferences at runtime.
   included, via `useAnimatedPresence`/`playExitGhost`); **Off** removes all
   motion. Loading indicators keep a calm rotation unless Motion is Off
   (`hooks/use-motion.ts`).
+- **Buttons and press feedback:** every enabled `button`, `[role=button]`
+  and `summary` shows a pointer cursor and a faint hover tint. Disabled ones
+  show `not-allowed` and are dimmed and desaturated. These are
+  zero-specificity `:where()` rules in `motion.css`, so feature styles still
+  win. `lib/press-feedback.ts` (installed once in `main.tsx`) adds a ripple
+  from the pointer, or from the centre for Enter/Space, and sets
+  `--press-scale` so presses shrink a control by about 2px whatever its size.
+  Reduced or Off motion skips the ripple. Compact toolbars use icon-only
+  buttons (`.history-detail-tool.is-icon`), tinted by what they do: copy uses
+  the accent, Markdown sky, HTML amber, full screen violet, and done green.
+  Each keeps a `title` tooltip and an `aria-label`.
 - **Usage first load:** a skeleton reserves the KPI row and period chart at
   their final size, so arriving data causes no layout shift (CLS ≈ 0.003,
   previously 0.37).

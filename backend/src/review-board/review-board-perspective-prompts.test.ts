@@ -40,13 +40,16 @@ describe('review-board perspective prompt system', () => {
   });
   it('asks for plain-English before/after diagrams grounded in the captured code rather than invented flows', () => {
     const { focus, issueFormat } = DEFAULT_PERSPECTIVE_PROMPTS['problem-solution'];
-    expect(focus).toContain('small ASCII diagram');
+    expect(focus).toContain('a high-level diagram');
+    expect(focus).toContain('a low-level diagram');
     expect(focus).toContain('raw ASCII');
     expect(focus).toContain('not Markdown fences');
     expect(focus).toContain('Every node and arrow must follow from captured evidence');
     expect(focus).toContain('omit its rationale');
-    expect(issueFormat).toContain('"Problem diagram"');
-    expect(issueFormat).toContain('"Solution diagram"');
+    for (const label of ['Problem high-level diagram', 'Problem low-level diagram', 'Solution high-level diagram', 'Solution low-level diagram']) {
+      expect(issueFormat).toContain(`"${label}"`);
+      expect(PROBLEM_SOLUTION_EXPLANATION_OUTPUT).toContain(`"${label}"`);
+    }
   });
   it('fixes exact location guidance in the non-editable response contract', () => {
     expect(RESPONSE_ENVELOPE).toContain('"location": { "path": "<repo-relative path>",');

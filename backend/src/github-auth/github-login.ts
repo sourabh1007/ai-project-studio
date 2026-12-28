@@ -2,17 +2,36 @@ import { GITHUB_LOGIN_PATTERN, type GhRunner } from './github-auth-service.js';
 import type { GhLoginRunner } from './github-device-auth.js';
 import type { CredentialRead } from '../kernel/credential-read.js';
 
-const STORAGE_ERROR = 'GitHub authorization completed, but GitHub CLI could not activate the saved account in the Windows credential store. Update GitHub CLI and retry. This credential-store error is not a measurement of available RAM. Other saved accounts were not removed.';
+const KEYRING_FAILURE = /failed to move active token in keyring:?\s*([^\r\n]*)/i;
+const BASE_ERROR = 'GitHub authorization completed, but GitHub CLI could not make this account active in the OS credential store. Other saved accounts were not removed.';
+const RETRY_DELAY_MS = 750;
+
+/** gh's own reason (e.g. the Windows CredWrite error), with anything token-like removed. */
+function storageError(stderr: string): string {
+  const reason = KEYRING_FAILURE.exec(stderr)?.[1]
+    ?.replace(/\b(gh[opsur]_|github_pat_)\w+/g, '[redacted]')
+    .trim()
+    .slice(0, 200);
+  return reason ? `${BASE_ERROR} Credential store reported: ${reason}` : BASE_ERROR;
+}
 
 export function createGithubLogin(deps: {
   login: GhLoginRunner;
   identify: (token: string) => Promise<string | null>;
   readToken: (login?: string) => Promise<CredentialRead>;
   run: GhRunner;
+  sleep?: (ms: number) => Promise<void>;
 }): GhLoginRunner {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   return async (token) => {
-    const result = await deps.login(token);
-    if (result.code === 0 || !/failed to move active token in keyring/i.test(result.stderr)) return result;
+    let result = await deps.login(token);
+    if (result.code === 0 || !KEYRING_FAILURE.test(result.stderr)) return result;
+    // gh rolls the keyring back on this failure; a brief retry clears transient
+    // contention with concurrent `gh auth` reads during sign-in.
+    await sleep(RETRY_DELAY_MS);
+    result = await deps.login(token);
+    if (result.code === 0 || !KEYRING_FAILURE.test(result.stderr)) return result;
+    const STORAGE_ERROR = storageError(result.stderr);
 
     let previous: string | null = null;
     let changed = false;

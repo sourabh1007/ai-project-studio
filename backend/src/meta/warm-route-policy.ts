@@ -51,7 +51,7 @@ export function warmPoolAvailability(input: {
 }): NonNullable<MetaPoolsStatus['availability']> {
   const result = (state: NonNullable<MetaPoolsStatus['availability']>['state'], message: string) =>
     ({ state, providerId: input.providerId, message });
-  if (input.selectionRequired) return result('unavailable', 'Select a CLI to check warm-session availability.');
+  if (input.selectionRequired) return { ...result('unavailable', 'No CLI is active, so metasessions cannot start. Choose a CLI to continue.'), selectionRequired: true };
   if (!input.installed) return result('unavailable', 'The selected CLI is not installed.');
   if (input.transport !== 'acp') return result('unavailable', 'This provider runs AI requests on demand; reusable warm sessions are not supported.');
   if (input.warmProviderId !== input.providerId) return result('unavailable', 'The warm executable does not match the selected CLI.');

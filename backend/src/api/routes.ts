@@ -238,6 +238,7 @@ export interface ApiRoutesDeps {
   ideUsage: IdeUsageService;
   usageRollups: UsageRollupService;
   usageSessions?: import('../usage-rollup/usage-rollup-contract.js').UsageSessionReader;
+  usageOperations?: import('../usage-rollup/usage-rollup-contract.js').UsageOperationReader;
   metaUsageLookup: Pick<MetaUsageRepo, 'listRecent'>;
   usageActivityLimit: number;
   planUsage: PlanUsageService;
@@ -461,6 +462,7 @@ export function createApiRoutes(deps: ApiRoutesDeps): Route[] {
     ...createUsageRollupRoutes({
       rollups: deps.usageRollups,
       sessions: deps.usageSessions,
+      operations: deps.usageOperations,
       metaUsage: deps.metaUsageLookup,
       activityLimit: deps.usageActivityLimit,
       microsoftSignedIn: deps.microsoftSignedIn,

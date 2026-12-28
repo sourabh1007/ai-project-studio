@@ -265,22 +265,24 @@ export function reviewContextText(text: string): string {
     !/^[ \t]*Import reference: [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}[ \t]*$/i.test(line)).join('\n').trim();
 }
 
-function reviewedNarrative(analysis: PerspectiveAnalysis | undefined, labels: RegExp, diagramLabel: string): string | undefined {
+/** Narrative plus its high-level diagram (current or legacy label) so exports and comments keep a picture. */
+function reviewedNarrative(analysis: PerspectiveAnalysis | undefined, labels: RegExp, kind: 'problem' | 'solution'): string | undefined {
   if (!analysis || analysis.skipped) return undefined;
   const text = analysis.rationale.find((point) => labels.test(point.label.trim()) && point.detail.trim())?.detail.trim();
   if (!text) return undefined;
-  const diagram = analysis.rationale.find((point) => point.label.trim().toLowerCase() === diagramLabel)?.detail.trim();
+  const diagramLabels = [`${kind} high-level diagram`, `${kind} diagram`];
+  const diagram = analysis.rationale.find((point) => diagramLabels.includes(point.label.trim().toLowerCase()) && point.detail.trim())?.detail.trim();
   return diagram && !text.includes(diagram) ? `${text}\n\n\`\`\`text\n${diagram}\n\`\`\`` : text;
 }
 
 export function reviewedProblem(analyses: Record<string, PerspectiveAnalysis>, fallback: string): string {
-  return reviewedNarrative(analyses['problem-solution'], /^(?:problem(?: statement)?)$/i, 'problem diagram') ||
+  return reviewedNarrative(analyses['problem-solution'], /^(?:problem(?: statement)?)$/i, 'problem') ||
     reviewContextText(fallback) || 'The problem has not been explained yet. Start a review to analyse the captured code and PR description.';
 }
 
 export function reviewedSolution(analyses: Record<string, PerspectiveAnalysis>): string {
   for (const id of ['problem-solution', 'architecture']) {
-    const text = reviewedNarrative(analyses[id], /^(?:solution(?: implemented)?|implementation|flow)$/i, 'solution diagram');
+    const text = reviewedNarrative(analyses[id], /^(?:solution(?: implemented)?|implementation|flow)$/i, 'solution');
     if (text) return text;
   }
   return 'The review has not explained the solution yet. Retry the incomplete review to analyse how the code changes address the problem.';

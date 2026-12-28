@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createActiveProviderPolicy, type ActiveProviderPolicyDeps } from './active-provider.js';
-import { PROVIDER_SELECTION_NAMESPACE, providerSelectionConfigSchema, providerSelectionDefaults } from './provider-selection/config.js';
+import {
+  PROVIDER_SELECTION_NAMESPACE, initialProviderSelection, providerSelectionConfigSchema, providerSelectionDefaults,
+} from './provider-selection/config.js';
 
 function setup(overrides: Partial<ActiveProviderPolicyDeps> = {}) {
   const saveSelected = vi.fn();
@@ -17,8 +19,16 @@ function setup(overrides: Partial<ActiveProviderPolicyDeps> = {}) {
 describe('active provider policy', () => {
   it('validates the module configuration', () => {
     expect(PROVIDER_SELECTION_NAMESPACE).toBe('providerSelection');
-    expect(providerSelectionConfigSchema.parse(providerSelectionDefaults)).toEqual({ providerId: null, allowInternalAgency: false });
-    expect(providerSelectionConfigSchema.parse({ providerId: ' claude ' })).toEqual({ providerId: 'claude', allowInternalAgency: false });
+    expect(providerSelectionConfigSchema.parse(providerSelectionDefaults)).toEqual({ providerId: null, allowInternalAgency: false, sessionProviderId: null, sessionOwnerPid: null });
+    expect(providerSelectionConfigSchema.parse({ providerId: ' claude ' })).toEqual({ providerId: 'claude', allowInternalAgency: false, sessionProviderId: null, sessionOwnerPid: null });
+  });
+
+  it('restores an unremembered choice only for the desktop process that made it', () => {
+    const saved = providerSelectionConfigSchema.parse({ providerId: null, sessionProviderId: 'claude', sessionOwnerPid: 42 });
+    expect(initialProviderSelection(saved, 42)).toEqual({ providerId: 'claude', remember: false });
+    expect(initialProviderSelection(saved, 43)).toEqual({ providerId: null, remember: false });
+    expect(initialProviderSelection({ ...saved, sessionOwnerPid: null }, 0)).toEqual({ providerId: null, remember: false });
+    expect(initialProviderSelection({ ...saved, providerId: 'copilot' }, 43)).toEqual({ providerId: 'copilot', remember: true });
     expect(providerSelectionConfigSchema.safeParse({ providerId: '' }).success).toBe(false);
   });
 
@@ -47,7 +57,7 @@ describe('active provider policy', () => {
     policy = setup({ saveSelected: save }).policy;
     expect(() => policy.select('claude')).toThrow('disk full');
     expect(policy.get()).toMatchObject({ providerId: 'copilot', revision: 0 });
-    expect(save).toHaveBeenCalledWith('claude');
+    expect(save).toHaveBeenCalledWith('claude', 'claude');
   });
 
   it('prevents reentrant execution or selection from synchronous persistence notifications', () => {
@@ -92,6 +102,17 @@ describe('active provider policy', () => {
     expect(policy.select('claude').blockers).toEqual([]);
   });
 
+  it('never blocks or drains the first choice for app-owned startup processes', async () => {
+    const externalBlockers = vi.fn(() => [{ kind: 'process', id: 'cold-processes', label: '1 AI CLI processes' }]);
+    const drain = vi.fn(async () => {});
+    const first = setup({ initialProviderId: null, externalBlockers });
+    expect(first.policy.select('claude', false)).toMatchObject({ providerId: 'claude', selectionRequired: false });
+    const second = setup({ initialProviderId: null, externalBlockers });
+    expect(await second.policy.switchTo('claude', false, 0, drain)).toMatchObject({ providerId: 'claude' });
+    expect(drain).not.toHaveBeenCalled();
+    expect(() => second.policy.select('copilot')).toThrow('Stop all CLI work');
+  });
+
   it('rechecks runtime eligibility before admission', () => {
     let allowed = true;
     const { policy } = setup({ isEligible: () => allowed });
@@ -115,11 +136,11 @@ describe('active provider policy', () => {
     expect(policy.get().remember).toBe(true);
     const lease = policy.acquire();
     expect(policy.select('copilot', false)).toMatchObject({ providerId: 'copilot', remember: false, revision: 1 });
-    expect(saveSelected).toHaveBeenLastCalledWith(null);
+    expect(saveSelected).toHaveBeenLastCalledWith(null, 'copilot');
     expect(policy.acquire().providerId).toBe('copilot');
     expect(setup({ initialProviderId: null }).policy.get().selectionRequired).toBe(true);
     expect(policy.select('copilot', true)).toMatchObject({ remember: true, revision: 2 });
-    expect(saveSelected).toHaveBeenLastCalledWith('copilot');
+    expect(saveSelected).toHaveBeenLastCalledWith('copilot', 'copilot');
     lease.release();
   });
 
@@ -136,7 +157,7 @@ describe('active provider policy', () => {
     lease.release();
     finish();
     expect(await switching).toMatchObject({ providerId: 'claude', remember: false, revision: 1 });
-    expect(saveSelected).toHaveBeenCalledWith(null);
+    expect(saveSelected).toHaveBeenCalledWith(null, 'claude');
     await expect(policy.switchTo('copilot', true, 0, drain)).rejects.toThrow('changed');
   });
 

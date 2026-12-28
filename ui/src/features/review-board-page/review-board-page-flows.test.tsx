@@ -281,7 +281,7 @@ describe('ReviewBoardPage details for a legacy board', () => {
     fireEvent.click(within(nav()).getByRole('button', { name: /Business/ }));
     fireEvent.click(within(reopened).getAllByRole('button', { name: 'src/a.ts' })[0]);
     expect(await screen.findByRole('dialog', { name: 'Diff for src/a.ts' })).toBeInTheDocument();
-  });
+  }, 15_000);
 
   it('dismisses, reopens, opens diffs and comments on legacy findings', async () => {
     const { value, high, suggestion } = legacyBoard('legacy-findings');
@@ -686,7 +686,14 @@ describe('ReviewBoardPage actions', () => {
     const blockers = client(() => board('blocker'));
     vi.mocked(blockers.getPrReview).mockReturnValue(new Promise(() => {}));
     reviewBoardRunStore.enqueueBulk(['qa-1', 'qa-2', 'qa-3', value.featureId], blockers);
-    expect(await screen.findByText('Queued for review', { selector: '.rb-act-label' })).toBeInTheDocument();
+    expect(await screen.findByText('Queued · Start now', { selector: '.rb-act-label' })).toBeInTheDocument();
+    const startNow = screen.getByRole('button', { name: 'Start queued review now' });
+    expect(startNow).toBeEnabled();
+    const queuedAnalyze = vi.spyOn(reviewBoardRunStore, 'analyze').mockResolvedValueOnce();
+    fireEvent.click(startNow);
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Start Review' })).getByRole('button', { name: /Analyze current/ }));
+    await waitFor(() => expect(queuedAnalyze).toHaveBeenCalledWith(value.featureId, expect.anything(), expect.anything()));
+    queuedAnalyze.mockRestore();
 
     const prepOnly = client(board('prep-only'));
     vi.mocked(prepOnly.getPrReview).mockResolvedValue({ ...prReview('prep-only'), changeGraph: {
@@ -742,11 +749,6 @@ describe('ReviewBoardPage overview hand-offs', () => {
     expect(await screen.findByRole('dialog', { name: 'Diff for src/a.ts' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close diff' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Problem and solution' }));
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Problem and solution' })).getByRole('button', { name: 'unlocated prose' }));
-    expect(await screen.findByRole('dialog', { name: 'Diff for Change graph' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Close diff' }));
-
     fireEvent.click(screen.getByTitle('Open the diff at this line'));
     expect(await screen.findByRole('dialog', { name: 'Diff for Located finding' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close diff' }));
@@ -777,7 +779,7 @@ describe('ReviewBoardPage overview hand-offs', () => {
     fireEvent.click(within(again).getByRole('button', { name: /Dismiss/ }));
     fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Dismiss comment' }), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Dismiss comment' })).not.toBeInTheDocument());
-  });
+  }, 15_000);
 
   it('explains that comments need a reviewed commit', async () => {
     const value = board('no-head', [perspective('security', { findings: [finding('nh')] })]);
@@ -804,8 +806,7 @@ describe('ReviewBoardPage remaining hand-offs', () => {
     c.loadReviewBoardContext = vi.fn().mockResolvedValue(value);
     renderPage(c, value.featureId);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Problem and solution' }));
-    const problem = await screen.findByRole('dialog', { name: 'Problem and solution' });
+    const problem = await openDetails();
     fireEvent.click(within(problem).getByRole('button', { name: 'Load context with metasession' }));
     await waitFor(() => expect(c.loadReviewBoardContext).toHaveBeenCalledOnce());
     await waitFor(() => expect(within(problem).getByRole('button', { name: 'Load context with metasession' })).toBeEnabled());

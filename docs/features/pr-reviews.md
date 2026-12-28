@@ -30,12 +30,20 @@ not the sum of parallel reviews).
 
 Opening an existing PR feature never resets its review or starts graph/AI work.
 
+Only open pull requests can be checked out. Importing a PR, converting a
+feature to one, or **Take latest** on a PR that was already merged (GitHub
+`MERGED`, Azure DevOps completed) or closed/abandoned stops before any git
+fetch. It reports that the PR was merged or closed (with the date when known)
+and that its source branch is gone, rather than a raw git error.
+
 ## The Review Board
 
 The board header shows:
 
 - **Start review** / **Retry review** (resumes incomplete perspectives) /
-  **Queued for review**, and **Cancel review** while running.
+  **Queued · Start now**, and **Cancel review** while running. Automatic
+  reviews (restored at startup or started on PR import) run three at a time;
+  a queued board can be started immediately, which takes it out of the queue.
 - **More review actions** → **Review settings** and **Start a new review**
   (fresh run with fresh evidence).
 - **Take latest & retry** when the PR head changed and the review needs fresh
@@ -174,7 +182,8 @@ findings. Neither proves compliance or tool execution.
   `.github/instructions/**/*.instructions.md`, and `SKILL.md` files under
   `.github/skills`, `.agents/skills`, `.claude/skills` and `skills`), plus
   ancestor instruction files of changed paths. `applyTo` patterns are matched
-  against changed paths.
+  against changed paths with a linear-time glob matcher (`*`, `**`, `**/`,
+  nested `{a,b}` groups), so untrusted patterns cannot stall the API thread.
 - Task skills are selected by matching `applyTo`, meaningful name/description
   matches, or an explicit path or `/skill-name`.
 - The Skills view's **Cosmos DB IDE skills** (14 editable checklists) are

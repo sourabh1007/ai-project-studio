@@ -61,6 +61,7 @@ function client(): ApiClient {
     getUsageRollup: vi.fn(async (granularity: UsageGranularity, window?: UsageWindow) => rollup(granularity, window!)),
     getPromptUsage: vi.fn(async () => ({ events: [], limited: false, maxEvents: 100 })),
     getIdeUsageRollup: vi.fn(async (granularity: UsageGranularity, window?: UsageWindow) => rollup(granularity, window!, true)),
+    getIdeOperationUsage: vi.fn(async () => ({ activities: [] })),
     getIdeActivity: vi.fn(async () => ({ records: [
       capture('Current capture', '2026-11-02T15:00:00Z'),
       capture('Old capture', '2025-01-01T00:00:00Z'),
@@ -244,4 +245,20 @@ it('compacts large totals with exact titles, draws period sparklines and labels 
   expect(container.querySelectorAll('.usage-kpis .usage-spark')).toHaveLength(5);
   expect(screen.getByText('1 session')).toBeVisible();
   expect(screen.getByText('3 sessions')).toBeVisible();
+});
+
+it('shows known AIC as a lower bound when some charges are unreported, and splits it from background AIC', async () => {
+  const api = client();
+  const partial = (base: UsageRollup): UsageRollup => {
+    const totals = { ...base.totals, nanoAiu: null, knownNanoAiu: 2e9, unavailableCharges: 3 };
+    return { ...base, totals, periods: base.periods.map((p) => ({ ...p, ...totals })),
+      byModel: base.byModel.map((m) => ({ ...m, ...totals })), byProvider: base.byProvider.map((p) => ({ ...p, ...totals })) };
+  };
+  vi.mocked(api.getUsageRollup).mockImplementation(async (g, w) => partial(rollup(g, w!)));
+  await mount(api);
+  expect(number('AI credits \\(AIC\\)')).toBe('2.00+');
+  expect(screen.getByText('+ 3 unreported')).toBeVisible();
+  expect(screen.getByRole('img', { name: /User-invoked 2.00 AIC \(15%\), background 11.00 AIC \(85%\)/ })).toBeVisible();
+  expect(screen.getByText('3 charges have no reported AIC yet; totals marked + are lower bounds.')).toBeVisible();
+  expect(screen.getAllByText('2.00+').length).toBeGreaterThan(1);
 });
