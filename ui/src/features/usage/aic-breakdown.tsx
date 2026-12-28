@@ -46,8 +46,8 @@ export function AicSplit({ workspace, ide }: { workspace: UsageRollup; ide: Usag
       hint="User-invoked workspace sessions vs IDE metasessions">
       <div className="aic-split-meter" role="img"
         aria-label={`User-invoked ${formatAic(user)} AIC (${share(user, total)}%), background ${formatAic(background)} AIC (${share(background, total)}%)`}>
-        <span className="aic-split-fill is-user" style={{ flexGrow: total > 0 ? user : 1 }} />
-        <span className="aic-split-fill is-background" style={{ flexGrow: total > 0 ? background : 1 }} />
+        <span className="aic-split-fill is-user" style={{ flexGrow: total > 0 ? user : 1, flexBasis: 0 }} />
+        <span className="aic-split-fill is-background" style={{ flexGrow: total > 0 ? background : 1, flexBasis: 0 }} />
       </div>
       <div className="aic-split-legend">
         <span><i className="aic-swatch is-user" aria-hidden="true" />You (workspace sessions) <b className="dash-num">{formatKnownAic(workspace.totals)} AIC</b> · {share(user, total)}%</span>
